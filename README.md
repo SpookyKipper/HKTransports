@@ -5,13 +5,18 @@
 <h1 align="center">HKTransports</h1>
 
 <p align="center">
-  一App看盡全港交通工具預計到站時間、時間表、路線、站點、地圖、通告及轉乘資訊。
+  資訊最詳盡的香港交通工具App，一App看盡全港交通工具預計到站時間、時間表、路線、站點、地圖、通告及轉乘資訊。
 </p>
+
+<center>
+
+For English version, see [README.en.md](README.en.md)
+</center>
 
 # 功能
 
-- 🌟️ 基於最新 Material 3 Expressive 設計語言以及使用動態顏色+光暗雙模式，提供流暢漂亮UI界面。
-- 🌟️ 可接駁各營運商專有API，提供開放數據以外的資訊
+- 🌟️ 流暢漂亮UI界面：基於最新 Material 3 Expressive 設計語言以及使用動態顏色+光暗雙模式
+- 🌟️ 最詳盡資訊：可接駁各營運商專有API，提供開放數據以外的資訊
 - ✅ 置頂路線車站至螢幕最上方，一次看多條路線ETA
 - ✅ 收藏路線至各個群組，方便看常用路線
 - ✅ 中英雙語言
@@ -80,6 +85,9 @@
 ./buildRelease.sh foss
 ./buildRelease.sh gplay
 ```
+- full - all app features
+- foss - reproducible builds from GitHub, KMB proprietary ETA stripped, for future use. Still connects to non-free network services tho.
+- gplay - for future use
 
 不指定 flavor 時預設建置 `full`。
 
