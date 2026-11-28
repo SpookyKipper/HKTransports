@@ -479,6 +479,7 @@ class _RoutePageState extends State<_RoutePage> {
   }
 
   ({BusEta eta, int stopIndex})? _nextBusForMap(AppSettings settings) {
+    if (!settings.showBusPosition) return null;
     int? stopIndex = _expandedIndex;
     if (stopIndex == null) return null;
 

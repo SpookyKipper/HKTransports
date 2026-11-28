@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hktransports/app/app_config.dart';
-import 'package:hktransports/app/app_version.dart';
 import 'package:hktransports/app/page_bar.dart';
 import 'package:hktransports/bus/state/app_settings.dart';
 import 'package:hktransports/bus/ui/app_config_dialogs.dart';
@@ -143,6 +142,20 @@ class SettingsPage extends StatelessWidget {
               SpecialFeature.scanUpstreamStation,
               value,
             ),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.directions_bus_outlined),
+            title: Text(
+              settings.text('顯示巴士預計位置', 'Show estimated bus position'),
+            ),
+            subtitle: Text(
+              settings.text(
+                '使用專有 ETA 距離在地圖上顯示下班車的位置',
+                'Use proprietary ETA distance to show the next bus on the map',
+              ),
+            ),
+            value: settings.showBusPosition,
+            onChanged: settings.setShowBusPosition,
           ),
           SwitchListTile(
             secondary: const Icon(Icons.credit_card_outlined),

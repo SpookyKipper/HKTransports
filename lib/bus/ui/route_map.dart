@@ -141,7 +141,10 @@ class RouteMapState extends State<RouteMap>
       if (!_layersReady) return;
       final bool busBecameAvailable =
           oldWidget.nextBus == null && widget.nextBus != null;
-      if (busBecameAvailable && widget.expandedStopIndex != null) {
+      final bool busDisappeared =
+          oldWidget.nextBus != null && widget.nextBus == null;
+      if ((busBecameAvailable || busDisappeared) &&
+          widget.expandedStopIndex != null) {
         unawaited(_focusStationCamera(widget.expandedStopIndex!));
       } else {
         unawaited(_updateBusSource());
