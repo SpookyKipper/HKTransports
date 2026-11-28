@@ -81,7 +81,8 @@ class RouteMapState extends State<RouteMap>
   static const String _arrowImageName = 'route-direction-arrow';
   static const double _stationHitRadius = 26;
   static const double _stationFocusSpan = 0.0012;
-  static const double _busTrailSpeedMetersPerSecond = 400;
+  static const double _busTrailScreenPixelsPerSecond = 90;
+  static const double _busTrailFraction = 0.42;
   static const String _mapBackgroundColor = '#F5F2EA';
   static const String _userLocationSourceId = 'user-location';
   static const String _userLocationLayerId = 'user-location-layer';
@@ -216,7 +217,7 @@ class RouteMapState extends State<RouteMap>
     _busTrailRestartTimer = Timer(const Duration(seconds: 2), () {
       _busTrailRestartTimer = null;
       if (!mounted || !_layersReady || _busTrailRange() == null) return;
-      _busTrailController.forward(from: 0);
+      _syncBusTrailAnimation();
     });
   }
 
@@ -601,6 +602,17 @@ class RouteMapState extends State<RouteMap>
       nativeDuration: const Duration(milliseconds: 900),
       webMaxDuration: const Duration(milliseconds: 900),
     );
+    _restartBusTrailForCamera();
+  }
+
+  void _restartBusTrailForCamera() {
+    _busTrailRestartTimer?.cancel();
+    _busTrailRestartTimer = null;
+    _busTrailController
+      ..stop()
+      ..value = 0;
+    _syncBusTrailAnimation();
+    unawaited(_updateBusTrailSource());
   }
 
   LngLatBounds _focusBounds(RouteMapStation station, RoutePoint? bus) {
@@ -1015,11 +1027,9 @@ class RouteMapState extends State<RouteMap>
     final ({RoutePath path, double start, double end, BusEta bus})? range =
         _busTrailRange();
     if (range != null) {
-      final int milliseconds =
-          ((range.end - range.start) / _busTrailSpeedMetersPerSecond * 1000)
-              .round()
-              .clamp(400, 60000);
-      _busTrailController.duration = Duration(milliseconds: milliseconds);
+      _busTrailController.duration = Duration(
+        milliseconds: _busTrailScreenDuration(range) ?? 3200,
+      );
       if (!_busTrailController.isAnimating && _busTrailRestartTimer == null) {
         _busTrailController.forward(from: 0);
       }
@@ -1031,6 +1041,40 @@ class RouteMapState extends State<RouteMap>
       }
       _busTrailController.value = 0;
     }
+  }
+
+  int? _busTrailScreenDuration(
+    ({RoutePath path, double start, double end, BusEta bus}) range,
+  ) {
+    final MapController? controller = _mapController;
+    if (controller == null) return null;
+    const int sampleCount = 48;
+    final double span = range.end - range.start;
+    final List<Geographic> points = <Geographic>[
+      for (int index = 0; index <= sampleCount; index++)
+        _geographicAt(range.path, range.start + span * index / sampleCount),
+    ];
+    final List<Offset> screenPoints;
+    try {
+      screenPoints = controller.toScreenLocations(points);
+    } catch (_) {
+      return null;
+    }
+    if (screenPoints.length != points.length) return null;
+    double pixels = 0;
+    for (int index = 1; index < screenPoints.length; index++) {
+      pixels += (screenPoints[index] - screenPoints[index - 1]).distance;
+    }
+    if (pixels <= 0) return null;
+    return (pixels / _busTrailScreenPixelsPerSecond * 1000).round().clamp(
+      500,
+      60000,
+    );
+  }
+
+  Geographic _geographicAt(RoutePath path, double distance) {
+    final RoutePoint point = path.pointAtDistance(distance);
+    return Geographic(lon: point.lng, lat: point.lat);
   }
 
   Future<void> _updateBusTrailSource() async {
@@ -1064,19 +1108,22 @@ class RouteMapState extends State<RouteMap>
     if (range == null) return _emptyGeoJson();
 
     const int segmentCount = 160;
-    const double trailFraction = 0.42;
     final double span = range.end - range.start;
-    final double progress = _busTrailController.value;
+    final double trailLength = span * _busTrailFraction;
+    final double headDistance =
+        range.start +
+        span * (1 + _busTrailFraction) * _busTrailController.value;
     final List<dynamic> features = <dynamic>[];
     for (int index = 0; index < segmentCount; index++) {
       final double t0 = index / segmentCount;
       final double t1 = (index + 1) / segmentCount;
       final double midpoint = (t0 + t1) / 2;
-      final double age = progress - midpoint;
-      if (age < 0 || age > trailFraction) continue;
+      final double midpointDistance = range.start + span * midpoint;
+      final double age = headDistance - midpointDistance;
+      if (age < 0 || age > trailLength) continue;
 
       final double opacity =
-          0.96 * math.pow(1 - age / trailFraction, 1.35).toDouble();
+          0.96 * math.pow(1 - age / trailLength, 1.35).toDouble();
       if (opacity <= 0.02) continue;
       final RoutePoint start = range.path.pointAtDistance(
         range.start + span * t0,
