@@ -241,7 +241,7 @@ void main() {
     expect(notice.remainingStops, 2);
   });
 
-  test('shifts when the edge stop is under one minute away', () {
+  test('keeps a notice at a stop 30 seconds away', () {
     final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
       currentIndex: 7,
       currentEta: now.add(const Duration(minutes: 10)),
@@ -252,6 +252,29 @@ void main() {
         UpstreamEtaSample(
           stopIndex: 4,
           eta: now.add(const Duration(seconds: 30)),
+        ),
+        sample(3, 20),
+      ],
+      now: now,
+      scheduled: false,
+    );
+
+    expect(notice, isNotNull);
+    expect(notice!.stopIndex, 4);
+    expect(notice.remainingStops, 3);
+  });
+
+  test('shifts when the edge stop is under 15 seconds away', () {
+    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
+      currentIndex: 7,
+      currentEta: now.add(const Duration(minutes: 10)),
+      currentArrived: false,
+      upstream: <UpstreamEtaSample>[
+        sample(6, 4),
+        sample(5, 2),
+        UpstreamEtaSample(
+          stopIndex: 4,
+          eta: now.add(const Duration(seconds: 10)),
         ),
         sample(3, 20),
       ],

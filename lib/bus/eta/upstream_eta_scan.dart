@@ -1,3 +1,7 @@
+/// A mismatch target within this window is treated as already reached, so the
+/// notice moves to the next stop towards the viewed stop.
+const Duration _arrivingMismatchThreshold = Duration(seconds: 15);
+
 class UpstreamEtaSample {
   const UpstreamEtaSample({
     required this.stopIndex,
@@ -131,7 +135,7 @@ bool _effectivelyArrived(DateTime? eta, bool statusArrived, DateTime now) {
   if (statusArrived) return true;
   if (eta == null) return true;
   if (!eta.isAfter(now)) return true;
-  return eta.difference(now) < const Duration(minutes: 1);
+  return eta.difference(now) < _arrivingMismatchThreshold;
 }
 
 bool _pastTarget(DateTime? eta, bool statusArrived, DateTime now) {
