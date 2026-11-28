@@ -76,6 +76,8 @@ class RouteMapState extends State<RouteMap>
   static const String _stationLayerId = 'route-stations-layer';
   static const String _busSourceId = 'next-bus';
   static const String _busLayerId = 'next-bus-layer';
+  static const String _busTrailSourceId = 'next-bus-trail';
+  static const String _busTrailLayerId = 'next-bus-trail-layer';
   static const String _arrowImageName = 'route-direction-arrow';
   static const double _stationHitRadius = 26;
   static const double _stationFocusSpan = 0.0012;
@@ -101,10 +103,14 @@ class RouteMapState extends State<RouteMap>
   int? _pendingFocusIndex;
   int? _selectedIndex;
   late final AnimationController _pulseController;
+  late final AnimationController _busTrailController;
   double _selectedOpacity = 1;
   DateTime _lastPulseUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   bool _stationSourceWriting = false;
   bool _stationSourceDirty = false;
+  bool _busTrailSourceWriting = false;
+  bool _busTrailSourceDirty = false;
+  DateTime _lastBusTrailUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   late final Future<void> _minimumLoadingTime;
   LocationController? _locationController;
   geo.Position? _userPosition;
@@ -129,6 +135,10 @@ class RouteMapState extends State<RouteMap>
       vsync: this,
       duration: const Duration(milliseconds: 1400),
     )..addListener(_onPulseTick);
+    _busTrailController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    )..addListener(_onBusTrailTick);
     _waypointsFuture = RouteWaypoints.fetch(widget.route);
   }
 
@@ -143,6 +153,12 @@ class RouteMapState extends State<RouteMap>
           oldWidget.nextBus == null && widget.nextBus != null;
       final bool busDisappeared =
           oldWidget.nextBus != null && widget.nextBus == null;
+      if (busBecameAvailable ||
+          busDisappeared ||
+          oldWidget.busStopIndex != widget.busStopIndex ||
+          oldWidget.expandedStopIndex != widget.expandedStopIndex) {
+        _busTrailController.value = 0;
+      }
       if ((busBecameAvailable || busDisappeared) &&
           widget.expandedStopIndex != null) {
         unawaited(_focusStationCamera(widget.expandedStopIndex!));
@@ -166,6 +182,17 @@ class RouteMapState extends State<RouteMap>
     if (!_pulseController.isAnimating) {
       _pulseController.repeat(reverse: true);
     }
+  }
+
+  void _onBusTrailTick() {
+    if (!_layersReady) return;
+    final DateTime now = DateTime.now();
+    if (now.difference(_lastBusTrailUpdate) <
+        const Duration(milliseconds: 40)) {
+      return;
+    }
+    _lastBusTrailUpdate = now;
+    unawaited(_updateBusTrailSource());
   }
 
   @override
@@ -203,6 +230,7 @@ class RouteMapState extends State<RouteMap>
     _locationController = null;
     _stopCompass();
     _pulseController.dispose();
+    _busTrailController.dispose();
     _styleController = null;
     _mapController = null;
     super.dispose();
@@ -775,6 +803,34 @@ class RouteMapState extends State<RouteMap>
 
     await style.addSource(
       GeoJsonSource(
+        id: _busTrailSourceId,
+        data: jsonEncode(_busTrailGeoJson()),
+      ),
+    );
+    await style.addLayer(
+      LineStyleLayer(
+        id: _busTrailLayerId,
+        sourceId: _busTrailSourceId,
+        layout: <String, Object>{'line-cap': 'round', 'line-join': 'round'},
+        paint: <String, Object>{
+          'line-color': <Object>[
+            'match',
+            <Object>['get', 'company'],
+            'kmb',
+            '#C62828',
+            'ctb',
+            '#F9A825',
+            '#E53935',
+          ],
+          'line-width': 5.0,
+          'line-opacity': <Object>['get', 'opacity'],
+          'line-blur': 0.2,
+        },
+      ),
+    );
+
+    await style.addSource(
+      GeoJsonSource(
         id: _userAccuracySourceId,
         data: jsonEncode(_userAccuracyGeoJson()),
       ),
@@ -869,7 +925,7 @@ class RouteMapState extends State<RouteMap>
   Future<void> _updateBusSource() async {
     final StyleController? style = _styleController;
     if (!_layersReady || style == null) return;
-    _busPoint = _nextBusPoint();
+    _busPoint = _busPathPosition()?.point;
     try {
       await style.updateGeoJsonSource(
         id: _busSourceId,
@@ -878,9 +934,11 @@ class RouteMapState extends State<RouteMap>
     } catch (error) {
       debugPrint('Unable to update next bus marker: $error');
     }
+    _syncBusTrailAnimation();
+    await _updateBusTrailSource();
   }
 
-  RoutePoint? _nextBusPoint() {
+  ({double distance, RoutePoint point})? _busPathPosition() {
     final BusEta? bus = widget.nextBus;
     final int? stopIndex = widget.busStopIndex;
     final RoutePath? path = _routePath;
@@ -900,7 +958,111 @@ class RouteMapState extends State<RouteMap>
     if (projection == null) return null;
     final double busDistance = projection.pathDistance - distanceKm * 1000;
     if (busDistance < 0 || busDistance > path.length) return null;
-    return path.pointAtDistance(busDistance);
+    return (distance: busDistance, point: path.pointAtDistance(busDistance));
+  }
+
+  ({RoutePath path, double start, double end, BusEta bus})? _busTrailRange() {
+    final BusEta? bus = widget.nextBus;
+    final int? expandedIndex = widget.expandedStopIndex;
+    final RoutePath? path = _routePath;
+    final ({double distance, RoutePoint point})? position = _busPathPosition();
+    if (bus == null ||
+        expandedIndex == null ||
+        path == null ||
+        position == null) {
+      return null;
+    }
+    final RouteMapStation? expandedStop = _stationAt(expandedIndex);
+    if (expandedStop == null) return null;
+    final RouteProjection? end = path.project(
+      RoutePoint(lat: expandedStop.stop.lat, lng: expandedStop.stop.lng),
+    );
+    if (end == null || end.pathDistance - position.distance < 5) return null;
+    return (
+      path: path,
+      start: position.distance,
+      end: end.pathDistance,
+      bus: bus,
+    );
+  }
+
+  void _syncBusTrailAnimation() {
+    final bool hasTrail = _busTrailRange() != null;
+    if (hasTrail) {
+      if (!_busTrailController.isAnimating) {
+        _busTrailController.repeat();
+      }
+    } else {
+      if (_busTrailController.isAnimating) {
+        _busTrailController.stop();
+      }
+      _busTrailController.value = 0;
+    }
+  }
+
+  Future<void> _updateBusTrailSource() async {
+    final StyleController? style = _styleController;
+    if (!_layersReady || style == null) return;
+    if (_busTrailSourceWriting) {
+      _busTrailSourceDirty = true;
+      return;
+    }
+    _busTrailSourceWriting = true;
+    try {
+      do {
+        _busTrailSourceDirty = false;
+        await style.updateGeoJsonSource(
+          id: _busTrailSourceId,
+          data: jsonEncode(_busTrailGeoJson()),
+        );
+      } while (_busTrailSourceDirty &&
+          mounted &&
+          identical(_styleController, style));
+    } catch (error) {
+      debugPrint('Unable to update next bus trail: $error');
+    } finally {
+      _busTrailSourceWriting = false;
+    }
+  }
+
+  Map<String, dynamic> _busTrailGeoJson() {
+    final ({RoutePath path, double start, double end, BusEta bus})? range =
+        _busTrailRange();
+    if (range == null) return _emptyGeoJson();
+
+    const int segmentCount = 48;
+    final double span = range.end - range.start;
+    final double progress = _busTrailController.value;
+    final List<dynamic> features = <dynamic>[];
+    for (int index = 0; index < segmentCount; index++) {
+      final double t0 = index / segmentCount;
+      final double t1 = (index + 1) / segmentCount;
+      final RoutePoint start = range.path.pointAtDistance(
+        range.start + span * t0,
+      );
+      final RoutePoint end = range.path.pointAtDistance(
+        range.start + span * t1,
+      );
+      final double midpoint = (t0 + t1) / 2;
+      final double fade = 1 - midpoint;
+      final double pulse = math.exp(-math.pow((midpoint - progress) / 0.09, 2));
+      final double opacity = (0.18 * fade + 0.82 * pulse).clamp(0.02, 0.95);
+      features.add(<String, dynamic>{
+        'type': 'Feature',
+        'properties': <String, dynamic>{
+          'company': range.bus.company.name,
+          'opacity': opacity,
+        },
+        'geometry': <String, dynamic>{
+          'type': 'LineString',
+          'coordinates': <dynamic>[
+            <double>[start.lng, start.lat],
+            <double>[end.lng, end.lat],
+          ],
+        },
+      });
+    }
+    return <String, dynamic>{'type': 'FeatureCollection', 'features': features};
   }
 
   Map<String, dynamic> _busGeoJson() {
@@ -931,6 +1093,7 @@ class RouteMapState extends State<RouteMap>
       _routeLayerId,
       _stationLayerId,
       _busLayerId,
+      _busTrailLayerId,
     ]) {
       try {
         await style.removeLayer(layerId);
@@ -945,6 +1108,7 @@ class RouteMapState extends State<RouteMap>
       _routeSourceId,
       _stationSourceId,
       _busSourceId,
+      _busTrailSourceId,
     ]) {
       try {
         await style.removeSource(sourceId);
