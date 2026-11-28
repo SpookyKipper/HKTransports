@@ -78,6 +78,7 @@ class RouteMapState extends State<RouteMap>
   static const String _busLayerId = 'next-bus-layer';
   static const String _busTrailSourceId = 'next-bus-trail';
   static const String _busTrailLayerId = 'next-bus-trail-layer';
+  static const String _busTrailHeadLayerId = 'next-bus-trail-head-layer';
   static const String _arrowImageName = 'route-direction-arrow';
   static const double _stationHitRadius = 26;
   static const double _stationFocusSpan = 0.0012;
@@ -828,6 +829,26 @@ class RouteMapState extends State<RouteMap>
         },
       ),
     );
+    await style.addLayer(
+      CircleStyleLayer(
+        id: _busTrailHeadLayerId,
+        sourceId: _busTrailSourceId,
+        paint: <String, Object>{
+          'circle-radius': 6.0,
+          'circle-color': <Object>[
+            'match',
+            <Object>['get', 'company'],
+            'kmb',
+            '#C62828',
+            'ctb',
+            '#F9A825',
+            '#E53935',
+          ],
+          'circle-stroke-width': 2.0,
+          'circle-stroke-color': '#FFFFFF',
+        },
+      ),
+    );
 
     await style.addSource(
       GeoJsonSource(
@@ -1030,23 +1051,27 @@ class RouteMapState extends State<RouteMap>
         _busTrailRange();
     if (range == null) return _emptyGeoJson();
 
-    const int segmentCount = 48;
+    const int segmentCount = 64;
+    const double trailFraction = 0.42;
     final double span = range.end - range.start;
     final double progress = _busTrailController.value;
     final List<dynamic> features = <dynamic>[];
     for (int index = 0; index < segmentCount; index++) {
       final double t0 = index / segmentCount;
       final double t1 = (index + 1) / segmentCount;
+      final double midpoint = (t0 + t1) / 2;
+      final double age = progress - midpoint;
+      if (age < 0 || age > trailFraction) continue;
+
+      final double opacity =
+          0.96 * math.pow(1 - age / trailFraction, 1.35).toDouble();
+      if (opacity <= 0.02) continue;
       final RoutePoint start = range.path.pointAtDistance(
         range.start + span * t0,
       );
       final RoutePoint end = range.path.pointAtDistance(
         range.start + span * t1,
       );
-      final double midpoint = (t0 + t1) / 2;
-      final double fade = 1 - midpoint;
-      final double pulse = math.exp(-math.pow((midpoint - progress) / 0.09, 2));
-      final double opacity = (0.18 * fade + 0.82 * pulse).clamp(0.02, 0.95);
       features.add(<String, dynamic>{
         'type': 'Feature',
         'properties': <String, dynamic>{
@@ -1062,6 +1087,18 @@ class RouteMapState extends State<RouteMap>
         },
       });
     }
+
+    final RoutePoint head = range.path.pointAtDistance(
+      range.start + span * progress,
+    );
+    features.add(<String, dynamic>{
+      'type': 'Feature',
+      'properties': <String, dynamic>{'company': range.bus.company.name},
+      'geometry': <String, dynamic>{
+        'type': 'Point',
+        'coordinates': <double>[head.lng, head.lat],
+      },
+    });
     return <String, dynamic>{'type': 'FeatureCollection', 'features': features};
   }
 
@@ -1094,6 +1131,7 @@ class RouteMapState extends State<RouteMap>
       _stationLayerId,
       _busLayerId,
       _busTrailLayerId,
+      _busTrailHeadLayerId,
     ]) {
       try {
         await style.removeLayer(layerId);
