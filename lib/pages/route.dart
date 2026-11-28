@@ -532,6 +532,25 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
 
+    final UpstreamEtaNotice? upstream = _upstreamEtaNotice;
+    if (upstream != null &&
+        upstream.currentIndex == index &&
+        upstream.stopIndex == 0) {
+      final List<BusEta>? terminusEtas = _cachedRouteStopEtas(0) ?? _etas[0];
+      final BusEta? terminusEta =
+          terminusEtas != null && terminusEtas.isNotEmpty
+          ? terminusEtas.first
+          : null;
+      if (terminusEta != null) {
+        _applyMapTarget(
+          requestId,
+          index,
+          _mapTargetFor(terminusEta, 0, settings, forceAtStop: true),
+        );
+        return;
+      }
+    }
+
     final bool citybusEnabled = settings.isProprietaryEnabled(
       ProprietaryEndpoint.citybusEtaStatus,
     );
@@ -844,7 +863,7 @@ class _RoutePageState extends State<_RoutePage> {
     final int requestId = ++_upstreamEtaRequestId;
     if (index == 0) {
       if (_upstreamEtaNotice != null) {
-        setState(() => _upstreamEtaNotice = null);
+        _setUpstreamEtaNotice(null);
       }
       return;
     }
@@ -853,7 +872,7 @@ class _RoutePageState extends State<_RoutePage> {
     final DateTime? currentEta = current?.eta;
     if (current == null || currentEta == null || !currentEta.isAfter(now)) {
       if (_upstreamEtaNotice != null) {
-        setState(() => _upstreamEtaNotice = null);
+        _setUpstreamEtaNotice(null);
       }
       return;
     }
@@ -892,7 +911,7 @@ class _RoutePageState extends State<_RoutePage> {
         scheduled: currentScheduled,
       );
       if (notice != null) {
-        setState(() => _upstreamEtaNotice = notice);
+        _setUpstreamEtaNotice(notice);
         return;
       }
     }
@@ -909,12 +928,18 @@ class _RoutePageState extends State<_RoutePage> {
           scanComplete: true,
         );
         if (notice != null) {
-          setState(() => _upstreamEtaNotice = notice);
+          _setUpstreamEtaNotice(notice);
           return;
         }
       }
-      setState(() => _upstreamEtaNotice = null);
+      _setUpstreamEtaNotice(null);
     }
+  }
+
+  void _setUpstreamEtaNotice(UpstreamEtaNotice? notice) {
+    if (!mounted || _disposed) return;
+    setState(() => _upstreamEtaNotice = notice);
+    unawaited(_resolveMapBusTarget());
   }
 
   void _onExpansionChanged(int index, bool expanded) {
