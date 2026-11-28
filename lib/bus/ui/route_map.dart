@@ -87,6 +87,7 @@ class RouteMapState extends State<RouteMap>
   static const double _stationFocusSpan = 0.0012;
   static const double _busTrailScreenPixelsPerSecond = 110;
   static const double _busTrailFraction = 0.42;
+  static const double _busTrailCameraMoveThresholdKm = 0.2;
   static const String _mapBackgroundColor = '#F5F2EA';
   static const String _userLocationSourceId = 'user-location';
   static const String _userLocationLayerId = 'user-location-layer';
@@ -164,9 +165,19 @@ class RouteMapState extends State<RouteMap>
           oldWidget.nextBus == null && widget.nextBus != null;
       final bool busDisappeared =
           oldWidget.nextBus != null && widget.nextBus == null;
+      final bool busTargetChanged =
+          oldWidget.busStopIndex != widget.busStopIndex ||
+          oldWidget.busAtStop != widget.busAtStop;
+      final double? oldDistance = oldWidget.nextBus?.distanceKm;
+      final double? newDistance = widget.nextBus?.distanceKm;
+      final bool busMovedSignificantly =
+          oldDistance != null &&
+          newDistance != null &&
+          (oldDistance - newDistance).abs() >= _busTrailCameraMoveThresholdKm;
       if (busBecameAvailable ||
           busDisappeared ||
-          oldWidget.busStopIndex != widget.busStopIndex ||
+          busTargetChanged ||
+          busMovedSignificantly ||
           oldWidget.expandedStopIndex != widget.expandedStopIndex) {
         _busTrailRestartTimer?.cancel();
         _busTrailRestartTimer = null;
@@ -174,7 +185,10 @@ class RouteMapState extends State<RouteMap>
           ..stop()
           ..value = 0;
       }
-      if ((busBecameAvailable || busDisappeared) &&
+      if ((busBecameAvailable ||
+              busDisappeared ||
+              busTargetChanged ||
+              busMovedSignificantly) &&
           widget.expandedStopIndex != null) {
         unawaited(_focusStationCamera(widget.expandedStopIndex!));
       } else {
