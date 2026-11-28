@@ -1,0 +1,321 @@
+# Proprietary upstream scan rules
+
+Status: design note for the estimated-bus map position. The new scan rules
+described here are **not implemented yet** unless marked otherwise.
+
+This document covers the KMB and Citybus proprietary ETA flows, the shared
+ETA-pair checks, and the map-position fallbacks.
+
+## Terminology
+
+Identifiers are case-insensitive; `N` is the expanded stop.
+
+| Symbol | Meaning |
+|---|---|
+| `a(x)` | First ETA-row time at stop `x` |
+| `c(x)` | Second ETA-row time at stop `x` |
+| `d(x)` | First ETA-row distance from the bus to stop `x` |
+| `h(x)` | Second ETA-row distance from the bus to stop `x` |
+| `g(A, B)` | Along-route waypoint distance between stops `A` and `B` |
+
+Distances are in kilometres. `abs(x)` means absolute value.
+
+ETA rows are ordered as returned by the source: first row is index `0`, second
+row is index `1`. A missing row is `null`.
+
+## Distance tolerances
+
+| Operator | Distance tolerance |
+|---|---:|
+| KMB | `0.0005 km` = `0.5 m` |
+| Citybus | `0.05 km` = `50 m` |
+
+The Citybus tolerance is only a comparison tolerance. The Citybus distance
+must be used **without** the former `-0.05 km` adjustment.
+
+## Shared ETA-pair correctness
+
+This applies to every ETA-based upstream scan, whether the ETA source is
+open data or proprietary:
+
+- KMB
+- Citybus
+- NLB
+- GMB, MTR, and other ETA-based operators
+
+It does **not** apply to the Citybus distance-only scan.
+
+A pair `x` and `x + 1` is correct when:
+
+```text
+a(x) < a(x + 1)
+AND
+(
+  c(x) is unavailable
+  OR c(x + 1) is unavailable
+  OR abs((a(x + 1) - a(x)) - (c(x + 1) - c(x))) <= 1 minute
+)
+```
+
+If either second-row ETA is missing, the second-row comparison is treated as
+true.
+
+A pair is a mismatch when any of these is true:
+
+```text
+a(x) > a(x + 1)
+a(x) == a(x + 1)
+the pair is not correct by the rule above
+```
+
+The upstream scan walks from `N-1` towards the origin, using the first time
+mismatch as the scan boundary.
+
+## KMB proprietary flow
+
+Preconditions:
+
+- KMB proprietary ETA is enabled.
+- Upstream scanning is enabled.
+
+### 1. Find the ETA mismatch
+
+Use the KMB **open-data** route ETA request once for the whole route, keyed by
+the open-data stop sequence. Do not use the proprietary ETA request to find the
+time mismatch.
+
+Starting at `N-1`, walk upstream and find the first ETA mismatch using the
+shared ETA-pair rules.
+
+For the purposes of this document:
+
+```text
+N-4 = first mismatched stop
+N-3 = currently matched stop immediately downstream of N-4
+```
+
+The exact pair is whatever the shared mismatch rule returns; the `N-4` /
+`N-3` labels describe the usual case.
+
+### 2. Fetch proprietary distances
+
+Fetch the proprietary first-row distances for:
+
+```text
+N-3, N-4, N-5, N-6
+```
+
+Use the proprietary route-level response where possible. Do not make a
+per-stop proprietary request for this scan.
+
+### 3. Validate candidates
+
+A stop `X` is a valid next stop when:
+
+```text
+d(X) is available
+d(N) is available
+d(X) < d(N)
+AND
+abs((d(N) - d(X)) - g(N, X)) <= 0.0005 km
+```
+
+Check candidates in this order:
+
+```text
+N-6
+N-5
+N-4
+```
+
+Use the first valid candidate and its first-row distance for the marker.
+
+If `N-6`, `N-5`, and `N-4` all fail, use `N-3`.
+
+If `g(N, X)` cannot be computed from the route waypoint path, the candidate is
+invalid.
+
+### 4. Apply the previous-stop pin
+
+After selecting the candidate, apply the previous-stop rules described below.
+
+## Citybus proprietary flow
+
+Preconditions:
+
+- Citybus proprietary ETA is enabled.
+- Upstream scanning is enabled.
+
+Remove the `-0.05 km` adjustment from all Citybus distance calculations:
+marker position, trail, at-stop checks, candidate validation, and previous-stop
+pinning.
+
+Use raw proprietary distances.
+
+### Distance scan
+
+Start at `N-1` and walk upstream.
+
+For each stop `X`, define:
+
+```text
+valid(X) =
+    d(X) is available
+    AND d(N) is available
+    AND d(X) < d(N)
+    AND abs((d(N) - d(X)) - g(N, X)) <= 0.05 km
+```
+
+Scan order:
+
+```text
+N-1, N-2, N-3, ...
+```
+
+Continue while each stop is valid. Stop at the first invalid stop and use the
+last valid stop before it.
+
+Examples:
+
+```text
+N-1 valid
+N-2 valid
+N-3 invalid
+-> use N-2
+```
+
+```text
+N-1 invalid
+-> use N
+```
+
+If every stop down to the origin is valid, use the origin/terminus.
+
+If `g(N, X)` is unavailable, that stop is invalid.
+
+## Previous-stop pin
+
+Immediate previous stop is always `N-1`.
+
+### Arrived-at-previous pin
+
+If:
+
+```text
+N-1 reports arrived / 0.0 km
+AND
+d(N) > g(N, N-1)
+```
+
+then place the bus at `N-1`.
+
+### Next-stop correction pin
+
+If the selected distance candidate is `N-1` and:
+
+```text
+g(N, N-1) < d(N)
+```
+
+then pin the bus at `N-1` even though the candidate's first-row distance might
+otherwise place it between stops.
+
+This handles the case where the expanded stop is the bus's next stop, but the
+reported distance is inconsistent with the route gap.
+
+## Terminus
+
+If upstream resolution selects the route origin/terminus:
+
+- place the estimated bus at the route's starting stop coordinates
+- mark it as at-stop
+- do not draw the trail
+
+A mid-route at-stop pin still draws the trail from that stop to the expanded
+stop.
+
+## Stale first ETA and second ETA row
+
+The ETA list is not reordered or rewritten for display.
+
+If the expanded stop's first ETA is at least 15 seconds in the past:
+
+```text
+now - a(N) >= 15 seconds
+```
+
+then:
+
+- If the first row also reports the bus at the stop (`0.0 km`, arrived, or
+  leaving), use the **second ETA row** for distance calculation.
+- Otherwise keep using the first row.
+- Do not run upstream scanning for this decision.
+
+`h(x)` is not used by the new distance-candidate rules. The second-row distance
+is used only where a specific fallback calls for it.
+
+## Operators with no proprietary distance
+
+- MTR must never scan upstream, even when the upstream setting is enabled.
+- The normal ETA display is unchanged.
+- ETA-based upstream scanning behaviour when proprietary APIs are disabled is
+  otherwise unchanged.
+
+## Data-source notes
+
+### Citybus current proprietary API
+
+The current implementation uses the older `nwp3` Citybus popup path. Its ETA
+text is only `HH:mm`; there are no dates or seconds in the proprietary status
+rows.
+
+The newer Citybus `getEta.php` response includes full second-level timestamps,
+but it is **not implemented in the app yet**.
+
+### Citybus open data
+
+Citybus open data exposes ETA per stop and route:
+
+```text
+/v2/transport/citybus/eta/CTB/{stopId}/{route}
+```
+
+There is no KMB-style all-stops route ETA endpoint. A route-wide scan requires
+fetching the route stop list and then requesting ETA for each stop.
+
+### KMB open data
+
+KMB provides a route-level ETA endpoint:
+
+```text
+/v1/transport/kmb/route-eta/{route}/{service_type}
+```
+
+This is used for the KMB timing scan.
+
+## Map behaviour affected by this logic
+
+Implemented separately from the pending scan rules:
+
+- Only the first matching ETA row is used for the estimated bus position.
+- The position is projected along route waypoints.
+- The camera includes every waypoint between the bus and expanded stop.
+- The camera does not refit after the user moves the map.
+- The trail is animated only when a bus position is available.
+- The trail is hidden at the terminus.
+- Mid-route pinned stops keep the trail.
+- At-stop positions hide only the zero-length trail; a mid-route pin still
+  trails to the expanded stop.
+
+## Pending implementation checklist
+
+- [ ] Add second ETA time to upstream samples.
+- [ ] Apply the shared ETA-pair correctness rule to all ETA-based scans.
+- [ ] Treat equal first-row times as a mismatch.
+- [ ] Use open-data all-stop ETAs for the KMB timing scan.
+- [ ] Add KMB proprietary distance checks for `N-6`, `N-5`, and `N-4`.
+- [ ] Fall back to `N-3` when all three checks fail.
+- [ ] Implement Citybus gap-consistency distance scanning.
+- [ ] Remove the Citybus `-0.05 km` adjustment.
+- [ ] Disable upstream scanning for MTR.
+- [ ] Add tests for all tolerance boundaries and fallbacks.
