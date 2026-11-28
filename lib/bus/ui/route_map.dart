@@ -125,6 +125,8 @@ class RouteMapState extends State<RouteMap>
   bool _showUserLocation = false;
   bool _locating = false;
   bool _pendingLocate = false;
+  bool _userMovedMap = false;
+  bool _cameraMoveInProgress = false;
   StreamSubscription<CompassEvent>? _compassSubscription;
   double? _compassHeading;
   double? _compassAccuracy;
@@ -189,7 +191,8 @@ class RouteMapState extends State<RouteMap>
               busDisappeared ||
               busTargetChanged ||
               busMovedSignificantly) &&
-          widget.expandedStopIndex != null) {
+          widget.expandedStopIndex != null &&
+          !_userMovedMap) {
         unawaited(_focusStationCamera(widget.expandedStopIndex!));
       } else {
         unawaited(_updateBusSource());
@@ -374,6 +377,7 @@ class RouteMapState extends State<RouteMap>
   }
 
   void focusStation(int index) {
+    _userMovedMap = false;
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
@@ -416,13 +420,18 @@ class RouteMapState extends State<RouteMap>
     } else {
       bounds = LngLatBounds.fromPoints(points);
     }
-    await controller.fitBounds(
-      bounds: bounds,
-      bearing: controller.getCamera().bearing,
-      padding: const EdgeInsets.all(32),
-      nativeDuration: const Duration(milliseconds: 600),
-      webMaxDuration: const Duration(milliseconds: 600),
-    );
+    _cameraMoveInProgress = true;
+    try {
+      await controller.fitBounds(
+        bounds: bounds,
+        bearing: controller.getCamera().bearing,
+        padding: const EdgeInsets.all(32),
+        nativeDuration: const Duration(milliseconds: 600),
+        webMaxDuration: const Duration(milliseconds: 600),
+      );
+    } finally {
+      _cameraMoveInProgress = false;
+    }
   }
 
   List<Geographic> _userFitPoints(geo.Position position) {
@@ -614,13 +623,18 @@ class RouteMapState extends State<RouteMap>
     await _updateBusSource();
     if (!mounted || !identical(_mapController, controller)) return;
     final double bearing = controller.getCamera().bearing;
-    await controller.fitBounds(
-      bounds: _focusBounds(station, _busPoint),
-      bearing: bearing,
-      padding: const EdgeInsets.all(32),
-      nativeDuration: const Duration(milliseconds: 900),
-      webMaxDuration: const Duration(milliseconds: 900),
-    );
+    _cameraMoveInProgress = true;
+    try {
+      await controller.fitBounds(
+        bounds: _focusBounds(station, _busPoint),
+        bearing: bearing,
+        padding: const EdgeInsets.all(32),
+        nativeDuration: const Duration(milliseconds: 900),
+        webMaxDuration: const Duration(milliseconds: 900),
+      );
+    } finally {
+      _cameraMoveInProgress = false;
+    }
     _restartBusTrailForCamera();
   }
 
@@ -702,6 +716,10 @@ class RouteMapState extends State<RouteMap>
   }
 
   void _onMapEvent(MapEvent event) {
+    if (event is MapEventMoveCamera) {
+      if (!_cameraMoveInProgress) _userMovedMap = true;
+      return;
+    }
     if (event is! MapEventClick) return;
     _onMapClick(event.screenPoint);
   }
@@ -1333,13 +1351,18 @@ class RouteMapState extends State<RouteMap>
     if (controller == null || points.isEmpty) return;
     final LngLatBounds bounds = _boundsForPoints(points);
     final double bearing = controller.getCamera().bearing;
-    await controller.fitBounds(
-      bounds: bounds,
-      bearing: bearing,
-      padding: const EdgeInsets.all(44),
-      nativeDuration: const Duration(milliseconds: 500),
-      webMaxDuration: const Duration(milliseconds: 500),
-    );
+    _cameraMoveInProgress = true;
+    try {
+      await controller.fitBounds(
+        bounds: bounds,
+        bearing: bearing,
+        padding: const EdgeInsets.all(44),
+        nativeDuration: const Duration(milliseconds: 500),
+        webMaxDuration: const Duration(milliseconds: 500),
+      );
+    } finally {
+      _cameraMoveInProgress = false;
+    }
   }
 
   LngLatBounds _boundsForPoints(List<Geographic> points) {

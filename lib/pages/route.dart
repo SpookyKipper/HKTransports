@@ -518,11 +518,13 @@ class _RoutePageState extends State<_RoutePage> {
         DateTime.now().toUtc().difference(firstEta.toUtc()) >=
             const Duration(seconds: 15);
     if (firstIsPast) {
-      final BusEta? second = etas.length > 1 ? etas[1] : null;
+      final BusEta selected = _isAtStop(first) && etas.length > 1
+          ? etas[1]
+          : first;
       _applyMapTarget(
         requestId,
         index,
-        second == null ? null : _mapTargetFor(second, index, settings),
+        _mapTargetFor(selected, index, settings),
       );
       return;
     }
