@@ -1069,7 +1069,7 @@ class RouteMapState extends State<RouteMap>
   }
 
   ({RoutePath path, double start, double end, BusEta bus})? _busTrailRange() {
-    if (widget.busAtStop) return null;
+    if (widget.busAtStop && widget.busStopIndex == 0) return null;
     final BusEta? bus = widget.nextBus;
     final int? expandedIndex = widget.expandedStopIndex;
     final RoutePath? path = _routePath;

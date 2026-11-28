@@ -717,6 +717,12 @@ class _RoutePageState extends State<_RoutePage> {
           settings: settings,
         );
     if (pinned != null) return pinned;
+    if (path != null && bestIndex == index - 1) {
+      final double? gap = _routeGapMeters(path, index);
+      if (gap != null && expandedDistance > gap) {
+        return _mapTargetFor(best, bestIndex, settings, forceAtStop: true);
+      }
+    }
     return _mapTargetFor(
       best,
       bestIndex,
@@ -802,6 +808,19 @@ class _RoutePageState extends State<_RoutePage> {
           settings: settings,
         );
     if (pinned != null) return pinned;
+    if (path != null &&
+        candidateIndex == index - 1 &&
+        expandedDistance != null) {
+      final double? gap = _routeGapMeters(path, index);
+      if (gap != null && expandedDistance > gap) {
+        return _mapTargetFor(
+          candidateEta ?? first,
+          candidateIndex,
+          settings,
+          forceAtStop: true,
+        );
+      }
+    }
     return _mapTargetFor(
       candidateEta ?? first,
       candidateIndex,
@@ -830,9 +849,23 @@ class _RoutePageState extends State<_RoutePage> {
         !_isAtStop(previousFirst)) {
       return null;
     }
+    final double? gap = _routeGapMeters(path, expandedIndex);
+    final double? expandedDistance = _effectiveDistance(expandedEta);
+    if (gap == null || expandedDistance == null || expandedDistance <= gap) {
+      return null;
+    }
+    return _mapTargetFor(
+      previousFirst,
+      expandedIndex - 1,
+      settings,
+      forceAtStop: true,
+    );
+  }
+
+  double? _routeGapMeters(RoutePath path, int expandedIndex) {
     final BusRepository repository = context.read<BusRepository>();
     final List<String> stopIds = widget.route.primaryStops;
-    if (expandedIndex >= stopIds.length) return null;
+    if (expandedIndex <= 0 || expandedIndex >= stopIds.length) return null;
     final StopEntry? previousStop = repository.stopById(
       stopIds[expandedIndex - 1],
     );
@@ -845,17 +878,8 @@ class _RoutePageState extends State<_RoutePage> {
       RoutePoint(lat: expandedStop.lat, lng: expandedStop.lng),
     );
     if (previousProjection == null || expandedProjection == null) return null;
-    final double gap =
-        (expandedProjection.pathDistance - previousProjection.pathDistance)
-            .abs();
-    final double? expandedDistance = _effectiveDistance(expandedEta);
-    if (expandedDistance == null || expandedDistance <= gap) return null;
-    return _mapTargetFor(
-      previousFirst,
-      expandedIndex - 1,
-      settings,
-      forceAtStop: true,
-    );
+    return (expandedProjection.pathDistance - previousProjection.pathDistance)
+        .abs();
   }
 
   Future<void> _scanUpstreamEta(int index, {bool useCache = true}) async {
