@@ -78,7 +78,6 @@ class RouteMapState extends State<RouteMap>
   static const String _busLayerId = 'next-bus-layer';
   static const String _busTrailSourceId = 'next-bus-trail';
   static const String _busTrailLayerId = 'next-bus-trail-layer';
-  static const String _busTrailHeadLayerId = 'next-bus-trail-head-layer';
   static const String _arrowImageName = 'route-direction-arrow';
   static const double _stationHitRadius = 26;
   static const double _stationFocusSpan = 0.0012;
@@ -829,27 +828,6 @@ class RouteMapState extends State<RouteMap>
         },
       ),
     );
-    await style.addLayer(
-      CircleStyleLayer(
-        id: _busTrailHeadLayerId,
-        sourceId: _busTrailSourceId,
-        paint: <String, Object>{
-          'circle-radius': 6.0,
-          'circle-color': <Object>[
-            'match',
-            <Object>['get', 'company'],
-            'kmb',
-            '#C62828',
-            'ctb',
-            '#F9A825',
-            '#E53935',
-          ],
-          'circle-stroke-width': 2.0,
-          'circle-stroke-color': '#FFFFFF',
-        },
-      ),
-    );
-
     await style.addSource(
       GeoJsonSource(
         id: _userAccuracySourceId,
@@ -1087,18 +1065,6 @@ class RouteMapState extends State<RouteMap>
         },
       });
     }
-
-    final RoutePoint head = range.path.pointAtDistance(
-      range.start + span * progress,
-    );
-    features.add(<String, dynamic>{
-      'type': 'Feature',
-      'properties': <String, dynamic>{'company': range.bus.company.name},
-      'geometry': <String, dynamic>{
-        'type': 'Point',
-        'coordinates': <double>[head.lng, head.lat],
-      },
-    });
     return <String, dynamic>{'type': 'FeatureCollection', 'features': features};
   }
 
@@ -1131,7 +1097,6 @@ class RouteMapState extends State<RouteMap>
       _stationLayerId,
       _busLayerId,
       _busTrailLayerId,
-      _busTrailHeadLayerId,
     ]) {
       try {
         await style.removeLayer(layerId);
