@@ -33,7 +33,7 @@ class RouteMap extends StatefulWidget {
     required this.stations,
     required this.onStationTap,
     this.nextBus,
-    this.expandedStopIndex,
+    this.busStopIndex,
   });
 
   final RouteEntry route;
@@ -44,8 +44,9 @@ class RouteMap extends StatefulWidget {
   /// is available.
   final BusEta? nextBus;
 
-  /// The route stop index whose first ETA should be drawn.
-  final int? expandedStopIndex;
+  /// The route stop whose first ETA should be drawn. This may be an upstream
+  /// stop when upstream resolution is active.
+  final int? busStopIndex;
 
   @override
   RouteMapState createState() => RouteMapState();
@@ -130,12 +131,12 @@ class RouteMapState extends State<RouteMap>
   void didUpdateWidget(covariant RouteMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.nextBus != widget.nextBus ||
-        oldWidget.expandedStopIndex != widget.expandedStopIndex) {
+        oldWidget.busStopIndex != widget.busStopIndex) {
       if (!_layersReady) return;
       final bool busBecameAvailable =
           oldWidget.nextBus == null && widget.nextBus != null;
-      if (busBecameAvailable && widget.expandedStopIndex != null) {
-        unawaited(_focusStationCamera(widget.expandedStopIndex!));
+      if (busBecameAvailable && widget.busStopIndex != null) {
+        unawaited(_focusStationCamera(widget.busStopIndex!));
       } else {
         unawaited(_updateBusSource());
       }
@@ -843,7 +844,7 @@ class RouteMapState extends State<RouteMap>
 
   RoutePoint? _nextBusPoint() {
     final BusEta? bus = widget.nextBus;
-    final int? stopIndex = widget.expandedStopIndex;
+    final int? stopIndex = widget.busStopIndex;
     final RoutePath? path = _routePath;
     final double? distanceKm = bus?.distanceKm;
     if (bus == null ||

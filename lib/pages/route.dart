@@ -478,14 +478,35 @@ class _RoutePageState extends State<_RoutePage> {
     return null;
   }
 
-  BusEta? _nextBusForMap(AppSettings settings) {
-    final int? index = _expandedIndex;
-    if (index == null) return null;
-    final List<BusEta>? etas = _etas[index];
+  ({BusEta eta, int stopIndex})? _nextBusForMap(AppSettings settings) {
+    int? stopIndex = _expandedIndex;
+    if (stopIndex == null) return null;
+
+    List<BusEta>? etas = _etas[stopIndex];
+    final UpstreamEtaNotice? upstream = _upstreamEtaNotice;
+    if (settings.upstreamEtaScan &&
+        upstream != null &&
+        upstream.currentIndex == _expandedIndex) {
+      // Citybus distances are approximate, so use the upstream stop's
+      // distance when upstream resolution is already active. KMB distances
+      // are exact and keep using the expanded stop's first row.
+      final List<BusEta>? upstreamEtas = _cachedRouteStopEtas(
+        upstream.stopIndex,
+      );
+      final BusEta? upstreamFirst = upstreamEtas?.isNotEmpty == true
+          ? upstreamEtas!.first
+          : null;
+      if (upstreamFirst?.company == BusCompany.ctb &&
+          settings.isProprietaryEnabled(ProprietaryEndpoint.citybusEtaStatus)) {
+        stopIndex = upstream.stopIndex;
+        etas = upstreamEtas;
+      }
+    }
     if (etas == null || etas.isEmpty) return null;
 
-    // This feature deliberately uses only the first ETA row and never scans
-    // upstream stops or requests ETA data for other stations.
+    // This feature deliberately uses only the first ETA row of the selected
+    // stop. Upstream resolution is only consumed when it is already active;
+    // the map never triggers another stop scan or ETA request.
     final BusEta eta = etas.first;
     final bool proprietaryEnabled = switch (eta.company) {
       BusCompany.kmb => settings.isProprietaryEnabled(
@@ -514,7 +535,7 @@ class _RoutePageState extends State<_RoutePage> {
         status.contains('not yet departed')) {
       return null;
     }
-    return eta;
+    return (eta: eta, stopIndex: stopIndex);
   }
 
   Future<void> _scanUpstreamEta(int index, {bool useCache = true}) async {
@@ -761,7 +782,7 @@ class _RoutePageState extends State<_RoutePage> {
     }
 
     final RouteEntry? reverse = repository.findReverse(route);
-    final BusEta? nextBus = _nextBusForMap(settings);
+    final ({BusEta eta, int stopIndex})? nextBus = _nextBusForMap(settings);
     return Scaffold(
       appBar: buildPageBar(
         context,
@@ -881,8 +902,8 @@ class _RoutePageState extends State<_RoutePage> {
               route: route,
               stations: mapStations,
               onStationTap: _onMapStationTap,
-              nextBus: nextBus,
-              expandedStopIndex: _expandedIndex,
+              nextBus: nextBus?.eta,
+              busStopIndex: nextBus?.stopIndex,
             ),
           ),
           _RouteUpdateNotice(route: route),
