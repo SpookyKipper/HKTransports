@@ -34,6 +34,7 @@ class RouteMap extends StatefulWidget {
     required this.onStationTap,
     this.nextBus,
     this.busStopIndex,
+    this.expandedStopIndex,
   });
 
   final RouteEntry route;
@@ -47,6 +48,10 @@ class RouteMap extends StatefulWidget {
   /// The route stop whose first ETA should be drawn. This may be an upstream
   /// stop when upstream resolution is active.
   final int? busStopIndex;
+
+  /// The stop currently expanded in the route list. Camera focus always keeps
+  /// this stop and the bus position in view.
+  final int? expandedStopIndex;
 
   @override
   RouteMapState createState() => RouteMapState();
@@ -131,12 +136,13 @@ class RouteMapState extends State<RouteMap>
   void didUpdateWidget(covariant RouteMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.nextBus != widget.nextBus ||
-        oldWidget.busStopIndex != widget.busStopIndex) {
+        oldWidget.busStopIndex != widget.busStopIndex ||
+        oldWidget.expandedStopIndex != widget.expandedStopIndex) {
       if (!_layersReady) return;
       final bool busBecameAvailable =
           oldWidget.nextBus == null && widget.nextBus != null;
-      if (busBecameAvailable && widget.busStopIndex != null) {
-        unawaited(_focusStationCamera(widget.busStopIndex!));
+      if (busBecameAvailable && widget.expandedStopIndex != null) {
+        unawaited(_focusStationCamera(widget.expandedStopIndex!));
       } else {
         unawaited(_updateBusSource());
       }
@@ -530,21 +536,50 @@ class RouteMapState extends State<RouteMap>
     await _updateStationSource();
     await _updateBusSource();
     if (!mounted || !identical(_mapController, controller)) return;
-    final List<Geographic> focusPoints = <Geographic>[
-      Geographic(lon: station.stop.lng, lat: station.stop.lat),
-      if (_busPoint != null)
-        Geographic(lon: _busPoint!.lng, lat: _busPoint!.lat),
-    ];
     final double bearing = controller.getCamera().bearing;
-    final LngLatBounds bounds = focusPoints.length == 1
-        ? _boundsAround(station.stop.lat, station.stop.lng, _stationFocusSpan)
-        : LngLatBounds.fromPoints(focusPoints);
     await controller.fitBounds(
-      bounds: bounds,
+      bounds: _focusBounds(station, _busPoint),
       bearing: bearing,
       padding: const EdgeInsets.all(32),
       nativeDuration: const Duration(milliseconds: 900),
       webMaxDuration: const Duration(milliseconds: 900),
+    );
+  }
+
+  LngLatBounds _focusBounds(RouteMapStation station, RoutePoint? bus) {
+    if (bus == null) {
+      return _boundsAround(
+        station.stop.lat,
+        station.stop.lng,
+        _stationFocusSpan,
+      );
+    }
+
+    final LngLatBounds bounds = LngLatBounds.fromPoints(<Geographic>[
+      Geographic(lon: station.stop.lng, lat: station.stop.lat),
+      Geographic(lon: bus.lng, lat: bus.lat),
+    ]);
+    final double minimumSpan = _stationFocusSpan * 2;
+    double west = bounds.longitudeWest;
+    double east = bounds.longitudeEast;
+    double south = bounds.latitudeSouth;
+    double north = bounds.latitudeNorth;
+
+    if (east - west < minimumSpan) {
+      final double center = (east + west) / 2;
+      west = center - minimumSpan / 2;
+      east = center + minimumSpan / 2;
+    }
+    if (north - south < minimumSpan) {
+      final double center = (north + south) / 2;
+      south = center - minimumSpan / 2;
+      north = center + minimumSpan / 2;
+    }
+    return LngLatBounds(
+      longitudeWest: west,
+      longitudeEast: east,
+      latitudeSouth: south,
+      latitudeNorth: north,
     );
   }
 

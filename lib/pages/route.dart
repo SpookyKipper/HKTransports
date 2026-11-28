@@ -904,6 +904,7 @@ class _RoutePageState extends State<_RoutePage> {
               onStationTap: _onMapStationTap,
               nextBus: nextBus?.eta,
               busStopIndex: nextBus?.stopIndex,
+              expandedStopIndex: _expandedIndex,
             ),
           ),
           _RouteUpdateNotice(route: route),
