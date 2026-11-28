@@ -34,6 +34,7 @@ class RouteMap extends StatefulWidget {
     required this.onStationTap,
     this.nextBus,
     this.busStopIndex,
+    this.busAtStop = false,
     this.expandedStopIndex,
   });
 
@@ -48,6 +49,9 @@ class RouteMap extends StatefulWidget {
   /// The route stop whose first ETA should be drawn. This may be an upstream
   /// stop when upstream resolution is active.
   final int? busStopIndex;
+
+  /// Whether the bus is currently at [busStopIndex] rather than before it.
+  final bool busAtStop;
 
   /// The stop currently expanded in the route list. Camera focus always keeps
   /// this stop and the bus position in view.
@@ -153,6 +157,7 @@ class RouteMapState extends State<RouteMap>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.nextBus != widget.nextBus ||
         oldWidget.busStopIndex != widget.busStopIndex ||
+        oldWidget.busAtStop != widget.busAtStop ||
         oldWidget.expandedStopIndex != widget.expandedStopIndex) {
       if (!_layersReady) return;
       final bool busBecameAvailable =
@@ -979,26 +984,37 @@ class RouteMapState extends State<RouteMap>
     final BusEta? bus = widget.nextBus;
     final int? stopIndex = widget.busStopIndex;
     final RoutePath? path = _routePath;
-    final double? distanceKm = bus?.distanceKm;
-    if (bus == null ||
-        stopIndex == null ||
-        path == null ||
-        distanceKm == null ||
-        distanceKm <= 0.05) {
-      return null;
-    }
+    if (bus == null || stopIndex == null || path == null) return null;
     final RouteMapStation? station = _stationAt(stopIndex);
     if (station == null) return null;
     final RouteProjection? projection = path.project(
       RoutePoint(lat: station.stop.lat, lng: station.stop.lng),
     );
+    final RoutePoint stopPoint = RoutePoint(
+      lat: station.stop.lat,
+      lng: station.stop.lng,
+    );
+    if (widget.busAtStop) {
+      return (distance: projection?.pathDistance ?? 0, point: stopPoint);
+    }
+
+    final double? distanceKm = bus.distanceKm;
+    if (distanceKm == null) return null;
+    final double effectiveDistanceKm = bus.company == BusCompany.ctb
+        ? math.max(0, distanceKm - 0.05)
+        : distanceKm;
+    if (effectiveDistanceKm <= 0) {
+      return (distance: projection?.pathDistance ?? 0, point: stopPoint);
+    }
     if (projection == null) return null;
-    final double busDistance = projection.pathDistance - distanceKm * 1000;
+    final double busDistance =
+        projection.pathDistance - effectiveDistanceKm * 1000;
     if (busDistance < 0 || busDistance > path.length) return null;
     return (distance: busDistance, point: path.pointAtDistance(busDistance));
   }
 
   ({RoutePath path, double start, double end, BusEta bus})? _busTrailRange() {
+    if (widget.busAtStop) return null;
     final BusEta? bus = widget.nextBus;
     final int? expandedIndex = widget.expandedStopIndex;
     final RoutePath? path = _routePath;

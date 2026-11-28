@@ -478,7 +478,9 @@ class _RoutePageState extends State<_RoutePage> {
     return null;
   }
 
-  ({BusEta eta, int stopIndex})? _nextBusForMap(AppSettings settings) {
+  ({BusEta eta, int stopIndex, bool atStop})? _nextBusForMap(
+    AppSettings settings,
+  ) {
     if (!settings.showBusPosition) return null;
     int? stopIndex = _expandedIndex;
     if (stopIndex == null) return null;
@@ -488,15 +490,20 @@ class _RoutePageState extends State<_RoutePage> {
     if (settings.upstreamEtaScan &&
         upstream != null &&
         upstream.currentIndex == _expandedIndex) {
-      // Citybus distances are approximate, so use the upstream stop's
-      // distance when upstream resolution is already active. KMB distances
-      // are exact and keep using the expanded stop's first row.
       final List<BusEta>? upstreamEtas = _cachedRouteStopEtas(
         upstream.stopIndex,
       );
       final BusEta? upstreamFirst = upstreamEtas?.isNotEmpty == true
           ? upstreamEtas!.first
           : null;
+      if (upstream.stopIndex == 0 && upstreamFirst != null) {
+        // Upstream resolution reached the route origin. The bus is at the
+        // starting point; no distance is needed.
+        return (eta: upstreamFirst, stopIndex: 0, atStop: true);
+      }
+      // Citybus distances are approximate, so use the upstream stop's
+      // distance when upstream resolution is already active. KMB distances
+      // are exact and keep using the expanded stop's first row.
       if (upstreamFirst?.company == BusCompany.ctb &&
           settings.isProprietaryEnabled(ProprietaryEndpoint.citybusEtaStatus)) {
         stopIndex = upstream.stopIndex;
@@ -521,22 +528,25 @@ class _RoutePageState extends State<_RoutePage> {
     if (!proprietaryEnabled) return null;
 
     final double? distanceKm = eta.distanceKm;
-    if (distanceKm == null || distanceKm <= 0.05) return null;
-    if (eta.isScheduledLike || etaArrivedAtStop(eta)) return null;
-
+    final bool citybus = eta.company == BusCompany.ctb;
     final String status = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
         .toLowerCase();
-    if (status.contains('已到達') ||
+    final bool arrivedStatus =
+        status.contains('已到達') ||
         status.contains('已到站') ||
         status.contains('arrived') ||
         status.contains('正在離') ||
         status.contains('leaving') ||
-        status.contains('departing') ||
-        status.contains('未開出') ||
-        status.contains('not yet departed')) {
-      return null;
+        status.contains('departing');
+    final bool atStop =
+        etaArrivedAtStop(eta) ||
+        arrivedStatus ||
+        (distanceKm != null &&
+            (distanceKm <= 0 || (citybus && distanceKm <= 0.05)));
+    if (!atStop) {
+      if (distanceKm == null || eta.isScheduledLike) return null;
     }
-    return (eta: eta, stopIndex: stopIndex);
+    return (eta: eta, stopIndex: stopIndex, atStop: atStop);
   }
 
   Future<void> _scanUpstreamEta(int index, {bool useCache = true}) async {
@@ -783,7 +793,9 @@ class _RoutePageState extends State<_RoutePage> {
     }
 
     final RouteEntry? reverse = repository.findReverse(route);
-    final ({BusEta eta, int stopIndex})? nextBus = _nextBusForMap(settings);
+    final ({BusEta eta, int stopIndex, bool atStop})? nextBus = _nextBusForMap(
+      settings,
+    );
     return Scaffold(
       appBar: buildPageBar(
         context,
@@ -905,6 +917,7 @@ class _RoutePageState extends State<_RoutePage> {
               onStationTap: _onMapStationTap,
               nextBus: nextBus?.eta,
               busStopIndex: nextBus?.stopIndex,
+              busAtStop: nextBus?.atStop ?? false,
               expandedStopIndex: _expandedIndex,
             ),
           ),
