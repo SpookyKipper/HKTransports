@@ -478,6 +478,45 @@ class _RoutePageState extends State<_RoutePage> {
     return null;
   }
 
+  BusEta? _nextBusForMap(AppSettings settings) {
+    final int? index = _expandedIndex;
+    if (index == null) return null;
+    final List<BusEta>? etas = _etas[index];
+    if (etas == null || etas.isEmpty) return null;
+
+    // This feature deliberately uses only the first ETA row and never scans
+    // upstream stops or requests ETA data for other stations.
+    final BusEta eta = etas.first;
+    final bool proprietaryEnabled = switch (eta.company) {
+      BusCompany.kmb => settings.isProprietaryEnabled(
+        ProprietaryEndpoint.kmbEtaStatus,
+      ),
+      BusCompany.ctb => settings.isProprietaryEnabled(
+        ProprietaryEndpoint.citybusEtaStatus,
+      ),
+      _ => false,
+    };
+    if (!proprietaryEnabled) return null;
+
+    final double? distanceKm = eta.distanceKm;
+    if (distanceKm == null || distanceKm <= 0.05) return null;
+    if (eta.isScheduledLike || etaArrivedAtStop(eta)) return null;
+
+    final String status = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
+        .toLowerCase();
+    if (status.contains('已到達') ||
+        status.contains('已到站') ||
+        status.contains('arrived') ||
+        status.contains('正在離') ||
+        status.contains('leaving') ||
+        status.contains('departing') ||
+        status.contains('未開出') ||
+        status.contains('not yet departed')) {
+      return null;
+    }
+    return eta;
+  }
+
   Future<void> _scanUpstreamEta(int index, {bool useCache = true}) async {
     if (!mounted || !_settings.upstreamEtaScan || _expandedIndex != index) {
       return;
@@ -722,6 +761,7 @@ class _RoutePageState extends State<_RoutePage> {
     }
 
     final RouteEntry? reverse = repository.findReverse(route);
+    final BusEta? nextBus = _nextBusForMap(settings);
     return Scaffold(
       appBar: buildPageBar(
         context,
@@ -841,6 +881,8 @@ class _RoutePageState extends State<_RoutePage> {
               route: route,
               stations: mapStations,
               onStationTap: _onMapStationTap,
+              nextBus: nextBus,
+              expandedStopIndex: _expandedIndex,
             ),
           ),
           _RouteUpdateNotice(route: route),
