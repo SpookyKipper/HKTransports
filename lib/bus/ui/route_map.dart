@@ -81,7 +81,7 @@ class RouteMapState extends State<RouteMap>
   static const String _arrowImageName = 'route-direction-arrow';
   static const double _stationHitRadius = 26;
   static const double _stationFocusSpan = 0.0012;
-  static const double _busTrailScreenPixelsPerSecond = 90;
+  static const double _busTrailScreenPixelsPerSecond = 110;
   static const double _busTrailFraction = 0.42;
   static const String _mapBackgroundColor = '#F5F2EA';
   static const String _userLocationSourceId = 'user-location';
@@ -849,7 +849,7 @@ class RouteMapState extends State<RouteMap>
       LineStyleLayer(
         id: _busTrailLayerId,
         sourceId: _busTrailSourceId,
-        layout: <String, Object>{'line-cap': 'round', 'line-join': 'round'},
+        layout: <String, Object>{'line-cap': 'butt', 'line-join': 'round'},
         paint: <String, Object>{
           'line-color': <Object>[
             'match',
@@ -1107,7 +1107,7 @@ class RouteMapState extends State<RouteMap>
         _busTrailRange();
     if (range == null) return _emptyGeoJson();
 
-    const int segmentCount = 160;
+    const int segmentCount = 320;
     final double span = range.end - range.start;
     final double trailLength = span * _busTrailFraction;
     final double headDistance =
