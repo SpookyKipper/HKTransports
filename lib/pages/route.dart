@@ -9,6 +9,8 @@ import 'package:hktransports/app/page_bar.dart';
 import 'package:hktransports/app/app_config.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hktransports/bus/data/bus_data_updater.dart';
+import 'package:hktransports/bus/data/route_path.dart';
+import 'package:hktransports/bus/data/route_waypoints.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
 import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
@@ -97,6 +99,11 @@ class _RoutePageState extends State<_RoutePage> {
   DateTime? _nextRefreshAt;
   UpstreamEtaNotice? _upstreamEtaNotice;
   int _upstreamEtaRequestId = 0;
+  ({BusEta eta, int stopIndex, bool atStop})? _mapBusTarget;
+  int? _mapBusTargetExpanded;
+  int _mapBusTargetRequestId = 0;
+  RoutePath? _mapRoutePath;
+  String? _mapRoutePathKey;
   bool _upstreamEtaEnabled = false;
   bool _autoFocusAttempted = false;
   bool _userSelectedStation = false;
@@ -230,6 +237,7 @@ class _RoutePageState extends State<_RoutePage> {
 
   void _onSettingsChanged() {
     if (!mounted || _disposed) return;
+    unawaited(_resolveMapBusTarget());
     final bool enabled = _settings.upstreamEtaScan;
     if (enabled == _upstreamEtaEnabled) return;
     _upstreamEtaEnabled = enabled;
@@ -257,6 +265,7 @@ class _RoutePageState extends State<_RoutePage> {
     );
     if (identical(updated, current)) return;
     setState(() => _etas[update.seq] = updated);
+    unawaited(_resolveMapBusTarget());
   }
 
   void _startRefresh(int index, {bool useUpstreamCache = true}) {
@@ -382,6 +391,7 @@ class _RoutePageState extends State<_RoutePage> {
         _etaFailed.remove(index);
       });
       _maybeScheduleCitybusShortRetry(index, etas);
+      unawaited(_resolveMapBusTarget());
       if (scanUpstream && _expandedIndex == index) {
         unawaited(_scanUpstreamEta(index, useCache: useUpstreamCache));
       }
@@ -482,41 +492,93 @@ class _RoutePageState extends State<_RoutePage> {
     AppSettings settings,
   ) {
     if (!settings.showBusPosition) return null;
-    int? stopIndex = _expandedIndex;
-    if (stopIndex == null) return null;
+    final ({BusEta eta, int stopIndex, bool atStop})? target = _mapBusTarget;
+    if (target == null || _mapBusTargetExpanded != _expandedIndex) return null;
+    return target;
+  }
 
-    List<BusEta>? etas = _etas[stopIndex];
-    final UpstreamEtaNotice? upstream = _upstreamEtaNotice;
-    if (settings.upstreamEtaScan &&
-        upstream != null &&
-        upstream.currentIndex == _expandedIndex) {
-      final List<BusEta>? upstreamEtas = _cachedRouteStopEtas(
-        upstream.stopIndex,
-      );
-      final BusEta? upstreamFirst = upstreamEtas?.isNotEmpty == true
-          ? upstreamEtas!.first
-          : null;
-      if (upstream.stopIndex == 0 && upstreamFirst != null) {
-        // Upstream resolution reached the route origin. The bus is at the
-        // starting point; no distance is needed.
-        return (eta: upstreamFirst, stopIndex: 0, atStop: true);
-      }
-      // Citybus distances are approximate, so use the upstream stop's
-      // distance when upstream resolution is already active. KMB distances
-      // are exact and keep using the expanded stop's first row.
-      if (upstreamFirst?.company == BusCompany.ctb &&
-          settings.isProprietaryEnabled(ProprietaryEndpoint.citybusEtaStatus)) {
-        stopIndex = upstream.stopIndex;
-        etas = upstreamEtas;
-      }
+  Future<void> _resolveMapBusTarget() async {
+    final int requestId = ++_mapBusTargetRequestId;
+    final int? index = _expandedIndex;
+    final AppSettings settings = _settings;
+    if (!mounted || _disposed || index == null || !settings.showBusPosition) {
+      _applyMapTarget(requestId, index, null);
+      return;
     }
-    if (etas == null || etas.isEmpty) return null;
+    final List<BusEta>? etas = _etas[index];
+    if (etas == null || etas.isEmpty) {
+      _applyMapTarget(requestId, index, null);
+      return;
+    }
 
-    // This feature deliberately uses only the first ETA row of the selected
-    // stop. Upstream resolution is only consumed when it is already active;
-    // the map never triggers another stop scan or ETA request.
-    final BusEta eta = etas.first;
-    final bool proprietaryEnabled = switch (eta.company) {
+    final BusEta first = etas.first;
+    final DateTime? firstEta = first.eta;
+    final bool firstIsPast =
+        firstEta != null &&
+        DateTime.now().toUtc().difference(firstEta.toUtc()) >=
+            const Duration(seconds: 15);
+    if (firstIsPast) {
+      final BusEta? second = etas.length > 1 ? etas[1] : null;
+      _applyMapTarget(
+        requestId,
+        index,
+        second == null ? null : _mapTargetFor(second, index, settings),
+      );
+      return;
+    }
+
+    if (!settings.upstreamEtaScan) {
+      _applyMapTarget(requestId, index, _mapTargetFor(first, index, settings));
+      return;
+    }
+
+    final bool citybusEnabled = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.citybusEtaStatus,
+    );
+    final bool kmbEnabled = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.kmbEtaStatus,
+    );
+    ({BusEta eta, int stopIndex, bool atStop})? target;
+    if (first.company == BusCompany.ctb && citybusEnabled) {
+      target = await _resolveCitybusMapTarget(index, etas, settings, requestId);
+    } else if (first.company == BusCompany.kmb && kmbEnabled) {
+      target = await _resolveKmbMapTarget(index, etas, settings, requestId);
+    } else {
+      target = _mapTargetFor(first, index, settings);
+    }
+    if (!mounted ||
+        _disposed ||
+        requestId != _mapBusTargetRequestId ||
+        _expandedIndex != index) {
+      return;
+    }
+    _applyMapTarget(requestId, index, target);
+  }
+
+  void _applyMapTarget(
+    int requestId,
+    int? index,
+    ({BusEta eta, int stopIndex, bool atStop})? target,
+  ) {
+    if (!mounted ||
+        _disposed ||
+        requestId != _mapBusTargetRequestId ||
+        _expandedIndex != index) {
+      return;
+    }
+    setState(() {
+      _mapBusTarget = target;
+      _mapBusTargetExpanded = index;
+    });
+  }
+
+  ({BusEta eta, int stopIndex, bool atStop})? _mapTargetFor(
+    BusEta eta,
+    int stopIndex,
+    AppSettings settings, {
+    bool forceAtStop = false,
+  }) {
+    final bool enabled = switch (eta.company) {
       BusCompany.kmb => settings.isProprietaryEnabled(
         ProprietaryEndpoint.kmbEtaStatus,
       ),
@@ -525,28 +587,254 @@ class _RoutePageState extends State<_RoutePage> {
       ),
       _ => false,
     };
-    if (!proprietaryEnabled) return null;
+    if (!enabled) return null;
+    final bool atStop = forceAtStop || _isAtStop(eta);
+    if (!atStop) {
+      final double? distance = _effectiveDistance(eta);
+      if (distance == null || eta.isScheduledLike) return null;
+    }
+    return (eta: eta, stopIndex: stopIndex, atStop: atStop);
+  }
 
-    final double? distanceKm = eta.distanceKm;
-    final bool citybus = eta.company == BusCompany.ctb;
+  bool _isAtStop(BusEta eta) {
+    if (etaArrivedAtStop(eta)) return true;
     final String status = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
         .toLowerCase();
-    final bool arrivedStatus =
-        status.contains('已到達') ||
+    if (status.contains('已到達') ||
         status.contains('已到站') ||
         status.contains('arrived') ||
         status.contains('正在離') ||
         status.contains('leaving') ||
-        status.contains('departing');
-    final bool atStop =
-        etaArrivedAtStop(eta) ||
-        arrivedStatus ||
-        (distanceKm != null &&
-            (distanceKm <= 0 || (citybus && distanceKm <= 0.05)));
-    if (!atStop) {
-      if (distanceKm == null || eta.isScheduledLike) return null;
+        status.contains('departing')) {
+      return true;
     }
-    return (eta: eta, stopIndex: stopIndex, atStop: atStop);
+    final double? distance = _effectiveDistance(eta);
+    return distance != null && distance <= 0;
+  }
+
+  double? _effectiveDistance(BusEta? eta) {
+    final double? distance = eta?.distanceKm;
+    if (distance == null || eta == null) return null;
+    return eta.company == BusCompany.ctb
+        ? math.max(0, distance - 0.05)
+        : distance;
+  }
+
+  Future<RoutePath?> _mapPath() async {
+    final String key = widget.route.key;
+    if (_mapRoutePathKey == key && _mapRoutePath != null) {
+      return _mapRoutePath;
+    }
+    final Map<String, dynamic>? waypoints = await RouteWaypoints.fetch(
+      widget.route,
+    );
+    final RoutePath? path = waypoints == null
+        ? null
+        : RoutePath.fromGeoJson(waypoints);
+    if (mounted && !_disposed) {
+      _mapRoutePathKey = key;
+      _mapRoutePath = path;
+    }
+    return path;
+  }
+
+  Future<({BusEta eta, int stopIndex, bool atStop})?> _resolveCitybusMapTarget(
+    int index,
+    List<BusEta> etas,
+    AppSettings settings,
+    int requestId,
+  ) async {
+    final BusEta first = etas.first;
+    final double? expandedDistance = _effectiveDistance(first);
+    if (expandedDistance == null) {
+      return _mapTargetFor(first, index, settings);
+    }
+
+    final RoutePath? path = await _mapPath();
+    if (!mounted ||
+        _disposed ||
+        requestId != _mapBusTargetRequestId ||
+        _expandedIndex != index) {
+      return null;
+    }
+
+    BusEta best = first;
+    int bestIndex = index;
+    BusEta? previousFirst;
+    double previousDistance = expandedDistance;
+    for (int i = index - 1; i >= 0; i--) {
+      List<BusEta> list;
+      try {
+        list = _cachedRouteStopEtas(i) ?? await _fetchRouteStopEtas(i);
+      } catch (_) {
+        break;
+      }
+      if (!mounted ||
+          _disposed ||
+          requestId != _mapBusTargetRequestId ||
+          _expandedIndex != index) {
+        return null;
+      }
+      if (list.isEmpty) break;
+      final BusEta eta = list.first;
+      if (i == index - 1) previousFirst = eta;
+      final double? distance = _effectiveDistance(eta);
+      if (distance == null) break;
+      if (distance <= 0) break;
+      if (distance >= previousDistance) break;
+      best = eta;
+      bestIndex = i;
+      previousDistance = distance;
+    }
+
+    final ({BusEta eta, int stopIndex, bool atStop})? pinned =
+        _pinnedAtPrevious(
+          previousFirst: previousFirst,
+          expandedEta: first,
+          expandedIndex: index,
+          path: path,
+          settings: settings,
+        );
+    if (pinned != null) return pinned;
+    return _mapTargetFor(
+      best,
+      bestIndex,
+      settings,
+      forceAtStop: bestIndex == 0,
+    );
+  }
+
+  Future<({BusEta eta, int stopIndex, bool atStop})?> _resolveKmbMapTarget(
+    int index,
+    List<BusEta> etas,
+    AppSettings settings,
+    int requestId,
+  ) async {
+    final BusEta first = etas.first;
+    final DateTime? firstEta = first.eta;
+    if (firstEta == null) return _mapTargetFor(first, index, settings);
+
+    final RoutePath? path = await _mapPath();
+    final Map<int, List<BusEta>>? open = await _etaService
+        .fetchKmbOpenRouteEtas(widget.route);
+    if (!mounted ||
+        _disposed ||
+        requestId != _mapBusTargetRequestId ||
+        _expandedIndex != index) {
+      return null;
+    }
+    if (open == null) return _mapTargetFor(first, index, settings);
+
+    DateTime downstreamEta = firstEta;
+    int downstreamIndex = index;
+    int? mismatchIndex;
+    for (int i = index - 1; i >= 0; i--) {
+      final List<BusEta>? list = open[i + 1];
+      if (list == null || list.isEmpty) break;
+      final DateTime? eta = list.first.eta;
+      if (eta == null) break;
+      if (eta.isAfter(downstreamEta)) {
+        mismatchIndex = i;
+        break;
+      }
+      downstreamEta = eta;
+      downstreamIndex = i;
+    }
+
+    final Map<int, List<BusEta>>? proprietary = await _etaService
+        .fetchKmbProprietaryRouteEtas(widget.route);
+    if (!mounted ||
+        _disposed ||
+        requestId != _mapBusTargetRequestId ||
+        _expandedIndex != index) {
+      return null;
+    }
+    if (proprietary == null) return _mapTargetFor(first, index, settings);
+
+    final BusEta? expandedProprietary = _firstEtaAt(proprietary, index);
+    final double? expandedDistance = _effectiveDistance(
+      expandedProprietary ?? first,
+    );
+    int candidateIndex = index;
+    BusEta? candidateEta = expandedProprietary ?? first;
+    if (mismatchIndex != null) {
+      final BusEta? mismatchEta = _firstEtaAt(proprietary, mismatchIndex);
+      final BusEta? matchedEta = _firstEtaAt(proprietary, downstreamIndex);
+      final double? mismatchDistance = _effectiveDistance(mismatchEta);
+      if (mismatchDistance != null &&
+          expandedDistance != null &&
+          mismatchDistance < expandedDistance) {
+        candidateIndex = mismatchIndex;
+        candidateEta = mismatchEta;
+      } else {
+        candidateIndex = downstreamIndex;
+        candidateEta = matchedEta;
+      }
+    }
+
+    final ({BusEta eta, int stopIndex, bool atStop})? pinned =
+        _pinnedAtPrevious(
+          previousFirst: _firstEtaAt(proprietary, index - 1),
+          expandedEta: expandedProprietary ?? first,
+          expandedIndex: index,
+          path: path,
+          settings: settings,
+        );
+    if (pinned != null) return pinned;
+    return _mapTargetFor(
+      candidateEta ?? first,
+      candidateIndex,
+      settings,
+      forceAtStop: candidateIndex == 0,
+    );
+  }
+
+  BusEta? _firstEtaAt(Map<int, List<BusEta>>? etas, int index) {
+    if (etas == null || index < 0) return null;
+    final List<BusEta>? list = etas[index];
+    if (list == null || list.isEmpty) return null;
+    return list.first;
+  }
+
+  ({BusEta eta, int stopIndex, bool atStop})? _pinnedAtPrevious({
+    required BusEta? previousFirst,
+    required BusEta expandedEta,
+    required int expandedIndex,
+    required RoutePath? path,
+    required AppSettings settings,
+  }) {
+    if (previousFirst == null ||
+        expandedIndex <= 0 ||
+        path == null ||
+        !_isAtStop(previousFirst)) {
+      return null;
+    }
+    final BusRepository repository = context.read<BusRepository>();
+    final List<String> stopIds = widget.route.primaryStops;
+    if (expandedIndex >= stopIds.length) return null;
+    final StopEntry? previousStop = repository.stopById(
+      stopIds[expandedIndex - 1],
+    );
+    final StopEntry? expandedStop = repository.stopById(stopIds[expandedIndex]);
+    if (previousStop == null || expandedStop == null) return null;
+    final RouteProjection? previousProjection = path.project(
+      RoutePoint(lat: previousStop.lat, lng: previousStop.lng),
+    );
+    final RouteProjection? expandedProjection = path.project(
+      RoutePoint(lat: expandedStop.lat, lng: expandedStop.lng),
+    );
+    if (previousProjection == null || expandedProjection == null) return null;
+    final double gap =
+        (expandedProjection.pathDistance - previousProjection.pathDistance)
+            .abs();
+    final double? expandedDistance = _effectiveDistance(expandedEta);
+    if (expandedDistance == null || expandedDistance <= gap) return null;
+    return _mapTargetFor(
+      previousFirst,
+      expandedIndex - 1,
+      settings,
+      forceAtStop: true,
+    );
   }
 
   Future<void> _scanUpstreamEta(int index, {bool useCache = true}) async {
@@ -634,18 +922,24 @@ class _RoutePageState extends State<_RoutePage> {
     if (_disposed) return;
     if (expanded) {
       ++_upstreamEtaRequestId;
+      ++_mapBusTargetRequestId;
       setState(() {
         _expandedIndex = index;
         _upstreamEtaNotice = null;
+        _mapBusTarget = null;
+        _mapBusTargetExpanded = null;
       });
       _startRefresh(index);
       _mapKey.currentState?.focusStation(index);
     } else {
       ++_upstreamEtaRequestId;
+      ++_mapBusTargetRequestId;
       setState(() {
         _expandedIndex = null;
         _upstreamEtaNotice = null;
         _loading.remove(index);
+        _mapBusTarget = null;
+        _mapBusTargetExpanded = null;
       });
       _timer?.cancel();
       _nextRefreshAt = null;

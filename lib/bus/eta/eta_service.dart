@@ -101,6 +101,19 @@ class EtaService {
     return _normalise(filterJointOperatorEtas(route, merged));
   }
 
+  /// Open-data KMB route ETAs, keyed by the 1-based stop sequence.
+  Future<Map<int, List<BusEta>>?> fetchKmbOpenRouteEtas(RouteEntry route) {
+    return _kmbRouteEtas(route, _kmbRouteCacheKey(route));
+  }
+
+  /// Proprietary KMB route ETAs, keyed by the 0-based route stop index.
+  Future<Map<int, List<BusEta>>?> fetchKmbProprietaryRouteEtas(
+    RouteEntry route,
+  ) {
+    if (!_kmbV3Enabled) return Future<Map<int, List<BusEta>>?>.value();
+    return _kmbV3RouteEtas(route, _kmbV3RouteCacheKey(route));
+  }
+
   Future<List<BusEta>> _fetchCompany(
     RouteEntry route,
     BusCompany company,
