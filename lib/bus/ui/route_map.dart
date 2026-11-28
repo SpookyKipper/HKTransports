@@ -81,6 +81,7 @@ class RouteMapState extends State<RouteMap>
   static const String _arrowImageName = 'route-direction-arrow';
   static const double _stationHitRadius = 26;
   static const double _stationFocusSpan = 0.0012;
+  static const double _busTrailSpeedMetersPerSecond = 400;
   static const String _mapBackgroundColor = '#F5F2EA';
   static const String _userLocationSourceId = 'user-location';
   static const String _userLocationLayerId = 'user-location-layer';
@@ -111,6 +112,7 @@ class RouteMapState extends State<RouteMap>
   bool _busTrailSourceWriting = false;
   bool _busTrailSourceDirty = false;
   DateTime _lastBusTrailUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _busTrailRestartTimer;
   late final Future<void> _minimumLoadingTime;
   LocationController? _locationController;
   geo.Position? _userPosition;
@@ -135,10 +137,13 @@ class RouteMapState extends State<RouteMap>
       vsync: this,
       duration: const Duration(milliseconds: 1400),
     )..addListener(_onPulseTick);
-    _busTrailController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..addListener(_onBusTrailTick);
+    _busTrailController =
+        AnimationController(
+            vsync: this,
+            duration: const Duration(milliseconds: 3200),
+          )
+          ..addListener(_onBusTrailTick)
+          ..addStatusListener(_onBusTrailStatus);
     _waypointsFuture = RouteWaypoints.fetch(widget.route);
   }
 
@@ -157,7 +162,11 @@ class RouteMapState extends State<RouteMap>
           busDisappeared ||
           oldWidget.busStopIndex != widget.busStopIndex ||
           oldWidget.expandedStopIndex != widget.expandedStopIndex) {
-        _busTrailController.value = 0;
+        _busTrailRestartTimer?.cancel();
+        _busTrailRestartTimer = null;
+        _busTrailController
+          ..stop()
+          ..value = 0;
       }
       if ((busBecameAvailable || busDisappeared) &&
           widget.expandedStopIndex != null) {
@@ -195,6 +204,22 @@ class RouteMapState extends State<RouteMap>
     unawaited(_updateBusTrailSource());
   }
 
+  void _onBusTrailStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _scheduleBusTrailRestart();
+    }
+  }
+
+  void _scheduleBusTrailRestart() {
+    _busTrailRestartTimer?.cancel();
+    unawaited(_updateBusTrailSource());
+    _busTrailRestartTimer = Timer(const Duration(seconds: 2), () {
+      _busTrailRestartTimer = null;
+      if (!mounted || !_layersReady || _busTrailRange() == null) return;
+      _busTrailController.forward(from: 0);
+    });
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -230,6 +255,7 @@ class RouteMapState extends State<RouteMap>
     _locationController = null;
     _stopCompass();
     _pulseController.dispose();
+    _busTrailRestartTimer?.cancel();
     _busTrailController.dispose();
     _styleController = null;
     _mapController = null;
@@ -986,12 +1012,20 @@ class RouteMapState extends State<RouteMap>
   }
 
   void _syncBusTrailAnimation() {
-    final bool hasTrail = _busTrailRange() != null;
-    if (hasTrail) {
-      if (!_busTrailController.isAnimating) {
-        _busTrailController.repeat();
+    final ({RoutePath path, double start, double end, BusEta bus})? range =
+        _busTrailRange();
+    if (range != null) {
+      final int milliseconds =
+          ((range.end - range.start) / _busTrailSpeedMetersPerSecond * 1000)
+              .round()
+              .clamp(400, 60000);
+      _busTrailController.duration = Duration(milliseconds: milliseconds);
+      if (!_busTrailController.isAnimating && _busTrailRestartTimer == null) {
+        _busTrailController.forward(from: 0);
       }
     } else {
+      _busTrailRestartTimer?.cancel();
+      _busTrailRestartTimer = null;
       if (_busTrailController.isAnimating) {
         _busTrailController.stop();
       }
@@ -1029,7 +1063,7 @@ class RouteMapState extends State<RouteMap>
         _busTrailRange();
     if (range == null) return _emptyGeoJson();
 
-    const int segmentCount = 64;
+    const int segmentCount = 160;
     const double trailFraction = 0.42;
     final double span = range.end - range.start;
     final double progress = _busTrailController.value;
