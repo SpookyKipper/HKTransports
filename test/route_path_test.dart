@@ -74,6 +74,24 @@ void main() {
     expect(projection.distanceFromPath, closeTo(55.0, 3.0));
   });
 
+  test('slices through the intermediate waypoint', () {
+    final RoutePath path = RoutePath.fromGeoJson(<String, dynamic>{
+      'type': 'LineString',
+      'coordinates': <dynamic>[
+        <double>[114.0, 22.0],
+        <double>[114.001, 22.0],
+        <double>[114.001, 22.001],
+      ],
+    })!;
+
+    final List<RoutePoint> points = path.slice(50, 150);
+
+    expect(points.length, greaterThanOrEqualTo(3));
+    expect(points.first.lng, closeTo(114.00049, 0.0002));
+    expect(points.any((RoutePoint point) => point.lat > 22.0003), isTrue);
+    expect(points.last.lat, closeTo(22.00043, 0.0002));
+  });
+
   test('returns null for unusable geometry', () {
     expect(
       RoutePath.fromGeoJson(<String, dynamic>{

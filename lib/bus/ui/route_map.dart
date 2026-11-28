@@ -643,10 +643,33 @@ class RouteMapState extends State<RouteMap>
       );
     }
 
-    final LngLatBounds bounds = LngLatBounds.fromPoints(<Geographic>[
+    final List<Geographic> focusPoints = <Geographic>[
       Geographic(lon: station.stop.lng, lat: station.stop.lat),
       Geographic(lon: bus.lng, lat: bus.lat),
-    ]);
+    ];
+    final RoutePath? path = _routePath;
+    final ({double distance, RoutePoint point})? busPosition =
+        _busPathPosition();
+    if (path != null && busPosition != null) {
+      final RouteProjection? stationProjection = path.project(
+        RoutePoint(lat: station.stop.lat, lng: station.stop.lng),
+      );
+      if (stationProjection != null) {
+        final double start = math.min(
+          busPosition.distance,
+          stationProjection.pathDistance,
+        );
+        final double end = math.max(
+          busPosition.distance,
+          stationProjection.pathDistance,
+        );
+        for (final RoutePoint point in path.slice(start, end)) {
+          focusPoints.add(Geographic(lon: point.lng, lat: point.lat));
+        }
+      }
+    }
+
+    final LngLatBounds bounds = LngLatBounds.fromPoints(focusPoints);
     final double minimumSpan = _stationFocusSpan * 2;
     double west = bounds.longitudeWest;
     double east = bounds.longitudeEast;

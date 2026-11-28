@@ -126,6 +126,26 @@ class RoutePath {
     );
   }
 
+  /// Returns the ordered path points between [start] and [end] metres.
+  List<RoutePoint> slice(double start, double end) {
+    if (!start.isFinite || !end.isFinite || end <= start) {
+      return const <RoutePoint>[];
+    }
+    final double from = start.clamp(0.0, length).toDouble();
+    final double to = end.clamp(0.0, length).toDouble();
+    if (to - from < 0.5) return const <RoutePoint>[];
+
+    final List<RoutePoint> result = <RoutePoint>[pointAtDistance(from)];
+    for (int index = 1; index < points.length - 1; index++) {
+      final double distance = _cumulative[index];
+      if (distance > from && distance < to) {
+        result.add(points[index]);
+      }
+    }
+    result.add(pointAtDistance(to));
+    return result;
+  }
+
   static void _readGeoJson(
     Map<String, dynamic> geoJson,
     List<RoutePoint> points,
