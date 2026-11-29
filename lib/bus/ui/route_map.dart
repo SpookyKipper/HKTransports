@@ -62,7 +62,9 @@ class RouteMap extends StatefulWidget {
 }
 
 class RouteMapState extends State<RouteMap>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  // Two controllers (the pulse and the bus trail) share this state, so the
+  // single-ticker mixin is not usable here.
   static const String _baseStyleUrl =
       'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/vt/basemap/WGS84/resources/styles/root.json';
   static const String _basemapTiles =

@@ -78,6 +78,10 @@ class _RoutePage extends StatefulWidget {
   State<_RoutePage> createState() => _RoutePageState();
 }
 
+/// How old a first ETA row may be before the bus at the stop is treated as
+/// having left and the next row takes over.
+const Duration _staleEta = Duration(seconds: 15);
+
 class _RoutePageState extends State<_RoutePage> {
   static const double _stationGap = 3;
   static const double _stationInnerRadius = 8;
@@ -465,6 +469,21 @@ class _RoutePageState extends State<_RoutePage> {
     return cached.etas;
   }
 
+  /// The row the app follows as the bus coming to this stop.
+  ///
+  /// The first row can be past: it can be the bus that has already left. When
+  /// it is more than [_staleEta] old and that bus is at the stop, the second
+  /// row is the bus still coming, so it takes over.
+  BusEta _currentEta(List<BusEta> etas) {
+    final BusEta first = etas.first;
+    final DateTime? time = first.usableEta;
+    if (time == null) return first;
+    final bool stale =
+        DateTime.now().toUtc().difference(time.toUtc()) >= _staleEta;
+    if (!stale || !_isAtStop(first) || etas.length < 2) return first;
+    return etas[1];
+  }
+
   BusEta? _firstEta(List<BusEta>? etas) {
     for (final BusEta eta in etas ?? const <BusEta>[]) {
       // Service notices carry no departure, so the scan looks past them.
@@ -481,7 +500,10 @@ class _RoutePageState extends State<_RoutePage> {
   /// as an arrival. The check looks upstream, or downstream at the terminus
   /// where there is nothing before it.
   List<BusEta>? _etasWithoutPlaceholder(int index) {
-    if (index < 0 || index >= _etas.length) return null;
+    // `_etas` is sparse: it only holds the stops fetched so far, so the route's
+    // own stop count is the bound, not the map length.
+    final int stopCount = widget.route.primaryStops.length;
+    if (index < 0 || index >= stopCount) return null;
     final List<BusEta>? rows = _etas[index];
     if (rows == null || rows.isEmpty) return rows;
     // Only the KMB proprietary feed sends 23:59:59 as a placeholder; open data
@@ -492,13 +514,13 @@ class _RoutePageState extends State<_RoutePage> {
     /// The first row of a nearby stop, reading the route list rather than the
     /// upstream cache so the check also works for stops never expanded.
     DateTime? clockAt(int stop) {
-      if (stop < 0 || stop >= _etas.length) return null;
+      if (stop < 0 || stop >= stopCount) return null;
       return _firstEta(_cachedRouteStopEtas(stop) ?? _etas[stop])?.eta;
     }
 
     if (!isPlaceholderAtStop(
       index: index,
-      stopCount: _etas.length,
+      stopCount: stopCount,
       clockAt: clockAt,
     )) {
       return rows;
@@ -532,21 +554,13 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
 
-    final BusEta first = etas.first;
+    final BusEta first = _currentEta(etas);
     final DateTime? firstEta = first.usableEta;
     final bool firstIsPast =
         firstEta != null &&
-        DateTime.now().toUtc().difference(firstEta.toUtc()) >=
-            const Duration(seconds: 15);
+        DateTime.now().toUtc().difference(firstEta.toUtc()) >= _staleEta;
     if (firstIsPast) {
-      final BusEta selected = _isAtStop(first) && etas.length > 1
-          ? etas[1]
-          : first;
-      _applyMapTarget(
-        requestId,
-        index,
-        _mapTargetFor(selected, index, settings),
-      );
+      _applyMapTarget(requestId, index, _mapTargetFor(first, index, settings));
       return;
     }
 
@@ -722,7 +736,7 @@ class _RoutePageState extends State<_RoutePage> {
 
     final UpstreamTarget timeTarget = resolveUpstreamTarget(
       expandedIndex: index,
-      stopCount: _etas.length,
+      stopCount: widget.route.primaryStops.length,
       rowsAt: (int stop) => _rowsForStop(nearby[stop]),
       arrivedAt: (int stop) {
         final List<BusEta>? list = nearby[stop];
@@ -864,19 +878,22 @@ class _RoutePageState extends State<_RoutePage> {
   /// The two time rows at a stop, ignoring rows that carry no departure.
   StopEtaRows? _rowsForStop(List<BusEta>? list) {
     if (list == null) return null;
-    DateTime? first;
-    DateTime? second;
-    for (final BusEta row in list) {
-      final DateTime? time = row.usableEta;
-      if (time == null) continue;
-      if (first == null) {
-        first = time;
-      } else {
-        second = time;
-        break;
-      }
-    }
-    return StopEtaRows(first: first, second: second);
+    final List<DateTime> times = <DateTime>[
+      for (final BusEta row in list)
+        if (row.usableEta != null) row.usableEta!,
+    ];
+    if (times.isEmpty) return null;
+    // The row the app follows comes first, so the pairing compares the same
+    // bus the list shows.
+    final DateTime currentTime = _currentEta(list).usableEta ?? times.first;
+    final List<DateTime> rest = <DateTime>[
+      for (final DateTime time in times)
+        if (time != currentTime) time,
+    ]..sort();
+    return StopEtaRows(
+      first: currentTime,
+      second: rest.isEmpty ? null : rest.first,
+    );
   }
 
   BusEta? _firstEtaAt(Map<int, List<BusEta>>? etas, int index) {
@@ -995,7 +1012,7 @@ class _RoutePageState extends State<_RoutePage> {
     };
     final UpstreamTarget target = resolveUpstreamTarget(
       expandedIndex: index,
-      stopCount: _etas.length,
+      stopCount: widget.route.primaryStops.length,
       rowsAt: (int stop) => rows[stop],
       arrivedAt: (int stop) => _isArrivedAt(stop),
     );
@@ -1543,14 +1560,13 @@ class _RoutePageState extends State<_RoutePage> {
       }
     }
     final UpstreamEtaNotice? notice = _upstreamEtaNotice;
-    final DateTime? currentEta = _firstEta(_etas[index])?.usableEta;
+    // The banner follows the resolved stop, which already excludes a stop the
+    // bus has left, so it does not depend on the expanded stop's own time.
     final bool showNotice =
         index > 0 &&
         settings.upstreamEtaScan &&
         notice != null &&
-        notice.currentIndex == index &&
-        currentEta != null &&
-        currentEta.isAfter(DateTime.now().toUtc());
+        notice.currentIndex == index;
     final String noticeStopName = showNotice
         ? repository
                   .stopById(stopIds[notice.stopIndex])
