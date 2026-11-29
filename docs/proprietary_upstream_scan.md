@@ -334,9 +334,10 @@ placeholder(expanded) =
     AND (a(expanded - 1) == 23:59:59 OR expanded - 1 has no usable time)
 ```
 
-At the last stop of the route nothing lies upstream, so the check reads
-`expanded + 1` and `expanded + 2` instead. A stop with no usable time matches;
-an index past the end of the list does not.
+The stops above are always checked first. At the last stop of the route the
+check also accepts the two stops before it, so a terminus reached at the end of
+a one-way trip can still be confirmed. A lone 23:59:59 with no matching
+neighbour on either side stays a real departure.
 
 Rules:
 
