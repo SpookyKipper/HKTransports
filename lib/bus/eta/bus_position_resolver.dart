@@ -130,11 +130,13 @@ UpstreamTarget resolveUpstreamTarget({
     // never goes below the furthest stop the distance column reported reached.
     int next = expandedIndex;
     int below = expandedIndex;
-    for (int i = expandedIndex - 1; i > reachedBound; i--) {
+    // Stop 0 is the origin, so the walk never reaches past it.
+    final int lowest = math.max(reachedBound, 0);
+    for (int i = expandedIndex - 1; i >= lowest; i--) {
       final StopEtaRows? rows = rowsAt(i);
-      // Nothing is known about the stop above, so the expanded stop is the
-      // next stop.
-      if (rows == null || rows.isEmpty) return expandedIndex;
+      // Nothing is known about the stop above, so the walk ends at the lowest
+      // stop it has confirmed.
+      if (rows == null || rows.isEmpty) return next;
       final StopEtaRows? belowRows = rowsAt(below);
       if (belowRows == null) return next;
       // Different buses: the next stop is the stop just below the break.
@@ -148,11 +150,43 @@ UpstreamTarget resolveUpstreamTarget({
   }
 
   final int next = resolve();
-  // A stop the bus has reached cannot be its next stop, but the bound never
-  // moves the answer past the expanded stop.
-  final int floor = math.min(reachedBound + 1, expandedIndex);
+  // A stop the bus has reached cannot be its next stop, and the bound never
+  // moves the answer past the expanded stop. With nothing reached there is no
+  // floor at all.
+  final int floor = reachedBound < 0
+      ? 0
+      : math.min(reachedBound + 1, expandedIndex);
   return UpstreamTarget(
     stopIndex: math.max(next, floor),
     reachedBound: reachedBound,
   );
+}
+
+/// Walks the proprietary distances from `N-1` towards the origin and returns
+/// how many stops are certain to have been reached.
+///
+/// The KMB proprietary feed reports the distance from the bus to every stop, so
+/// the stops the bus has certainly reached are found by walking `N-1`, `N-2`
+/// and up while the distance keeps growing by a positive amount. A stop whose
+/// distance fails to grow, is missing, or is not positive ends the walk, which
+/// leaves the previous stop as the last confirmed one.
+///
+/// Returns the index of the furthest stop confirmed reached, or -1.
+int furthestReachedStop({
+  required int expandedIndex,
+  required double? Function(int index) distanceAt,
+}) {
+  double? previous;
+  int reached = -1;
+  // Going up the route the bus is further away, so each stop above must read
+  // a smaller distance than the one below it. The first stop is free to be
+  // anything positive, because there is nothing to compare it with.
+  for (int i = expandedIndex - 1; i >= 0; i--) {
+    final double? distance = distanceAt(i);
+    if (distance == null || distance <= 0) break;
+    if (previous != null && distance >= previous) break;
+    reached = i;
+    previous = distance;
+  }
+  return reached;
 }

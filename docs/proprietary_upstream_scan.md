@@ -394,11 +394,23 @@ origin while each pair belongs to the same bus. It ends at:
 
 ### Distance
 
-Only an arrival counts: `d` of 0 km, or the feed reporting arrived or leaving.
-A positive `d` proves nothing, because the feeds keep a positive distance at
-stops the bus has already passed. Distances are used raw for every operator;
-the old Citybus `-0.05 km` adjustment is gone. Distances never move the answer
-towards the origin, only towards the terminus.
+Distances are raw for every operator; the old Citybus `-0.05 km` adjustment is
+gone.
+
+KMB proprietary distances confirm the stops already reached by walking `N-1`,
+`N-2` and up: each stop above must read a smaller distance than the one below
+it, and the walk ends at the first stop that is missing, zero, or not smaller.
+That furthest confirmed stop bounds the answer from below.
+
+A positive distance alone never proves the bus is still approaching a stop,
+because the feed keeps it at stops already passed. The bound therefore only
+moves the answer towards the terminus, never towards the origin.
+
+### One answer
+
+The map marker and the upstream notice both come from the same
+`resolveUpstreamTarget` call, so they cannot point at different stops. With
+upstream scanning off, the marker simply uses the expanded stop.
 
 ### Operators
 

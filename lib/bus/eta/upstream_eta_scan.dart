@@ -1,18 +1,21 @@
+import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 
-/// A mismatch target within this window is treated as already reached, so the
-/// notice moves to the next stop towards the viewed stop.
-const Duration _arrivingMismatchThreshold = Duration(seconds: 15);
-
+/// One stop above the viewed stop, as the resolver sees it.
 class UpstreamEtaSample {
   const UpstreamEtaSample({
     required this.stopIndex,
-    required this.eta,
+    required this.rows,
     this.arrived = false,
   });
 
   final int stopIndex;
-  final DateTime? eta;
+
+  /// The ETA rows at this stop, already stripped of rows that are not
+  /// departures.
+  final StopEtaRows rows;
+
+  /// Whether the proprietary distance reports the bus having reached it.
   final bool arrived;
 }
 
@@ -53,6 +56,7 @@ bool isPlaceholderAtStop({
       isPlaceholderClock(clockAt(index + 1));
 }
 
+/// What the page should say about the bus it found.
 class UpstreamEtaNotice {
   const UpstreamEtaNotice({
     required this.currentIndex,
@@ -69,116 +73,63 @@ class UpstreamEtaNotice {
   final bool scheduled;
 }
 
-/// Walks from the currently viewed stop towards the origin and finds the first
-/// place where an upstream arrival time is later than the downstream one.
+/// Builds the notice from the stop the resolver picked.
 ///
-/// [upstream] must be ordered from the stop immediately before the current one
-/// towards the origin. Each item should contain the first ETA for that stop.
-/// A missing or already-passed current ETA returns null; a missing upstream
-/// ETA stops the scan.
-/// When [scanComplete] is set, the scan falls back to the last reached stop,
-/// which is the origin departure notice if the scan reached stop 1.
+/// The notice and the marker share one answer: [target] comes from
+/// [resolveUpstreamTarget], so the banner can never point at a different stop
+/// than the one the marker uses. Returns null when the resolved stop is the
+/// viewed stop itself, because there is nothing upstream to announce.
+UpstreamEtaNotice? upstreamEtaNoticeFrom({
+  required int currentIndex,
+  required UpstreamTarget target,
+  required DateTime? etaAtStop,
+  required bool scheduled,
+}) {
+  final int stopIndex = target.stopIndex;
+  final DateTime? eta = etaAtStop;
+  if (stopIndex >= currentIndex || eta == null) return null;
+  return UpstreamEtaNotice(
+    currentIndex: currentIndex,
+    stopIndex: stopIndex,
+    eta: eta,
+    remainingStops: currentIndex - stopIndex,
+    scheduled: scheduled,
+  );
+}
+
+/// Resolves the upstream stop for the viewed stop and describes it.
+///
+/// [upstream] is ordered from the stop immediately before [currentIndex]
+/// towards the origin, matching the order the page fetches them in. Stops the
+/// page has not fetched yet are simply absent, which ends the walk the same way
+/// an empty stop does.
 UpstreamEtaNotice? findUpstreamEtaNotice({
   required int currentIndex,
-  required DateTime? currentEta,
-  required bool currentArrived,
   required Iterable<UpstreamEtaSample> upstream,
-  required DateTime now,
+  required int stopCount,
   required bool scheduled,
-  bool scanComplete = false,
+  StopEtaRows? currentRows,
 }) {
-  if (currentEta == null || !currentEta.isAfter(now)) return null;
-  final List<UpstreamEtaSample> samples = upstream.toList(growable: false);
   final Map<int, UpstreamEtaSample> byIndex = <int, UpstreamEtaSample>{
-    for (final UpstreamEtaSample sample in samples) sample.stopIndex: sample,
+    for (final UpstreamEtaSample sample in upstream) sample.stopIndex: sample,
   };
-  DateTime? downstreamEta = currentEta;
-  int downstreamIndex = currentIndex;
-
-  for (final UpstreamEtaSample sample in samples) {
-    final DateTime? eta = sample.eta;
-    if (eta == null) return null;
-    if (downstreamEta != null && eta.isAfter(downstreamEta)) {
-      int targetIndex = downstreamIndex;
-      DateTime? targetEta = downstreamEta;
-      bool targetArrived = _effectivelyArrived(
-        targetEta,
-        targetIndex == currentIndex
-            ? currentArrived
-            : (byIndex[targetIndex]?.arrived ?? false),
-        now,
-      );
-      while (targetIndex < currentIndex && targetArrived) {
-        targetIndex++;
-        targetEta = targetIndex == currentIndex
-            ? currentEta
-            : byIndex[targetIndex]?.eta;
-        if (targetEta == null) return null;
-        targetArrived = _effectivelyArrived(
-          targetEta,
-          targetIndex == currentIndex
-              ? currentArrived
-              : (byIndex[targetIndex]?.arrived ?? false),
-          now,
-        );
-      }
-      if (targetIndex > currentIndex || targetEta == null) return null;
-      if (targetIndex == currentIndex &&
-          (currentArrived || !targetEta.isAfter(now))) {
-        return null;
-      }
-      return UpstreamEtaNotice(
-        currentIndex: currentIndex,
-        stopIndex: targetIndex,
-        eta: targetEta,
-        remainingStops: currentIndex - targetIndex,
-        scheduled: scheduled,
-      );
-    }
-    downstreamEta = eta;
-    downstreamIndex = sample.stopIndex;
-  }
-  if (scanComplete && samples.isNotEmpty) {
-    final UpstreamEtaSample last = samples.last;
-    int targetIndex = last.stopIndex;
-    DateTime? targetEta = last.eta;
-    bool targetPassed = _pastTarget(targetEta, last.arrived, now);
-    while (targetIndex < currentIndex && targetPassed) {
-      targetIndex++;
-      if (targetIndex == currentIndex) {
-        targetEta = currentEta;
-        targetPassed = _pastTarget(targetEta, currentArrived, now);
-      } else {
-        final UpstreamEtaSample? sample = byIndex[targetIndex];
-        targetEta = sample?.eta;
-        targetPassed = _pastTarget(targetEta, sample?.arrived ?? false, now);
-      }
-    }
-    if (targetIndex > currentIndex || targetEta == null) return null;
-    if (targetIndex == currentIndex &&
-        (currentArrived || !targetEta.isAfter(now))) {
-      return null;
-    }
-    return UpstreamEtaNotice(
-      currentIndex: currentIndex,
-      stopIndex: targetIndex,
-      eta: targetEta,
-      remainingStops: currentIndex - targetIndex,
-      scheduled: scheduled,
-    );
-  }
-  return null;
-}
-
-bool _effectivelyArrived(DateTime? eta, bool statusArrived, DateTime now) {
-  if (statusArrived) return true;
-  if (eta == null) return true;
-  if (!eta.isAfter(now)) return true;
-  return eta.difference(now) < _arrivingMismatchThreshold;
-}
-
-bool _pastTarget(DateTime? eta, bool statusArrived, DateTime now) {
-  if (statusArrived) return true;
-  if (eta == null) return true;
-  return !eta.isAfter(now);
+  // The resolved stop can be the viewed stop itself, so it needs to be part of
+  // the same lookup.
+  final Map<int, StopEtaRows> rows = <int, StopEtaRows>{
+    if (currentRows != null) currentIndex: currentRows,
+    for (final MapEntry<int, UpstreamEtaSample> entry in byIndex.entries)
+      entry.key: entry.value.rows,
+  };
+  final UpstreamTarget target = resolveUpstreamTarget(
+    expandedIndex: currentIndex,
+    stopCount: stopCount,
+    rowsAt: (int index) => rows[index],
+    arrivedAt: (int index) => byIndex[index]?.arrived ?? false,
+  );
+  return upstreamEtaNoticeFrom(
+    currentIndex: currentIndex,
+    target: target,
+    etaAtStop: rows[target.stopIndex]?.first,
+    scheduled: scheduled,
+  );
 }

@@ -1,317 +1,138 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/upstream_eta_scan.dart';
 
 void main() {
+  // The notice is built from the same resolver the marker uses, so these tests
+  // check that the banner reports the marker's stop, never a different one.
+  //
+  // Times are chosen so that the bus's own rows keep the same pace along
+  // the route: a stop 3 minutes further along is 3 minutes later in both rows.
   final DateTime now = DateTime.utc(2026, 11, 14, 12);
+  DateTime minutesFromNow(int minutes) => now.add(Duration(minutes: minutes));
 
-  UpstreamEtaSample sample(int stopIndex, int minutes) {
+  UpstreamEtaSample sample(int stopIndex, int first, int second) {
     return UpstreamEtaSample(
       stopIndex: stopIndex,
-      eta: now.add(Duration(minutes: minutes)),
+      rows: StopEtaRows(
+        first: minutesFromNow(first),
+        second: minutesFromNow(second),
+      ),
     );
   }
 
-  test('finds the stop before an upstream ETA jump', () {
+  const int current = 8;
+  const int stops = 10;
+
+  test('reports the stop the walk stops at', () {
+    // 8, 7, 6 and 5 share one pace. Stop 4 is a different bus, so the bus is
+    // on the leg between 5 and 4 and is heading for the stop just below the
+    // break, 4.
     final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
-      upstream: <UpstreamEtaSample>[
-        sample(7, 18),
-        sample(6, 15),
-        sample(5, 1),
-        sample(4, 20),
-      ],
-      now: now,
+      currentIndex: current,
+      stopCount: stops,
       scheduled: true,
-    );
-
-    expect(notice, isNotNull);
-    expect(notice!.scheduled, isTrue);
-    expect(notice.stopIndex, 5);
-    expect(notice.currentIndex, 8);
-    expect(notice.remainingStops, 3);
-  });
-
-  test('returns null when the upstream ETAs are monotonic', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
+      currentRows: StopEtaRows(
+        first: minutesFromNow(30),
+        second: minutesFromNow(60),
+      ),
       upstream: <UpstreamEtaSample>[
-        sample(7, 16),
-        sample(6, 12),
-        sample(5, 8),
-        sample(4, 3),
+        sample(7, 25, 55),
+        sample(6, 20, 50),
+        sample(5, 15, 45),
+        sample(4, 1, 31),
       ],
-      now: now,
-      scheduled: false,
     );
-
-    expect(notice, isNull);
-  });
-
-  test('shows origin departure after a scheduled bus reaches the origin', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
-      upstream: <UpstreamEtaSample>[
-        sample(7, 18),
-        sample(6, 15),
-        sample(5, 12),
-        sample(4, 9),
-        sample(3, 6),
-        sample(2, 4),
-        sample(1, 2),
-        sample(0, 1),
-      ],
-      now: now,
-      scheduled: true,
-      scanComplete: true,
-    );
-
-    expect(notice, isNotNull);
-    expect(notice!.stopIndex, 0);
-    expect(notice.remainingStops, 8);
-    expect(notice.scheduled, isTrue);
-  });
-
-  test('uses the last reached stop when a scheduled scan stops midway', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
-      upstream: <UpstreamEtaSample>[sample(7, 18), sample(6, 15)],
-      now: now,
-      scheduled: true,
-      scanComplete: true,
-    );
-
-    expect(notice, isNotNull);
-    expect(notice!.stopIndex, 6);
-    expect(notice.remainingStops, 2);
-    expect(notice.scheduled, isTrue);
-  });
-
-  test('moves a passed fallback stop to the next downstream stop', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
-      upstream: <UpstreamEtaSample>[sample(7, 15), sample(6, -2)],
-      now: now,
-      scheduled: true,
-      scanComplete: true,
-    );
-
-    expect(notice, isNotNull);
-    expect(notice!.stopIndex, 7);
-    expect(notice.remainingStops, 1);
-    expect(notice.scheduled, isTrue);
-  });
-
-  test('moves past fallback stops all the way to the current stop', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
-      upstream: <UpstreamEtaSample>[sample(7, -1), sample(6, -2)],
-      now: now,
-      scheduled: false,
-      scanComplete: true,
-    );
-
-    expect(notice, isNotNull);
-    expect(notice!.stopIndex, 8);
-    expect(notice.remainingStops, 0);
-  });
-
-  test('falls back to the last reached stop without a scheduled status', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
-      upstream: <UpstreamEtaSample>[sample(7, 18), sample(6, 15)],
-      now: now,
-      scheduled: false,
-      scanComplete: true,
-    );
-
-    expect(notice, isNotNull);
-    expect(notice!.stopIndex, 6);
-    expect(notice.remainingStops, 2);
-    expect(notice.scheduled, isFalse);
-  });
-
-  test('does not fall back while the scheduled scan is incomplete', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
-      upstream: <UpstreamEtaSample>[sample(7, 18), sample(6, 15)],
-      now: now,
-      scheduled: true,
-    );
-
-    expect(notice, isNull);
-  });
-
-  test('stops when an upstream stop has no live ETA', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 20)),
-      upstream: <UpstreamEtaSample>[
-        sample(7, 15),
-        const UpstreamEtaSample(stopIndex: 6, eta: null),
-        sample(5, 1),
-        sample(4, 20),
-      ],
-      now: now,
-      scheduled: false,
-    );
-
-    expect(notice, isNull);
-  });
-
-  test('returns null when the current stop has no ETA', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: null,
-      upstream: <UpstreamEtaSample>[
-        sample(7, 15),
-        sample(6, 10),
-        sample(5, 1),
-        sample(4, 20),
-      ],
-      now: now,
-      scheduled: false,
-    );
-
-    expect(notice, isNull);
-  });
-
-  test('returns null when the current ETA has already passed', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: true,
-      currentEta: now.subtract(const Duration(seconds: 1)),
-      upstream: <UpstreamEtaSample>[sample(7, 20)],
-      now: now,
-      scheduled: false,
-    );
-
-    expect(notice, isNull);
-  });
-
-  test('detects a one-minute increase from N-1 to N', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 5)),
-      upstream: <UpstreamEtaSample>[sample(7, 6)],
-      now: now,
-      scheduled: false,
-    );
-
-    expect(notice, isNotNull);
-    expect(notice!.stopIndex, 8);
-    expect(notice.remainingStops, 0);
-  });
-
-  test('moves the notice to the next stop when the edge stop has arrived', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 7,
-      currentEta: now.add(const Duration(minutes: 10)),
-      currentArrived: false,
-      upstream: <UpstreamEtaSample>[
-        sample(6, 4),
-        sample(5, 2),
-        sample(4, 0),
-        sample(3, 20),
-      ],
-      now: now,
-      scheduled: false,
-    );
-
-    expect(notice, isNotNull);
-    expect(notice!.stopIndex, 5);
-    expect(notice.remainingStops, 2);
-  });
-
-  test('keeps a notice at a stop 30 seconds away', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 7,
-      currentEta: now.add(const Duration(minutes: 10)),
-      currentArrived: false,
-      upstream: <UpstreamEtaSample>[
-        sample(6, 4),
-        sample(5, 2),
-        UpstreamEtaSample(
-          stopIndex: 4,
-          eta: now.add(const Duration(seconds: 30)),
-        ),
-        sample(3, 20),
-      ],
-      now: now,
-      scheduled: false,
-    );
-
     expect(notice, isNotNull);
     expect(notice!.stopIndex, 4);
-    expect(notice.remainingStops, 3);
+    expect(notice.currentIndex, current);
+    expect(notice.remainingStops, 4);
+    expect(notice.scheduled, isTrue);
+    expect(notice.eta, minutesFromNow(1));
   });
 
-  test('shifts when the edge stop is under 15 seconds away', () {
+  test('the origin is reported when every pair agrees', () {
     final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 7,
-      currentEta: now.add(const Duration(minutes: 10)),
-      currentArrived: false,
-      upstream: <UpstreamEtaSample>[
-        sample(6, 4),
-        sample(5, 2),
-        UpstreamEtaSample(
-          stopIndex: 4,
-          eta: now.add(const Duration(seconds: 10)),
-        ),
-        sample(3, 20),
-      ],
-      now: now,
+      currentIndex: current,
+      stopCount: stops,
       scheduled: false,
+      currentRows: StopEtaRows(
+        first: minutesFromNow(30),
+        second: minutesFromNow(60),
+      ),
+      upstream: <UpstreamEtaSample>[
+        sample(7, 26, 56),
+        sample(6, 22, 52),
+        sample(5, 18, 48),
+        sample(4, 14, 44),
+        sample(3, 10, 40),
+        sample(2, 6, 36),
+        sample(1, 2, 32),
+        sample(0, 1, 31),
+      ],
     );
+    expect(notice, isNotNull);
+    expect(notice!.stopIndex, 0);
+    expect(notice.eta, minutesFromNow(1));
+  });
 
+  test('an empty stop above ends the walk below it', () {
+    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
+      currentIndex: current,
+      stopCount: stops,
+      scheduled: false,
+      currentRows: StopEtaRows(
+        first: minutesFromNow(20),
+        second: minutesFromNow(40),
+      ),
+      upstream: <UpstreamEtaSample>[
+        sample(7, 16, 36),
+        sample(6, 12, 32),
+        sample(5, 8, 28),
+      ],
+    );
+    // Stops 7, 6 and 5 agree, then stop 4 is missing, so 5 is the next stop.
     expect(notice, isNotNull);
     expect(notice!.stopIndex, 5);
-    expect(notice.remainingStops, 2);
   });
 
-  test('uses the current stop when N-1 is later than N', () {
+  test('a pair that disagrees keeps the expanded stop', () {
     final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: false,
-      currentEta: now.add(const Duration(minutes: 5)),
-      upstream: <UpstreamEtaSample>[sample(7, 20)],
-      now: now,
+      currentIndex: current,
+      stopCount: stops,
       scheduled: false,
+      currentRows: StopEtaRows(
+        first: minutesFromNow(20),
+        second: minutesFromNow(40),
+      ),
+      upstream: <UpstreamEtaSample>[sample(7, 1, 21)],
     );
-
+    // 7 belongs to another bus, so the bus is on the leg between 7 and 8 and
+    // the stop just below the break, 7, is the one being announced.
     expect(notice, isNotNull);
-    expect(notice!.stopIndex, 8);
-    expect(notice.remainingStops, 0);
+    expect(notice!.stopIndex, 7);
   });
 
-  test('hides the current stop when it has already arrived', () {
+  test('an arrived stop bounds the answer', () {
     final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: 8,
-      currentArrived: true,
-      currentEta: now,
-      upstream: <UpstreamEtaSample>[sample(7, 20)],
-      now: now,
+      currentIndex: current,
+      stopCount: stops,
       scheduled: false,
+      currentRows: StopEtaRows(
+        first: minutesFromNow(20),
+        second: minutesFromNow(40),
+      ),
+      upstream: <UpstreamEtaSample>[
+        UpstreamEtaSample(
+          stopIndex: 7,
+          rows: StopEtaRows(first: minutesFromNow(16)),
+          arrived: true,
+        ),
+        sample(6, 12, 32),
+      ],
     );
-
+    // The bus has reached 7, so 7 cannot be its next stop and no upstream
+    // notice should point at or above it.
     expect(notice, isNull);
   });
 }

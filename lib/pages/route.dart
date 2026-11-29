@@ -465,23 +465,6 @@ class _RoutePageState extends State<_RoutePage> {
     return cached.etas;
   }
 
-  bool _isArrivedEta(BusEta? eta, DateTime now) {
-    if (eta == null) return false;
-    if (etaArrivedAtStop(eta)) return true;
-    final String status = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
-        .toLowerCase();
-    if (status.contains('已到達') ||
-        status.contains('已到站') ||
-        status.contains('arrived') ||
-        status.contains('正在離') ||
-        status.contains('leaving') ||
-        status.contains('departing')) {
-      return true;
-    }
-    final DateTime? time = eta.eta;
-    return time != null && !time.isAfter(now);
-  }
-
   BusEta? _firstEta(List<BusEta>? etas) {
     for (final BusEta eta in etas ?? const <BusEta>[]) {
       // Service notices carry no departure, so the scan looks past them.
@@ -811,11 +794,18 @@ class _RoutePageState extends State<_RoutePage> {
 
     // Times decide which stop comes next; distances only confirm a stop the
     // bus has reached, so they can move the answer forward but never back.
+    // The proprietary distance says how far each stop still is, so walking
+    // N-1, N-2 and up confirms the stops the bus has certainly reached.
+    final int reached = furthestReachedStop(
+      expandedIndex: index,
+      distanceAt: (int stop) =>
+          _effectiveDistance(_firstEtaAt(proprietary, stop)),
+    );
     final UpstreamTarget timeTarget = resolveUpstreamTarget(
       expandedIndex: index,
       stopCount: open.length,
       rowsAt: (int stop) => _rowsForOpenStop(open, stop),
-      arrivedAt: (int stop) => _arrivedAtProprietary(proprietary, stop),
+      arrivedAt: (int stop) => reached >= 0 && stop <= reached,
     );
     final int candidateIndex = timeTarget.stopIndex;
     final BusEta? candidateEta =
@@ -869,15 +859,6 @@ class _RoutePageState extends State<_RoutePage> {
       }
     }
     return StopEtaRows(first: first, second: second);
-  }
-
-  /// Whether the proprietary feed reports the bus having reached a stop.
-  ///
-  /// Only an arrival counts. A positive distance says nothing, because the
-  /// feed also keeps a positive distance at stops the bus has already passed.
-  bool _arrivedAtProprietary(Map<int, List<BusEta>> proprietary, int index) {
-    final BusEta? row = _firstEtaAt(proprietary, index);
-    return row != null && _isAtStop(row);
   }
 
   /// The two time rows at a stop, ignoring rows that carry no departure.
@@ -958,89 +939,98 @@ class _RoutePageState extends State<_RoutePage> {
     if (!mounted || !_settings.upstreamEtaScan || _expandedIndex != index) {
       return;
     }
-    // MTR has no per-stop rows to walk: its ETA is route-level only, so a scan
-    // would compare unrelated times.
-    if (widget.route.companies.contains(BusCompany.mtr)) {
-      if (_upstreamEtaNotice != null) {
-        _setUpstreamEtaNotice(null);
-      }
+    final int requestId = ++_upstreamEtaRequestId;
+    // One answer for the banner and the marker: both come from the same walk.
+    final ({UpstreamTarget target, Map<int, StopEtaRows>? rows})? resolved =
+        await _resolveUpstream(index, useCache: useCache);
+    if (!mounted ||
+        requestId != _upstreamEtaRequestId ||
+        _expandedIndex != index) {
       return;
     }
-    final int requestId = ++_upstreamEtaRequestId;
-    if (index == 0) {
-      if (_upstreamEtaNotice != null) {
-        _setUpstreamEtaNotice(null);
-      }
+    final Map<int, StopEtaRows>? rows = resolved?.rows;
+    if (resolved == null || rows == null) {
+      if (_upstreamEtaNotice != null) _setUpstreamEtaNotice(null);
       return;
     }
     final BusEta? current = _firstEta(_etasWithoutPlaceholder(index));
-    final DateTime now = DateTime.now().toUtc();
-    final DateTime? currentEta = current?.usableEta;
-    if (current == null || currentEta == null || !currentEta.isAfter(now)) {
-      if (_upstreamEtaNotice != null) {
-        _setUpstreamEtaNotice(null);
-      }
-      return;
-    }
-    final bool currentScheduled = current.isScheduledLike;
-    final bool currentArrived = _isArrivedEta(current, now);
+    _setMapTargetFromUpstream(index, resolved.target, rows);
+    _setUpstreamEtaNotice(
+      upstreamEtaNoticeFrom(
+        currentIndex: index,
+        target: resolved.target,
+        etaAtStop: rows[resolved.target.stopIndex]?.first,
+        scheduled: current?.isScheduledLike ?? false,
+      ),
+    );
+  }
 
-    final List<UpstreamEtaSample> samples = <UpstreamEtaSample>[];
+  /// Walks upstream from [index] with the rules the marker uses.
+  ///
+  /// Returns null when the route has no upstream to walk: MTR, the origin, or
+  /// a route with no open-data rows. Otherwise returns the resolved stop and
+  /// the rows that were read, which both the notice and the marker use.
+  Future<({UpstreamTarget target, Map<int, StopEtaRows>? rows})?>
+  _resolveUpstream(int index, {bool useCache = true}) async {
+    if (index == 0) return null;
+    if (widget.route.companies.contains(BusCompany.mtr)) return null;
+
+    // Read every stop above the viewed one, so the walk sees the same rows the
+    // marker does. A failed stop ends the walk rather than inventing a gap.
+    final Map<int, List<BusEta>> stops = <int, List<BusEta>>{
+      index: _etasWithoutPlaceholder(index) ?? const <BusEta>[],
+    };
     for (int i = index - 1; i >= 0; i--) {
-      final List<BusEta> etas;
       try {
-        etas = await _fetchRouteStopEtas(i, useCache: useCache);
+        stops[i] = await _fetchRouteStopEtas(i, useCache: useCache);
       } catch (error) {
         debugPrint('Upstream ETA scan failed at $i: $error');
         break;
       }
-      if (!mounted ||
-          requestId != _upstreamEtaRequestId ||
-          _expandedIndex != index) {
-        return;
-      }
-      final BusEta? upstream = _firstEta(etas);
-      final DateTime? upstreamEta = upstream?.usableEta;
-      if (upstreamEta == null) break;
-      samples.add(
-        UpstreamEtaSample(
-          stopIndex: i,
-          eta: upstreamEta,
-          arrived: _isArrivedEta(upstream, now),
-        ),
-      );
-      final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-        currentIndex: index,
-        currentEta: currentEta,
-        currentArrived: currentArrived,
-        upstream: samples,
-        now: now,
-        scheduled: currentScheduled,
-      );
-      if (notice != null) {
-        _setUpstreamEtaNotice(notice);
-        return;
-      }
+      if (!mounted || _expandedIndex != index) return null;
     }
+    final Map<int, StopEtaRows> rows = <int, StopEtaRows>{
+      for (final MapEntry<int, List<BusEta>> entry in stops.entries)
+        entry.key: _rowsForStop(entry.value) ?? const StopEtaRows(),
+    };
+    final UpstreamTarget target = resolveUpstreamTarget(
+      expandedIndex: index,
+      stopCount: _etas.length,
+      rowsAt: (int stop) => rows[stop],
+      arrivedAt: (int stop) => _isArrivedAt(stop),
+    );
+    return (target: target, rows: rows);
+  }
 
-    if (mounted && requestId == _upstreamEtaRequestId) {
-      if (samples.isNotEmpty) {
-        final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-          currentIndex: index,
-          currentEta: currentEta,
-          currentArrived: currentArrived,
-          upstream: samples,
-          now: now,
-          scheduled: currentScheduled,
-          scanComplete: true,
-        );
-        if (notice != null) {
-          _setUpstreamEtaNotice(notice);
-          return;
-        }
-      }
-      _setUpstreamEtaNotice(null);
-    }
+  /// Whether the stop's rows report the bus having reached it, so it bounds
+  /// the search.
+  bool _isArrivedAt(int stop) {
+    final BusEta? row = _firstEta(_cachedRouteStopEtas(stop) ?? _etas[stop]);
+    return row != null && _isAtStop(row);
+  }
+
+  /// Points the marker at the stop the upstream walk resolved.
+  ///
+  /// When upstream scanning is on, the marker follows the resolved stop and
+  /// uses that stop's own distance, so the banner and the marker cannot
+  /// disagree. With scanning off the page keeps using the expanded stop.
+  void _setMapTargetFromUpstream(
+    int index,
+    UpstreamTarget target,
+    Map<int, StopEtaRows> rows,
+  ) {
+    if (!mounted || _disposed || _expandedIndex != index) return;
+    final AppSettings settings = _settings;
+    final int stopIndex = target.stopIndex;
+    final BusEta? row =
+        _firstEta(_cachedRouteStopEtas(stopIndex) ?? _etas[stopIndex]) ??
+        (stopIndex == index ? _firstEta(_etasWithoutPlaceholder(index)) : null);
+    // The notice update that follows rebuilds the page, so no separate
+    // setState is needed here.
+    _mapBusTarget = row == null
+        ? null
+        : _mapTargetFor(row, stopIndex, settings);
+    _mapBusTargetExpanded = index;
   }
 
   void _setUpstreamEtaNotice(UpstreamEtaNotice? notice) {

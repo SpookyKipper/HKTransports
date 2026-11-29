@@ -118,21 +118,15 @@ void main() {
       expect(target.stopIndex, 0);
     });
 
-    test('an empty stop above makes the expanded stop the next stop', () {
+    test('an empty stop above the last confirmed stop ends the walk', () {
       final target = resolve(<int, StopEtaRows?>{
         0: stop(at(12, 0, 0)),
         1: null,
         2: stop(at(12, 4, 0)),
         3: stop(at(12, 6, 0)),
       }, expanded: 3);
-      expect(target.stopIndex, 3);
-      final gap = resolve(<int, StopEtaRows?>{
-        0: stop(at(12, 0, 0)),
-        1: null,
-        2: null,
-        3: stop(at(12, 6, 0)),
-      }, expanded: 3);
-      expect(gap.stopIndex, 3);
+      // 2 and 3 agree; stop 1 is empty, so 2 is the lowest confirmed stop.
+      expect(target.stopIndex, 2);
     });
 
     test('a mismatch at the expanded stop keeps it as the next stop', () {
@@ -188,6 +182,60 @@ void main() {
         2: stop(at(12, 4, 0)),
       }, expanded: 2);
       expect(target.stopIndex, 2);
+    });
+  });
+
+  group('proprietary distance walk', () {
+    test('walks N-1, N-2 and up while the distance grows', () {
+      // KMB 106 at 12:29:42: 34..38 read 835, 999, 1363, 1624, 1867 m.
+      final Map<int, double?> distances = <int, double?>{
+        34: 0.835,
+        35: 0.999,
+        36: 1.363,
+        37: 1.624,
+        38: 1.867,
+      };
+      expect(
+        furthestReachedStop(
+          expandedIndex: 38,
+          distanceAt: (int i) => distances[i],
+        ),
+        34,
+      );
+    });
+
+    test('a stop that does not grow ends the walk', () {
+      final Map<int, double?> distances = <int, double?>{
+        0: 3.0,
+        1: 2.0,
+        2: 2.5,
+        3: 1.0,
+      };
+      // 2 is further than 1, so the walk stops at 1: the bus is past 1 but not
+      // proven past 2.
+      expect(
+        furthestReachedStop(
+          expandedIndex: 3,
+          distanceAt: (int i) => distances[i],
+        ),
+        1,
+      );
+    });
+
+    test('a missing or zero distance stops the walk', () {
+      final Map<int, double?> atZero = <int, double?>{2: 0.0, 1: 2.0, 0: 3.0};
+      expect(
+        furthestReachedStop(expandedIndex: 3, distanceAt: (int i) => atZero[i]),
+        -1,
+      );
+      final Map<int, double?> missing = <int, double?>{1: 2.0, 0: 3.0};
+      expect(
+        furthestReachedStop(
+          expandedIndex: 3,
+          distanceAt: (int i) => missing[i],
+        ),
+        -1,
+      );
     });
   });
 }
