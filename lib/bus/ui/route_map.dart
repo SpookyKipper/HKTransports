@@ -1053,11 +1053,9 @@ class RouteMapState extends State<RouteMap>
       return (distance: projection?.pathDistance ?? 0, point: stopPoint);
     }
 
-    final double? distanceKm = bus.distanceKm;
-    if (distanceKm == null) return null;
-    final double effectiveDistanceKm = bus.company == BusCompany.ctb
-        ? math.max(0, distanceKm - 0.05)
-        : distanceKm;
+    // Raw distance for every operator; Citybus used to be shortened by 0.05 km.
+    final double? effectiveDistanceKm = bus.distanceKm;
+    if (effectiveDistanceKm == null) return null;
     if (effectiveDistanceKm <= 0) {
       return (distance: projection?.pathDistance ?? 0, point: stopPoint);
     }

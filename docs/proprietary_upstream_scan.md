@@ -357,17 +357,51 @@ Rules:
 - An unflagged `23:59:59` stays a normal ETA and is shown.
 - `BusEta.isNoDeparture` marks notice rows; the clients drop those.
 
-## Pending implementation checklist
+## Bus location (implemented)
 
-- [x] Never show or scan a repeated KMB proprietary `23:59:59` placeholder.
-- [x] Never show or scan a service-notice row.
-- [ ] Add second ETA time to upstream samples.
-- [ ] Apply the shared ETA-pair correctness rule to all ETA-based scans.
-- [ ] Treat equal first-row times as a mismatch.
-- [ ] Use open-data all-stop ETAs for the KMB timing scan.
-- [ ] Add KMB proprietary distance checks for `N-6`, `N-5`, and `N-4`.
-- [ ] Fall back to `N-3` when all three checks fail.
-- [ ] Implement Citybus gap-consistency distance scanning.
-- [ ] Remove the Citybus `-0.05 km` adjustment.
-- [ ] Disable upstream scanning for MTR.
-- [ ] Add tests for all tolerance boundaries and fallbacks.
+`lib/bus/eta/bus_position_resolver.dart` decides which stop the bus is heading
+for. The rules come from live KMB and Citybus data.
+
+### Which rows are compared
+
+Rows that are not departures are dropped first: service notices, and the KMB
+proprietary `23:59:59` placeholder confirmed by its neighbours (see below).
+
+### Pairing two neighbouring stops
+
+The feeds do not label rows by bus, and the first row at one stop can belong to
+a later bus than the first row at the other. `compareStopPair` therefore tries
+the first/first, first/second and second/first pairings. A pairing counts when:
+
+```text
+a(downstream) > a(upstream)
+AND c(downstream) > c(upstream)
+AND |(a(downstream) - a(upstream)) - (c(downstream) - c(upstream))| <= 10 s
+```
+
+A row that exists on only one side is not compared with anything; it simply has
+no second opinion. One row on each side compares as `a`/`c` only.
+
+### Walking towards the origin
+
+The walk starts at the stop above the expanded stop and moves towards the
+origin while each pair belongs to the same bus. It ends at:
+
+- **a stop with no rows** - the stop below it is the next stop;
+- **a pair that disagrees** - the next stop is the stop just below the break;
+- **the furthest stop the distance column reports reached** - the bus cannot be
+  heading for a stop before one it has already passed.
+
+### Distance
+
+Only an arrival counts: `d` of 0 km, or the feed reporting arrived or leaving.
+A positive `d` proves nothing, because the feeds keep a positive distance at
+stops the bus has already passed. Distances are used raw for every operator;
+the old Citybus `-0.05 km` adjustment is gone. Distances never move the answer
+towards the origin, only towards the terminus.
+
+### Operators
+
+- MTR never scans upstream; its ETA is route-level only.
+- Citybus uses open data for times and its proprietary feed for distances.
+

@@ -1,0 +1,158 @@
+/// Decides which stop a bus is heading for from its ETA rows.
+///
+/// Times decide which stop comes next; distances only confirm that a stop has
+/// been reached. The rules come from live KMB and Citybus data; see
+/// `docs/proprietary_upstream_scan.md`.
+library;
+
+import 'dart:math' as math;
+
+/// How far a bus's first and second row may disagree between two neighbouring
+/// stops before the two rows describe different buses.
+const Duration etaRowTolerance = Duration(seconds: 10);
+
+/// The rows the resolver compares at one stop.
+class StopEtaRows {
+  const StopEtaRows({this.first, this.second});
+
+  /// First ETA row: the bus the feed lists first at this stop.
+  final DateTime? first;
+
+  /// Second ETA row: the next bus, or a scheduled re-issue of the first.
+  final DateTime? second;
+
+  bool get isEmpty => first == null && second == null;
+}
+
+/// Whether two neighbouring stops are served by the same bus in route order.
+enum EtaPairVerdict {
+  /// The rows agree within [etaRowTolerance], so the bus serves both stops in
+  /// that order and the upstream stop is further along.
+  sameBus,
+
+  /// The rows disagree, so the next stop lies between the two stops.
+  mismatch,
+}
+
+/// Compares [upstream] and [downstream], two neighbouring stops in route order.
+///
+/// The feeds do not label rows by bus: the first row at one stop can belong to
+/// a later bus than the first row at the other. The first/first,
+/// first/second and second/first pairings are therefore tried, and a pairing
+/// counts when it moves forward and the other row of the same stop moves by the
+/// same amount. A row that exists on only one side is not compared, because
+/// there is nothing to hold it to.
+EtaPairVerdict compareStopPair(StopEtaRows upstream, StopEtaRows downstream) {
+  bool agrees(
+    DateTime from,
+    DateTime to,
+    DateTime? otherFrom,
+    DateTime? otherTo,
+  ) {
+    final Duration move = to.difference(from);
+    if (move <= Duration.zero) return false;
+    if (otherFrom == null || otherTo == null) return true;
+    final Duration otherMove = otherTo.difference(otherFrom);
+    if (otherMove <= Duration.zero) return false;
+    return (move - otherMove).abs() <= etaRowTolerance;
+  }
+
+  final DateTime? upstreamFirst = upstream.first;
+  final DateTime? upstreamSecond = upstream.second;
+  final DateTime? downstreamFirst = downstream.first;
+  final DateTime? downstreamSecond = downstream.second;
+
+  for (final List<DateTime?> pairing in <List<DateTime?>>[
+    <DateTime?>[upstreamFirst, downstreamFirst],
+    <DateTime?>[upstreamFirst, downstreamSecond],
+    <DateTime?>[upstreamSecond, downstreamFirst],
+  ]) {
+    final DateTime? from = pairing[0];
+    final DateTime? to = pairing[1];
+    if (from == null || to == null) continue;
+    if (!agrees(from, to, upstreamFirst, downstreamFirst)) continue;
+    // Only two-sided rows can contradict a pairing; a stop with a single row
+    // simply carries no second opinion.
+    final bool bothSidesHaveBothRows =
+        upstreamFirst != null &&
+        upstreamSecond != null &&
+        downstreamFirst != null &&
+        downstreamSecond != null;
+    if (bothSidesHaveBothRows &&
+        !agrees(from, to, upstreamSecond, downstreamSecond)) {
+      continue;
+    }
+    return EtaPairVerdict.sameBus;
+  }
+  return EtaPairVerdict.mismatch;
+}
+
+/// Which stop the bus is heading for.
+class UpstreamTarget {
+  const UpstreamTarget({required this.stopIndex, required this.reachedBound});
+
+  /// The stop the bus is heading for, counted from the origin.
+  final int stopIndex;
+
+  /// Index of the furthest stop the distance column proved the bus reached,
+  /// or -1 when none did.
+  final int reachedBound;
+}
+
+/// Walks towards the origin from [expandedIndex] and returns the stop the bus
+/// is heading for.
+///
+/// [rowsAt] returns the rows at a stop, or null when the stop is out of range.
+/// The walk starts at the stop before [expandedIndex] and moves towards the
+/// origin while each pair of neighbouring stops belongs to the same bus. It
+/// stops at:
+///
+/// - a stop with no rows, which means the stop it came from is the next one;
+/// - a pair whose rows disagree, which means the next stop is between them;
+/// - the furthest stop the distance column proved reached, since the bus
+///   cannot be heading for a stop before a stop it has already passed.
+UpstreamTarget resolveUpstreamTarget({
+  required int expandedIndex,
+  required int stopCount,
+  required StopEtaRows? Function(int index) rowsAt,
+  required bool Function(int index) arrivedAt,
+}) {
+  // The distance column can only say a stop was reached, never that the bus is
+  // still before it, so the furthest such stop bounds the answer.
+  int reachedBound = -1;
+  for (int i = 0; i < expandedIndex; i++) {
+    if (arrivedAt(i)) reachedBound = i;
+  }
+
+  int resolve() {
+    // The expanded stop is the furthest stop the bus can be heading for. Each
+    // confirmed pair moves the answer one stop towards the origin. The walk
+    // never goes below the furthest stop the distance column reported reached.
+    int next = expandedIndex;
+    int below = expandedIndex;
+    for (int i = expandedIndex - 1; i > reachedBound; i--) {
+      final StopEtaRows? rows = rowsAt(i);
+      // Nothing is known about the stop above, so the expanded stop is the
+      // next stop.
+      if (rows == null || rows.isEmpty) return expandedIndex;
+      final StopEtaRows? belowRows = rowsAt(below);
+      if (belowRows == null) return next;
+      // Different buses: the next stop is the stop just below the break.
+      if (compareStopPair(rows, belowRows) == EtaPairVerdict.mismatch) {
+        return i + 1;
+      }
+      next = i;
+      below = i;
+    }
+    return next;
+  }
+
+  final int next = resolve();
+  // A stop the bus has reached cannot be its next stop, but the bound never
+  // moves the answer past the expanded stop.
+  final int floor = math.min(reachedBound + 1, expandedIndex);
+  return UpstreamTarget(
+    stopIndex: math.max(next, floor),
+    reachedBound: reachedBound,
+  );
+}

@@ -16,6 +16,7 @@ import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/eta/eta_service.dart';
 import 'package:hktransports/bus/eta/upstream_eta_scan.dart';
+import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
 import 'package:hktransports/bus/nlb/nlb_timetable_service.dart';
@@ -670,13 +671,11 @@ class _RoutePageState extends State<_RoutePage> {
     return distance != null && distance <= 0;
   }
 
-  double? _effectiveDistance(BusEta? eta) {
-    final double? distance = eta?.distanceKm;
-    if (distance == null || eta == null) return null;
-    return eta.company == BusCompany.ctb
-        ? math.max(0, distance - 0.05)
-        : distance;
-  }
+  /// The proprietary distance, used as reported.
+  ///
+  /// Citybus distances used to be shortened by 0.05 km; the live data showed
+  /// that adjustment pushing the marker short of the stop, so it was removed.
+  double? _effectiveDistance(BusEta? eta) => eta?.distanceKm;
 
   Future<RoutePath?> _mapPath() async {
     final String key = widget.route.key;
@@ -716,10 +715,10 @@ class _RoutePageState extends State<_RoutePage> {
       return null;
     }
 
-    BusEta best = first;
-    int bestIndex = index;
-    BusEta? previousFirst;
-    double previousDistance = expandedDistance;
+    // Citybus open data carries the times and the proprietary feed the
+    // distances. Read the neighbouring stops once so both rules see the same
+    // rows, then let the times pick the next stop.
+    final Map<int, List<BusEta>> nearby = <int, List<BusEta>>{index: etas};
     for (int i = index - 1; i >= 0; i--) {
       List<BusEta> list;
       try {
@@ -734,16 +733,22 @@ class _RoutePageState extends State<_RoutePage> {
         return null;
       }
       if (list.isEmpty) break;
-      final BusEta eta = list.first;
-      if (i == index - 1) previousFirst = eta;
-      final double? distance = _effectiveDistance(eta);
-      if (distance == null) break;
-      if (distance <= 0) break;
-      if (distance >= previousDistance) break;
-      best = eta;
-      bestIndex = i;
-      previousDistance = distance;
+      nearby[i] = list;
     }
+    final BusEta? previousFirst = nearby[index - 1]?.firstOrNull;
+
+    final UpstreamTarget timeTarget = resolveUpstreamTarget(
+      expandedIndex: index,
+      stopCount: _etas.length,
+      rowsAt: (int stop) => _rowsForStop(nearby[stop]),
+      arrivedAt: (int stop) {
+        final List<BusEta>? list = nearby[stop];
+        if (list == null || list.isEmpty) return false;
+        return _isAtStop(list.first);
+      },
+    );
+    final int bestIndex = timeTarget.stopIndex;
+    final BusEta best = nearby[bestIndex]?.firstOrNull ?? first;
 
     final ({BusEta eta, int stopIndex, bool atStop})? pinned =
         _pinnedAtPrevious(
@@ -789,29 +794,6 @@ class _RoutePageState extends State<_RoutePage> {
     }
     if (open == null) return _mapTargetFor(first, index, settings);
 
-    DateTime downstreamEta = firstEta;
-    int downstreamIndex = index;
-    int? mismatchIndex;
-    for (int i = index - 1; i >= 0; i--) {
-      final List<BusEta>? list = open[i + 1];
-      if (list == null || list.isEmpty) break;
-      // Skip notice and placeholder rows: neither bounds the scan.
-      DateTime? eta;
-      for (final BusEta row in list) {
-        if (row.hasUsableEta) {
-          eta = row.usableEta;
-          break;
-        }
-      }
-      if (eta == null) break;
-      if (eta.isAfter(downstreamEta)) {
-        mismatchIndex = i;
-        break;
-      }
-      downstreamEta = eta;
-      downstreamIndex = i;
-    }
-
     final Map<int, List<BusEta>>? proprietary = await _etaService
         .fetchKmbProprietaryRouteEtas(widget.route);
     if (!mounted ||
@@ -826,22 +808,19 @@ class _RoutePageState extends State<_RoutePage> {
     final double? expandedDistance = _effectiveDistance(
       expandedProprietary ?? first,
     );
-    int candidateIndex = index;
-    BusEta? candidateEta = expandedProprietary ?? first;
-    if (mismatchIndex != null) {
-      final BusEta? mismatchEta = _firstEtaAt(proprietary, mismatchIndex);
-      final BusEta? matchedEta = _firstEtaAt(proprietary, downstreamIndex);
-      final double? mismatchDistance = _effectiveDistance(mismatchEta);
-      if (mismatchDistance != null &&
-          expandedDistance != null &&
-          mismatchDistance < expandedDistance) {
-        candidateIndex = mismatchIndex;
-        candidateEta = mismatchEta;
-      } else {
-        candidateIndex = downstreamIndex;
-        candidateEta = matchedEta;
-      }
-    }
+
+    // Times decide which stop comes next; distances only confirm a stop the
+    // bus has reached, so they can move the answer forward but never back.
+    final UpstreamTarget timeTarget = resolveUpstreamTarget(
+      expandedIndex: index,
+      stopCount: open.length,
+      rowsAt: (int stop) => _rowsForOpenStop(open, stop),
+      arrivedAt: (int stop) => _arrivedAtProprietary(proprietary, stop),
+    );
+    final int candidateIndex = timeTarget.stopIndex;
+    final BusEta? candidateEta =
+        _firstEtaAt(proprietary, candidateIndex) ??
+        (candidateIndex == index ? first : null);
 
     final ({BusEta eta, int stopIndex, bool atStop})? pinned =
         _pinnedAtPrevious(
@@ -871,6 +850,52 @@ class _RoutePageState extends State<_RoutePage> {
       settings,
       forceAtStop: candidateIndex == 0,
     );
+  }
+
+  /// The two time rows at an open-data stop, keyed one-based.
+  StopEtaRows? _rowsForOpenStop(Map<int, List<BusEta>> open, int index) {
+    final List<BusEta>? list = open[index + 1];
+    if (list == null) return null;
+    DateTime? first;
+    DateTime? second;
+    for (final BusEta row in list) {
+      final DateTime? time = row.usableEta;
+      if (time == null) continue;
+      if (first == null) {
+        first = time;
+      } else {
+        second = time;
+        break;
+      }
+    }
+    return StopEtaRows(first: first, second: second);
+  }
+
+  /// Whether the proprietary feed reports the bus having reached a stop.
+  ///
+  /// Only an arrival counts. A positive distance says nothing, because the
+  /// feed also keeps a positive distance at stops the bus has already passed.
+  bool _arrivedAtProprietary(Map<int, List<BusEta>> proprietary, int index) {
+    final BusEta? row = _firstEtaAt(proprietary, index);
+    return row != null && _isAtStop(row);
+  }
+
+  /// The two time rows at a stop, ignoring rows that carry no departure.
+  StopEtaRows? _rowsForStop(List<BusEta>? list) {
+    if (list == null) return null;
+    DateTime? first;
+    DateTime? second;
+    for (final BusEta row in list) {
+      final DateTime? time = row.usableEta;
+      if (time == null) continue;
+      if (first == null) {
+        first = time;
+      } else {
+        second = time;
+        break;
+      }
+    }
+    return StopEtaRows(first: first, second: second);
   }
 
   BusEta? _firstEtaAt(Map<int, List<BusEta>>? etas, int index) {
@@ -931,6 +956,14 @@ class _RoutePageState extends State<_RoutePage> {
 
   Future<void> _scanUpstreamEta(int index, {bool useCache = true}) async {
     if (!mounted || !_settings.upstreamEtaScan || _expandedIndex != index) {
+      return;
+    }
+    // MTR has no per-stop rows to walk: its ETA is route-level only, so a scan
+    // would compare unrelated times.
+    if (widget.route.companies.contains(BusCompany.mtr)) {
+      if (_upstreamEtaNotice != null) {
+        _setUpstreamEtaNotice(null);
+      }
       return;
     }
     final int requestId = ++_upstreamEtaRequestId;
