@@ -564,8 +564,35 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
 
+    // With upstream scanning off the proprietary distance still moves the
+    // marker to an earlier stop; only the ETA walk is skipped.
+    final bool citybusEnabled = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.citybusEtaStatus,
+    );
+    final bool kmbEnabled = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.kmbEtaStatus,
+    );
     if (!settings.upstreamEtaScan) {
-      _applyMapTarget(requestId, index, _mapTargetFor(first, index, settings));
+      ({BusEta eta, int stopIndex, bool atStop})? target;
+      if (first.company == BusCompany.ctb && citybusEnabled) {
+        target = await _resolveCitybusMapTarget(
+          index,
+          etas,
+          settings,
+          requestId,
+        );
+      } else if (first.company == BusCompany.kmb && kmbEnabled) {
+        target = await _resolveKmbMapTarget(index, etas, settings, requestId);
+      } else {
+        target = _mapTargetFor(first, index, settings);
+      }
+      if (!mounted ||
+          _disposed ||
+          requestId != _mapBusTargetRequestId ||
+          _expandedIndex != index) {
+        return;
+      }
+      _applyMapTarget(requestId, index, target);
       return;
     }
 
@@ -588,19 +615,18 @@ class _RoutePageState extends State<_RoutePage> {
       }
     }
 
-    final bool citybusEnabled = settings.isProprietaryEnabled(
-      ProprietaryEndpoint.citybusEtaStatus,
-    );
-    final bool kmbEnabled = settings.isProprietaryEnabled(
-      ProprietaryEndpoint.kmbEtaStatus,
-    );
+    // Upstream scanning decides the stop; the proprietary distance decides
+    // where on the route the marker sits. Without the proprietary feed the
+    // marker is pinned to the resolved stop instead.
     ({BusEta eta, int stopIndex, bool atStop})? target;
     if (first.company == BusCompany.ctb && citybusEnabled) {
       target = await _resolveCitybusMapTarget(index, etas, settings, requestId);
     } else if (first.company == BusCompany.kmb && kmbEnabled) {
       target = await _resolveKmbMapTarget(index, etas, settings, requestId);
     } else {
-      target = _mapTargetFor(first, index, settings);
+      target =
+          _mapTargetFor(first, index, settings) ??
+          _mapTargetForUpstreamStop(index, settings);
     }
     if (!mounted ||
         _disposed ||
@@ -609,6 +635,26 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
     _applyMapTarget(requestId, index, target);
+  }
+
+  /// The resolved upstream stop, used when no proprietary distance is on.
+  ///
+  /// The row has no distance to place the bus along the route, so the marker
+  /// sits on the stop itself. Returns null when the walk has not resolved a
+  /// different stop yet.
+  ({BusEta eta, int stopIndex, bool atStop})? _mapTargetForUpstreamStop(
+    int index,
+    AppSettings settings,
+  ) {
+    final UpstreamEtaNotice? notice = _upstreamEtaNotice;
+    if (notice == null || notice.currentIndex != index) return null;
+    final int stopIndex = notice.stopIndex;
+    if (stopIndex >= index) return null;
+    final BusEta? row =
+        _firstEta(_cachedRouteStopEtas(stopIndex) ?? _etas[stopIndex]) ??
+        _firstEta(_etasWithoutPlaceholder(stopIndex));
+    if (row == null) return null;
+    return _mapTargetFor(row, stopIndex, settings, forceAtStop: true);
   }
 
   void _applyMapTarget(
@@ -634,20 +680,18 @@ class _RoutePageState extends State<_RoutePage> {
     AppSettings settings, {
     bool forceAtStop = false,
   }) {
-    final bool enabled = switch (eta.company) {
-      BusCompany.kmb => settings.isProprietaryEnabled(
-        ProprietaryEndpoint.kmbEtaStatus,
-      ),
-      BusCompany.ctb => settings.isProprietaryEnabled(
-        ProprietaryEndpoint.citybusEtaStatus,
-      ),
+    // The marker needs something to place it: a proprietary distance, or a
+    // stop pin. Open-data-only bus types have neither and draw no marker.
+    final bool hasDistance = _effectiveDistance(eta) != null;
+    final bool supportsMarkers = switch (eta.company) {
+      BusCompany.kmb => true,
+      BusCompany.ctb => true,
       _ => false,
     };
-    if (!enabled) return null;
+    if (!supportsMarkers) return null;
     final bool atStop = forceAtStop || _isAtStop(eta);
     if (!atStop) {
-      final double? distance = _effectiveDistance(eta);
-      if (distance == null || eta.isScheduledLike) return null;
+      if (!hasDistance || eta.isScheduledLike) return null;
     }
     return (eta: eta, stopIndex: stopIndex, atStop: atStop);
   }
@@ -756,17 +800,14 @@ class _RoutePageState extends State<_RoutePage> {
           settings: settings,
         );
     if (pinned != null) return pinned;
-    if (path != null && bestIndex == index - 1) {
-      final double? gap = _routeGapMeters(path, index);
-      if (gap != null && expandedDistance > gap) {
-        return _mapTargetFor(best, bestIndex, settings, forceAtStop: true);
-      }
-    }
+    // Resolving to the stop above already puts the bus there; the pin only
+    // matters when it also reports an arrival.
     return _mapTargetFor(
       best,
       bestIndex,
       settings,
-      forceAtStop: bestIndex == 0,
+      forceAtStop:
+          bestIndex == 0 || (bestIndex == index - 1 && _isAtStop(best)),
     );
   }
 
@@ -802,9 +843,6 @@ class _RoutePageState extends State<_RoutePage> {
     if (proprietary == null) return _mapTargetFor(first, index, settings);
 
     final BusEta? expandedProprietary = _firstEtaAt(proprietary, index);
-    final double? expandedDistance = _effectiveDistance(
-      expandedProprietary ?? first,
-    );
 
     // Times decide which stop comes next; distances only confirm a stop the
     // bus has reached, so they can move the answer forward but never back.
@@ -835,19 +873,6 @@ class _RoutePageState extends State<_RoutePage> {
           settings: settings,
         );
     if (pinned != null) return pinned;
-    if (path != null &&
-        candidateIndex == index - 1 &&
-        expandedDistance != null) {
-      final double? gap = _routeGapMeters(path, index);
-      if (gap != null && expandedDistance > gap) {
-        return _mapTargetFor(
-          candidateEta ?? first,
-          candidateIndex,
-          settings,
-          forceAtStop: true,
-        );
-      }
-    }
     return _mapTargetFor(
       candidateEta ?? first,
       candidateIndex,
@@ -906,6 +931,12 @@ class _RoutePageState extends State<_RoutePage> {
     return list.first;
   }
 
+  /// Whether the bus belongs at the stop above [expandedIndex].
+  ///
+  /// Two independent cases hold the bus there: the stop above reports the bus
+  /// arrived, or the distance left to the expanded stop is shorter than the
+  /// road between the two stops. The expanded stop's own distance is ignored
+  /// when neither holds, because a positive distance proves nothing.
   ({BusEta eta, int stopIndex, bool atStop})? _pinnedAtPrevious({
     required BusEta? previousFirst,
     required BusEta expandedEta,
@@ -913,17 +944,13 @@ class _RoutePageState extends State<_RoutePage> {
     required RoutePath? path,
     required AppSettings settings,
   }) {
-    if (previousFirst == null ||
-        expandedIndex <= 0 ||
-        path == null ||
-        !_isAtStop(previousFirst)) {
-      return null;
-    }
-    final double? gap = _routeGapMeters(path, expandedIndex);
-    final double? expandedDistance = _effectiveDistance(expandedEta);
-    if (gap == null || expandedDistance == null || expandedDistance <= gap) {
-      return null;
-    }
+    if (previousFirst == null || expandedIndex <= 0) return null;
+    final bool pinned = pinnedAtPreviousStop(
+      previousArrived: _isAtStop(previousFirst),
+      gapMeters: path == null ? null : _routeGapMeters(path, expandedIndex),
+      expandedDistanceKm: _effectiveDistance(expandedEta),
+    );
+    if (!pinned) return null;
     return _mapTargetFor(
       previousFirst,
       expandedIndex - 1,

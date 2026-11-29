@@ -89,7 +89,11 @@ EtaPairVerdict compareStopPair(StopEtaRows upstream, StopEtaRows downstream) {
 
 /// Which stop the bus is heading for.
 class UpstreamTarget {
-  const UpstreamTarget({required this.stopIndex, required this.reachedBound});
+  const UpstreamTarget({
+    required this.stopIndex,
+    required this.reachedBound,
+    this.pinnedAtPrevious = false,
+  });
 
   /// The stop the bus is heading for, counted from the origin.
   final int stopIndex;
@@ -97,6 +101,31 @@ class UpstreamTarget {
   /// Index of the furthest stop the distance column proved the bus reached,
   /// or -1 when none did.
   final int reachedBound;
+
+  /// The stop above the expanded stop is where the bus actually is, so the
+  /// marker belongs there rather than at [stopIndex].
+  final bool pinnedAtPrevious;
+}
+
+/// Whether the stop above the expanded stop should hold the bus.
+///
+/// The expanded stop's own distance can be misleading: it can still read a
+/// kilometre while the stop just above reports the bus arrived there. The bus
+/// is then at the stop above, not on its way to the expanded stop. The same
+/// holds when the distance left to the expanded stop is shorter than the road
+/// between the two stops, because the bus cannot cover that road instantly.
+///
+/// [gapMeters] is the along-route distance from the stop above to the expanded
+/// stop, and [expandedDistanceKm] the proprietary distance to the expanded
+/// stop. A null gap leaves only the arrived check.
+bool pinnedAtPreviousStop({
+  required bool previousArrived,
+  required double? gapMeters,
+  required double? expandedDistanceKm,
+}) {
+  if (previousArrived) return true;
+  if (gapMeters == null || expandedDistanceKm == null) return false;
+  return expandedDistanceKm * 1000 < gapMeters;
 }
 
 /// Walks towards the origin from [expandedIndex] and returns the stop the bus

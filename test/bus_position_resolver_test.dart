@@ -238,4 +238,60 @@ void main() {
       );
     });
   });
+
+  group('previous-stop pin', () {
+    test('the stop above reporting arrived holds the bus there', () {
+      // The expanded stop reads 1 km, but the bus is already at the stop above.
+      expect(
+        pinnedAtPreviousStop(
+          previousArrived: true,
+          gapMeters: 300,
+          expandedDistanceKm: 1.0,
+        ),
+        isTrue,
+      );
+    });
+
+    test('a distance shorter than the gap holds the bus above', () {
+      // g(N, N-1) is 300 m but only 50 m are left to the expanded stop.
+      expect(
+        pinnedAtPreviousStop(
+          previousArrived: false,
+          gapMeters: 300,
+          expandedDistanceKm: 0.05,
+        ),
+        isTrue,
+      );
+    });
+
+    test('a distance longer than the gap keeps the bus approaching', () {
+      expect(
+        pinnedAtPreviousStop(
+          previousArrived: false,
+          gapMeters: 300,
+          expandedDistanceKm: 0.9,
+        ),
+        isFalse,
+      );
+    });
+
+    test('without a gap only the arrived flag decides', () {
+      expect(
+        pinnedAtPreviousStop(
+          previousArrived: false,
+          gapMeters: null,
+          expandedDistanceKm: 0.05,
+        ),
+        isFalse,
+      );
+      expect(
+        pinnedAtPreviousStop(
+          previousArrived: true,
+          gapMeters: null,
+          expandedDistanceKm: 0.9,
+        ),
+        isTrue,
+      );
+    });
+  });
 }
