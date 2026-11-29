@@ -178,6 +178,23 @@ class KmbEtaV3Client {
         );
         continue;
       }
+      if (_isServiceNoticeRow(display)) {
+        // e.g. `此路線只於星期一至五提供服務`: the feed still sends
+        // `ex = 23:59:59`, which must not be shown or used as an arrival.
+        result.add(
+          BusEta(
+            company: BusCompany.kmb,
+            eta: null,
+            remarkZh: _cleanRemark(display),
+            remarkEn: _cleanRemark(display),
+            destZh: route.dest.zh,
+            destEn: route.dest.en,
+            etaSeq: index + 1,
+            kmbProprietary: true,
+          ),
+        );
+        continue;
+      }
       final RegExpMatch? match = RegExp(
         r'^(\d{1,2}:\d{2})\s*(.*)$',
       ).firstMatch(display);
@@ -186,6 +203,8 @@ class KmbEtaV3Client {
       final bool solarPowered =
           display.contains('☘') || rawRemark.contains('☘');
       final String remark = _cleanRemark(rawRemark);
+      // 23:59:59 is kept as sent; the route page decides whether it is the
+      // placeholder by comparing consecutive stops.
       final DateTime? eta =
           parseEtaTime(value['ex']?.toString()) ?? _parseClock(clock);
       final num? distance = value['dis'] is num
@@ -259,6 +278,14 @@ class KmbEtaV3Client {
         lower.contains('no scheduled bus') ||
         display.contains('沒有預定班次') ||
         display.contains('没有预定班次');
+  }
+
+  /// Rows that describe when the route runs rather than an arrival, such as
+  /// `此路線只於星期一至五提供服務 (公眾假期除外)`.
+  bool _isServiceNoticeRow(String display) {
+    return isNoDepartureRemark(display, display) ||
+        display.contains('提供服務') ||
+        display.contains('提供服务');
   }
 
   bool _isLastBusPassedRow(String display) {

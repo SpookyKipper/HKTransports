@@ -135,15 +135,8 @@ class _RouteEtaViewState extends State<RouteEtaView> {
 
   @override
   Widget build(BuildContext context) {
-    final List<BusEta> etas = (_etas ?? const [])
-        .where(
-          (eta) =>
-              eta.eta != null ||
-              eta.proprietaryTime != null ||
-              eta.proprietaryMinutes != null,
-        )
-        .take(3)
-        .toList();
+    final List<BusEta> all = _etas ?? const <BusEta>[];
+    final List<BusEta> etas = all.where(isDisplayableEtaRow).take(3).toList();
     if (_failed) {
       return const SizedBox.shrink();
     }
@@ -151,6 +144,25 @@ class _RouteEtaViewState extends State<RouteEtaView> {
       return const M3ELoadingIndicator(size: 24);
     }
     if (etas.isEmpty) {
+      // A route with no departure at all still explains itself, for example
+      // `此路線只於星期一至五提供服務`, instead of a bare `--`.
+      BusEta? notice;
+      for (final BusEta eta in all) {
+        if (eta.isNoDeparture) {
+          notice = eta;
+          break;
+        }
+      }
+      final String text =
+          notice?.remark(context.read<AppSettings>().language) ?? '';
+      if (text.isNotEmpty) {
+        return Text(
+          text,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall,
+        );
+      }
       return Text('--', style: Theme.of(context).textTheme.bodySmall);
     }
     return ConstrainedBox(
@@ -173,6 +185,18 @@ class _RouteEtaViewState extends State<RouteEtaView> {
       ),
     );
   }
+}
+
+/// Whether [eta] is a departure worth listing.
+///
+/// Service notices and the `23:59:59` placeholder are never listed as arrivals;
+/// they are handled separately so a route that is not running today shows its
+/// notice instead of a fake time.
+bool isDisplayableEtaRow(BusEta eta) {
+  if (eta.isNoDeparture || eta.placeholderEta) return false;
+  return eta.hasUsableEta ||
+      eta.proprietaryTime != null ||
+      eta.proprietaryMinutes != null;
 }
 
 String? _proprietaryOnlyLabel(

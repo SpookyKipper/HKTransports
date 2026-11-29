@@ -127,9 +127,14 @@ class KmbEtaClient implements EtaClient {
   BusEta _etaFromEntry(Map<String, dynamic> entry) {
     final String remarkEn = (entry['rmk_en'] ?? '').toString();
     final String remarkZh = (entry['rmk_tc'] ?? '').toString();
+    final DateTime? time = parseEtaTime(entry['eta']?.toString());
+    // A service notice such as `only operates on Mondays to Fridays` arrives
+    // with no usable time. A lone 23:59:59 is kept: only the stop comparison in
+    // the route page can tell a real last departure from the placeholder.
+    final DateTime? eta = isNoDepartureRemark(remarkEn, remarkZh) ? null : time;
     return BusEta(
       company: BusCompany.kmb,
-      eta: parseEtaTime(entry['eta']?.toString()),
+      eta: eta,
       remarkZh: remarkZh,
       remarkEn: remarkEn,
       destZh: (entry['dest_tc'] ?? '').toString(),

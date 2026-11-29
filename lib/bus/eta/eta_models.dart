@@ -23,6 +23,7 @@ class BusEta {
     this.doubleWheelchair = false,
     this.kmbProprietary = false,
     this.wheelchair = false,
+    this.placeholderEta = false,
   });
 
   final BusCompany company;
@@ -66,6 +67,11 @@ class BusEta {
 
   /// Whether the vehicle is wheelchair accessible.
   final bool wheelchair;
+
+  /// Set when [isRepeatedPlaceholderClock] proves the `23:59:59` on this row
+  /// is the feed's "no departure" placeholder. A lone 23:59:59 that is not
+  /// flagged stays a real arrival.
+  final bool placeholderEta;
 
   String remark(String language) =>
       normalizeEtaStatusText(language == 'en' ? remarkEn : remarkZh, language);
@@ -113,6 +119,7 @@ class BusEta {
     bool? doubleWheelchair,
     bool? kmbProprietary,
     bool? wheelchair,
+    bool? placeholderEta,
   }) {
     return BusEta(
       company: company,
@@ -136,6 +143,7 @@ class BusEta {
       doubleWheelchair: doubleWheelchair ?? this.doubleWheelchair,
       kmbProprietary: kmbProprietary ?? this.kmbProprietary,
       wheelchair: wheelchair ?? this.wheelchair,
+      placeholderEta: placeholderEta ?? this.placeholderEta,
     );
   }
 
@@ -159,6 +167,23 @@ class BusEta {
   }
 
   bool get isScheduledLike => scheduled || isScheduledMark;
+
+  /// Whether the source sent a notice instead of a departure, for example
+  /// `此路線只於星期一至五提供服務`.
+  bool get isNoDeparture =>
+      eta == null && isNoDepartureRemark(remarkEn, remarkZh);
+
+  /// The arrival time, or null when the row only carries a service notice or a
+  /// placeholder proven by [isRepeatedPlaceholderClock]. Display and upstream
+  /// scans use this instead of [eta].
+  DateTime? get usableEta {
+    final DateTime? time = eta;
+    if (time == null || placeholderEta) return null;
+    return time;
+  }
+
+  /// Whether this row is a departure the app can display as a time.
+  bool get hasUsableEta => usableEta != null;
 
   bool shouldShowScheduleIcon(DateTime now) {
     if (!isScheduledLike) return false;
@@ -196,6 +221,55 @@ class BusEta {
         minutes >= 0 &&
         minutes < 5;
   }
+}
+
+/// Whether [time] reads `23:59:59` on the Hong Kong clock.
+///
+/// On its own this is ambiguous: a last departure really can be due at
+/// 23:59:59. Only use it to describe a raw feed value; [BusEta.hasUsableEta]
+/// decides what to show, because it also needs the stop evidence below.
+bool isPlaceholderClock(DateTime? time) {
+  if (time == null) return false;
+  final DateTime hk = time.toUtc().add(const Duration(hours: 8));
+  return hk.hour == 23 && hk.minute == 59 && hk.second == 59;
+}
+
+/// Whether the `23:59:59` seen at consecutive stops is the feed's
+/// "no departure" placeholder rather than a real arrival.
+///
+/// A genuine 23:59:59 departure moves along the route, so it only repeats at
+/// the origin and the next stop of a circular route. A placeholder repeats at
+/// every stop, so matching it two stops away means there is no departure.
+///
+/// [previousStopClock] and [twoStopsUpstreamClock] are the raw `23:59:59`
+/// values seen at the two stops before [clock]'s stop, in route order. A null
+/// entry means that stop carried no usable time. Callers handle the expanded
+/// stop itself.
+bool isRepeatedPlaceholderClock(
+  DateTime clock,
+  DateTime? previousStopClock,
+  DateTime? twoStopsUpstreamClock,
+) {
+  if (!isPlaceholderClock(clock)) return false;
+  if (!isPlaceholderClock(twoStopsUpstreamClock)) return false;
+  return isPlaceholderClock(previousStopClock) || previousStopClock == null;
+}
+
+/// Whether these remark texts mean the stop has no departure rather than a
+/// delayed one, for example `只於星期一至五提供服務`.
+bool isNoDepartureRemark(String remarkEn, String remarkZh) {
+  final String en = remarkEn.toLowerCase();
+  final String zh = remarkZh;
+  return en.contains('only operates on') ||
+      en.contains('no scheduled departure') ||
+      en.contains('no scheduled bus') ||
+      en.contains('last bus has departed') ||
+      zh.contains('只於') ||
+      zh.contains('只提供服務') ||
+      zh.contains('沒有預定班次') ||
+      zh.contains('没有预定班次') ||
+      zh.contains('尾班車已過本站') ||
+      zh.contains('尾班车已过本站');
 }
 
 String normalizeEtaStatusText(String value, String language) {

@@ -52,10 +52,14 @@ class CtbEtaClient implements EtaClient {
       final String etaText = (entry['eta'] ?? '').toString();
       final String remarkEn = (entry['rmk_en'] ?? '').toString();
       final String remarkZh = (entry['rmk_tc'] ?? '').toString();
+      final DateTime? parsed = etaText.isEmpty ? null : parseEtaTime(etaText);
+      final DateTime? eta = isNoDepartureRemark(remarkEn, remarkZh)
+          ? null
+          : parsed;
       result.add(
         BusEta(
           company: BusCompany.ctb,
-          eta: etaText.isEmpty ? null : parseEtaTime(etaText),
+          eta: eta,
           remarkZh: remarkZh,
           remarkEn: remarkEn,
           destZh: (entry['dest_tc'] ?? '').toString(),

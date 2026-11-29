@@ -307,8 +307,52 @@ Implemented separately from the pending scan rules:
 - At-stop positions hide only the zero-length trail; a mid-route pin still
   trails to the expanded stop.
 
+## Rows that are not departures (implemented)
+
+Some routes answer with a service notice instead of an ETA. Two shapes occur:
+
+- `eta: null` with a remark, e.g. 690S
+  `服務只限於星期一至五 (公眾假期除外)`.
+- a placeholder clock `23:59:59` with the same notice. KMB's proprietary feed
+  sends `ex = 2026-11-29 23:59:59` with
+  `此路線只於星期一至五提供服務 (公眾假期除外)`.
+
+Neither is an arrival.
+
+A lone `23:59:59` is **not** enough: a real last departure can be due then. This
+placeholder only comes from the **KMB proprietary API**; KMB open data sends a
+null `eta` with a remark instead, and its times are left untouched.
+
+The placeholder is identified by repeating across the route. A genuine 23:59:59
+departure moves with the route and can only repeat at the origin and the next
+stop of a circular route, so the app checks one more stop:
+
+```text
+placeholder(expanded) =
+    a(expanded) == 23:59:59
+    AND a(expanded - 2) == 23:59:59
+    AND (a(expanded - 1) == 23:59:59 OR expanded - 1 has no usable time)
+```
+
+At the last stop of the route nothing lies upstream, so the check reads
+`expanded + 1` and `expanded + 2` instead. A stop with no usable time matches;
+an index past the end of the list does not.
+
+Rules:
+
+- `isPlaceholderClock` describes a raw `23:59:59`; `isPlaceholderAtStop`
+  applies the comparison above in the right direction.
+- Only rows from the proprietary feed are checked (`BusEta.kmbProprietary`).
+- When the comparison holds, the matching row gets `placeholderEta`, and
+  `BusEta.usableEta` is then null. Display and the map use `usableEta`, so a
+  flagged row is never drawn as 23:59 and never bounds the scan.
+- An unflagged `23:59:59` stays a normal ETA and is shown.
+- `BusEta.isNoDeparture` marks notice rows; the clients drop those.
+
 ## Pending implementation checklist
 
+- [x] Never show or scan a repeated KMB proprietary `23:59:59` placeholder.
+- [x] Never show or scan a service-notice row.
 - [ ] Add second ETA time to upstream samples.
 - [ ] Apply the shared ETA-pair correctness rule to all ETA-based scans.
 - [ ] Treat equal first-row times as a mismatch.

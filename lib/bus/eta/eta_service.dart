@@ -458,13 +458,15 @@ class EtaService {
 
   List<BusEta> _normalise(List<BusEta> input) {
     if (input.isEmpty) return const [];
-    final bool hasEta = input.any((eta) => eta.hasEta);
+    // Notice rows such as `此路線只於星期一至五提供服務` carry no departure and
+    // must not take the first slot from a real ETA in a joint-operator list.
+    final bool hasEta = input.any((eta) => eta.hasUsableEta);
     final List<BusEta> result = hasEta
-        ? input.where((eta) => eta.hasEta).toList()
+        ? input.where((eta) => eta.hasUsableEta || !eta.isNoDeparture).toList()
         : input;
     final Map<String, BusEta> deduped = {};
     for (final BusEta eta in result) {
-      final int time = eta.eta?.millisecondsSinceEpoch ?? 0;
+      final int time = eta.usableEta?.millisecondsSinceEpoch ?? 0;
       final String key = '$time|${eta.destEn}|${eta.etaSeq}';
       final BusEta? existing = deduped[key];
       if (existing == null ||
@@ -474,8 +476,8 @@ class EtaService {
     }
     final List<BusEta> sorted = deduped.values.toList();
     sorted.sort((a, b) {
-      final DateTime? aTime = a.eta;
-      final DateTime? bTime = b.eta;
+      final DateTime? aTime = a.usableEta;
+      final DateTime? bTime = b.usableEta;
       if (aTime == null && bTime == null) {
         return a.company.priority.compareTo(b.company.priority);
       }

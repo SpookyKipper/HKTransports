@@ -483,9 +483,46 @@ class _RoutePageState extends State<_RoutePage> {
 
   BusEta? _firstEta(List<BusEta>? etas) {
     for (final BusEta eta in etas ?? const <BusEta>[]) {
-      if (eta.eta != null) return eta;
+      // Service notices carry no departure, so the scan looks past them.
+      if (!eta.isNoDeparture && eta.hasUsableEta) return eta;
     }
     return null;
+  }
+
+  /// The stop at [index] with any repeated `23:59:59` marked as a placeholder.
+  ///
+  /// A genuine 23:59:59 departure moves along the route, so it only repeats at
+  /// the end of a route. When the same clock also shows two stops away, it is
+  /// the feed's "no departure" value and the row must not be shown or scanned
+  /// as an arrival. The check looks upstream, or downstream at the terminus
+  /// where there is nothing before it.
+  List<BusEta>? _etasWithoutPlaceholder(int index) {
+    if (index < 0 || index >= _etas.length) return null;
+    final List<BusEta>? rows = _etas[index];
+    if (rows == null || rows.isEmpty) return rows;
+    // Only the KMB proprietary feed sends 23:59:59 as a placeholder; open data
+    // never does, so its times are left alone. The flag rides on the row.
+    final BusEta? first = _firstEta(rows);
+    if (first == null || !first.kmbProprietary) return rows;
+
+    /// The first row of a nearby stop, reading the route list rather than the
+    /// upstream cache so the check also works for stops never expanded.
+    DateTime? clockAt(int stop) {
+      if (stop < 0 || stop >= _etas.length) return null;
+      return _firstEta(_cachedRouteStopEtas(stop) ?? _etas[stop])?.eta;
+    }
+
+    if (!isPlaceholderAtStop(
+      index: index,
+      stopCount: _etas.length,
+      clockAt: clockAt,
+    )) {
+      return rows;
+    }
+    return <BusEta>[
+      for (final BusEta row in rows)
+        row.etaSeq == first.etaSeq ? row.copyWith(placeholderEta: true) : row,
+    ];
   }
 
   ({BusEta eta, int stopIndex, bool atStop})? _nextBusForMap(
@@ -505,14 +542,14 @@ class _RoutePageState extends State<_RoutePage> {
       _applyMapTarget(requestId, index, null);
       return;
     }
-    final List<BusEta>? etas = _etas[index];
+    final List<BusEta>? etas = _etasWithoutPlaceholder(index);
     if (etas == null || etas.isEmpty) {
       _applyMapTarget(requestId, index, null);
       return;
     }
 
     final BusEta first = etas.first;
-    final DateTime? firstEta = first.eta;
+    final DateTime? firstEta = first.usableEta;
     final bool firstIsPast =
         firstEta != null &&
         DateTime.now().toUtc().difference(firstEta.toUtc()) >=
@@ -738,7 +775,7 @@ class _RoutePageState extends State<_RoutePage> {
     int requestId,
   ) async {
     final BusEta first = etas.first;
-    final DateTime? firstEta = first.eta;
+    final DateTime? firstEta = first.usableEta;
     if (firstEta == null) return _mapTargetFor(first, index, settings);
 
     final RoutePath? path = await _mapPath();
@@ -758,7 +795,14 @@ class _RoutePageState extends State<_RoutePage> {
     for (int i = index - 1; i >= 0; i--) {
       final List<BusEta>? list = open[i + 1];
       if (list == null || list.isEmpty) break;
-      final DateTime? eta = list.first.eta;
+      // Skip notice and placeholder rows: neither bounds the scan.
+      DateTime? eta;
+      for (final BusEta row in list) {
+        if (row.hasUsableEta) {
+          eta = row.usableEta;
+          break;
+        }
+      }
       if (eta == null) break;
       if (eta.isAfter(downstreamEta)) {
         mismatchIndex = i;
@@ -833,6 +877,9 @@ class _RoutePageState extends State<_RoutePage> {
     if (etas == null || index < 0) return null;
     final List<BusEta>? list = etas[index];
     if (list == null || list.isEmpty) return null;
+    for (final BusEta eta in list) {
+      if (eta.hasUsableEta) return eta;
+    }
     return list.first;
   }
 
@@ -893,9 +940,9 @@ class _RoutePageState extends State<_RoutePage> {
       }
       return;
     }
-    final BusEta? current = _firstEta(_etas[index]);
+    final BusEta? current = _firstEta(_etasWithoutPlaceholder(index));
     final DateTime now = DateTime.now().toUtc();
-    final DateTime? currentEta = current?.eta;
+    final DateTime? currentEta = current?.usableEta;
     if (current == null || currentEta == null || !currentEta.isAfter(now)) {
       if (_upstreamEtaNotice != null) {
         _setUpstreamEtaNotice(null);
@@ -920,11 +967,12 @@ class _RoutePageState extends State<_RoutePage> {
         return;
       }
       final BusEta? upstream = _firstEta(etas);
-      if (upstream?.eta == null) break;
+      final DateTime? upstreamEta = upstream?.usableEta;
+      if (upstreamEta == null) break;
       samples.add(
         UpstreamEtaSample(
           stopIndex: i,
-          eta: upstream!.eta,
+          eta: upstreamEta,
           arrived: _isArrivedEta(upstream, now),
         ),
       );
@@ -1472,7 +1520,7 @@ class _RoutePageState extends State<_RoutePage> {
       }
     }
     final UpstreamEtaNotice? notice = _upstreamEtaNotice;
-    final DateTime? currentEta = _firstEta(_etas[index])?.eta;
+    final DateTime? currentEta = _firstEta(_etas[index])?.usableEta;
     final bool showNotice =
         index > 0 &&
         settings.upstreamEtaScan &&
@@ -1527,7 +1575,7 @@ class _RoutePageState extends State<_RoutePage> {
           route: route,
           loading: _loading.contains(index),
           failed: _etaFailed.contains(index),
-          etas: _etas[index],
+          etas: _etasWithoutPlaceholder(index),
           showCompany: route.companies.length > 1,
           atOrigin: index == 0,
           stopIndex: index,
@@ -1818,9 +1866,10 @@ class _EtaList extends StatelessWidget {
     final List<BusEta> visible = (etas ?? const [])
         .where(
           (eta) =>
-              eta.eta != null ||
-              eta.proprietaryTime != null ||
-              eta.proprietaryMinutes != null ||
+              (!eta.placeholderEta &&
+                  (eta.hasUsableEta ||
+                      eta.proprietaryTime != null ||
+                      eta.proprietaryMinutes != null)) ||
               eta.remark(settings.language).isNotEmpty ||
               eta.status(settings.language) != null,
         )

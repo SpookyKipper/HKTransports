@@ -1,3 +1,5 @@
+import 'package:hktransports/bus/eta/eta_models.dart';
+
 /// A mismatch target within this window is treated as already reached, so the
 /// notice moves to the next stop towards the viewed stop.
 const Duration _arrivingMismatchThreshold = Duration(seconds: 15);
@@ -12,6 +14,36 @@ class UpstreamEtaSample {
   final int stopIndex;
   final DateTime? eta;
   final bool arrived;
+}
+
+/// Whether the `23:59:59` first ETA seen at [index] is the placeholder.
+///
+/// This only applies to the KMB proprietary API, which sends `23:59:59` for a
+/// stop with no departure; KMB open data uses a null `eta` instead.
+///
+/// [clockAt] returns the first ETA at a stop index, or null when that stop has
+/// no usable time. Upstream stops confirm it, except at the last stop of the
+/// route, which reads downstream instead because nothing is before it. Past
+/// the end of the list the indexes have no stop, so they count as missing.
+bool isPlaceholderAtStop({
+  required int index,
+  required int stopCount,
+  required DateTime? clockAt(int stop),
+}) {
+  final DateTime? clock = clockAt(index);
+  if (!isPlaceholderClock(clock)) return false;
+  if (index == stopCount - 1) {
+    return isRepeatedPlaceholderClock(
+      clock!,
+      clockAt(index + 1),
+      clockAt(index + 2),
+    );
+  }
+  return isRepeatedPlaceholderClock(
+    clock!,
+    clockAt(index - 1),
+    clockAt(index - 2),
+  );
 }
 
 class UpstreamEtaNotice {

@@ -55,6 +55,8 @@ class NlbEtaClient implements EtaClient {
       if (value is! Map<String, dynamic>) continue;
       final String etaText = (value['estimatedArrivalTime'] ?? '').toString();
       if (etaText.isEmpty) continue;
+      final DateTime? parsed = parseEtaTime(etaText);
+      if (parsed == null) continue;
       final bool scheduled =
           value['departed']?.toString() != '1' ||
           value['noGPS']?.toString() == '1';
@@ -64,7 +66,7 @@ class NlbEtaClient implements EtaClient {
       result.add(
         BusEta(
           company: BusCompany.nlb,
-          eta: parseEtaTime(etaText),
+          eta: parsed,
           remarkZh: scheduled ? '預定班次' : '',
           remarkEn: scheduled ? 'Scheduled' : '',
           destZh: language == 'en' ? '' : variant,

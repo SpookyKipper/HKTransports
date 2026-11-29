@@ -64,10 +64,14 @@ class GmbEtaClient implements EtaClient {
       final List<dynamic> etas = (value['eta'] as List<dynamic>?) ?? const [];
       for (final dynamic etaValue in etas) {
         if (etaValue is! Map<String, dynamic>) continue;
+        final DateTime? parsed = parseEtaTime(
+          etaValue['timestamp']?.toString(),
+        );
+        if (parsed == null) continue;
         result.add(
           BusEta(
             company: BusCompany.gmb,
-            eta: parseEtaTime(etaValue['timestamp']?.toString()),
+            eta: parsed,
             remarkZh: (etaValue['remarks_tc'] ?? '').toString(),
             remarkEn: (etaValue['remarks_en'] ?? '').toString(),
             destZh: '',
