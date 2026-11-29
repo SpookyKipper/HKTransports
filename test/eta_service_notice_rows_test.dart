@@ -153,8 +153,30 @@ void main() {
       );
     });
 
-    test('the last stop is confirmed by the stops above it', () {
-      // Index 3 is the end of the list, and stops 1 and 2 repeat its clock.
+    test('the first stop reads the two stops after it', () {
+      final clockAt = _stops(<DateTime?>[
+        _placeholder(),
+        _placeholder(),
+        _placeholder(),
+        DateTime.utc(2026, 11, 29, 15, 0),
+      ]);
+      expect(
+        isPlaceholderAtStop(index: 0, stopCount: 4, clockAt: clockAt),
+        isTrue,
+      );
+      final lone = _stops(<DateTime?>[
+        _placeholder(),
+        DateTime.utc(2026, 11, 29, 15, 30),
+        DateTime.utc(2026, 11, 29, 15, 40),
+      ]);
+      expect(
+        isPlaceholderAtStop(index: 0, stopCount: 3, clockAt: lone),
+        isFalse,
+        reason: 'a lone 23:59:59 at the origin is a real departure',
+      );
+    });
+
+    test('the last stop reads the two stops before it', () {
       final clockAt = _stops(<DateTime?>[
         DateTime.utc(2026, 11, 29, 15, 0),
         _placeholder(),
@@ -169,10 +191,9 @@ void main() {
         DateTime.utc(2026, 11, 29, 15, 0),
         DateTime.utc(2026, 11, 29, 15, 30),
         _placeholder(),
-        DateTime.utc(2026, 11, 29, 15, 50),
       ]);
       expect(
-        isPlaceholderAtStop(index: 3, stopCount: 4, clockAt: lone),
+        isPlaceholderAtStop(index: 2, stopCount: 3, clockAt: lone),
         isFalse,
         reason: 'a lone 23:59:59 at the terminus is a real departure',
       );
