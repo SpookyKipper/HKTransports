@@ -22,9 +22,12 @@ class UpstreamEtaSample {
 /// stop with no departure; KMB open data uses a null `eta` instead.
 ///
 /// [clockAt] returns the first ETA at a stop index, or null when that stop has
-/// no usable time. Indexes are 0-based positions in route order, so index 0 is
-/// the origin and the first stop only has stops after it; the last stop only
-/// has stops before it.
+/// no usable time. Indexes are 0-based positions in route order.
+///
+/// A middle stop needs both neighbours to show the clock. A real departure
+/// only reaches the stop just after and just before the origin, so it never
+/// has two matching neighbours. The first stop reads its two successors, and
+/// the last stop its two predecessors.
 bool isPlaceholderAtStop({
   required int index,
   required int stopCount,
@@ -32,7 +35,6 @@ bool isPlaceholderAtStop({
 }) {
   final DateTime? clock = clockAt(index);
   if (!isPlaceholderClock(clock)) return false;
-  // The origin has no stops before it, so it only has a list entry after it.
   if (index == 0) {
     return isRepeatedPlaceholderClock(
       clock!,
@@ -40,11 +42,15 @@ bool isPlaceholderAtStop({
       clockAt(index + 2),
     );
   }
-  return isRepeatedPlaceholderClock(
-    clock!,
-    clockAt(index - 1),
-    clockAt(index - 2),
-  );
+  if (index == stopCount - 1) {
+    return isRepeatedPlaceholderClock(
+      clock!,
+      clockAt(index - 1),
+      clockAt(index - 2),
+    );
+  }
+  return isPlaceholderClock(clockAt(index - 1)) &&
+      isPlaceholderClock(clockAt(index + 1));
 }
 
 class UpstreamEtaNotice {

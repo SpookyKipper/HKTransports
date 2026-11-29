@@ -335,10 +335,16 @@ placeholder(expanded) =
 ```
 
 Indexes are 0-based positions in route order, so the origin is `0` and the
-terminus is the last entry. The origin has nothing before it, so it reads
-`expanded + 1` and `expanded + 2`; every other stop, the terminus included,
-reads `expanded - 1` and `expanded - 2`. A lone 23:59:59 with no matching
-neighbour on the side it can read stays a real departure.
+terminus is the last entry.
+
+- A middle stop needs **both** neighbours to show 23:59:59. A real departure
+  only reaches the stop just after and just before the origin, so it never has
+  two matching neighbours.
+- The origin has nothing before it, so it reads `expanded + 1` and `+ 2`.
+- The terminus reads `expanded - 1` and `- 2`.
+- An empty neighbour does not count as matching.
+
+A 23:59:59 that is not confirmed this way stays a real departure.
 
 Rules:
 

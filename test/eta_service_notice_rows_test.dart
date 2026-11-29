@@ -113,43 +113,56 @@ void main() {
   });
 
   group('placeholder across stops', () {
-    test('a middle stop reads the two stops before it', () {
+    test('a middle stop needs both neighbours', () {
       final clockAt = _stops(<DateTime?>[
-        _placeholder(),
-        _placeholder(),
-        _placeholder(),
         DateTime.utc(2026, 11, 29, 15, 0),
+        _placeholder(),
+        _placeholder(),
+        _placeholder(),
+        DateTime.utc(2026, 11, 29, 15, 40),
       ]);
       expect(
-        isPlaceholderAtStop(index: 2, stopCount: 4, clockAt: clockAt),
+        isPlaceholderAtStop(index: 2, stopCount: 5, clockAt: clockAt),
         isTrue,
       );
 
-      final genuineDeparture = _stops(<DateTime?>[
+      final upstreamOnly = _stops(<DateTime?>[
+        DateTime.utc(2026, 11, 29, 15, 0),
+        _placeholder(),
+        _placeholder(),
+        DateTime.utc(2026, 11, 29, 15, 30),
+        DateTime.utc(2026, 11, 29, 15, 40),
+      ]);
+      expect(
+        isPlaceholderAtStop(index: 2, stopCount: 5, clockAt: upstreamOnly),
+        isFalse,
+        reason: 'the next stop differs, so the clock does not repeat here',
+      );
+
+      final downstreamOnly = _stops(<DateTime?>[
+        DateTime.utc(2026, 11, 29, 15, 0),
         DateTime.utc(2026, 11, 29, 15, 30),
         _placeholder(),
         _placeholder(),
-        DateTime.utc(2026, 11, 29, 15, 0),
+        DateTime.utc(2026, 11, 29, 15, 40),
       ]);
       expect(
-        isPlaceholderAtStop(index: 2, stopCount: 4, clockAt: genuineDeparture),
+        isPlaceholderAtStop(index: 2, stopCount: 5, clockAt: downstreamOnly),
         isFalse,
-        reason:
-            'a real departure only repeats at the origin and the next stop '
-            'of a circular route',
+        reason: 'the previous stop differs, so the clock does not repeat here',
       );
     });
 
-    test('an empty stop in between still confirms the repeat', () {
+    test('an empty neighbour does not count as matching', () {
       final clockAt = _stops(<DateTime?>[
+        DateTime.utc(2026, 11, 29, 15, 0),
+        _placeholder(),
         _placeholder(),
         null,
-        _placeholder(),
-        DateTime.utc(2026, 11, 29, 15, 0),
       ]);
       expect(
         isPlaceholderAtStop(index: 2, stopCount: 4, clockAt: clockAt),
-        isTrue,
+        isFalse,
       );
     });
 
