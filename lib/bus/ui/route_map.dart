@@ -10,6 +10,7 @@ import 'package:hktransports/bus/data/route_path.dart';
 import 'package:hktransports/bus/data/route_waypoints.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
+import 'package:hktransports/bus/ui/bus_brand_colors.dart';
 import 'package:hktransports/bus/state/app_settings.dart';
 import 'package:hktransports/bus/ui/map_attribution.dart';
 import 'package:hktransports/location/location_controller.dart';
@@ -84,6 +85,7 @@ class RouteMapState extends State<RouteMap>
   static const String _busLayerId = 'next-bus-layer';
   static const String _busTrailSourceId = 'next-bus-trail';
   static const String _busTrailLayerId = 'next-bus-trail-layer';
+  static const String _busTrailHaloLayerId = 'next-bus-trail-halo-layer';
   static const String _arrowImageName = 'route-direction-arrow';
   static const double _stationHitRadius = 26;
   static const double _stationFocusSpan = 0.0012;
@@ -833,6 +835,8 @@ class RouteMapState extends State<RouteMap>
     final ColorScheme scheme =
         AppColorSchemes.lightOf(context) ?? Theme.of(context).colorScheme;
     final String routeColor = _hex(scheme.primary);
+    // Read before the first await so the build never touches context later.
+    final String trailHaloColor = _hex(scheme.surface);
 
     await _removeLayers(style);
 
@@ -907,6 +911,21 @@ class RouteMapState extends State<RouteMap>
         data: jsonEncode(_busTrailGeoJson()),
       ),
     );
+    // The trail runs along the route line, so a halo underneath separates it
+    // from both the route line and the map. Without it the animated tail is
+    // only visible where its colour happens to differ from the line.
+    await style.addLayer(
+      LineStyleLayer(
+        id: _busTrailHaloLayerId,
+        sourceId: _busTrailSourceId,
+        layout: <String, Object>{'line-cap': 'butt', 'line-join': 'round'},
+        paint: <String, Object>{
+          'line-color': trailHaloColor,
+          'line-width': 10.0,
+          'line-opacity': <Object>['get', 'opacity'],
+        },
+      ),
+    );
     await style.addLayer(
       LineStyleLayer(
         id: _busTrailLayerId,
@@ -915,16 +934,22 @@ class RouteMapState extends State<RouteMap>
         paint: <String, Object>{
           'line-color': <Object>[
             'match',
-            <Object>['get', 'company'],
+            <Object>['get', 'brand'],
             'kmb',
-            '#C62828',
-            'ctb',
-            '#F9A825',
-            '#E53935',
+            _hex(busBrandColors[BusBrand.kmb]!),
+            'citybus',
+            _hex(busBrandColors[BusBrand.citybus]!),
+            'cityflyer',
+            _hex(busBrandColors[BusBrand.cityflyer]!),
+            'lwb',
+            _hex(busBrandColors[BusBrand.lwb]!),
+            _hex(busBrandColors[BusBrand.kmb]!),
           ],
-          'line-width': 5.0,
+          // Slightly wider than the route line, and the route line itself is
+          // drawn underneath in the same colour, so the moving tail reads as
+          // part of the route rather than as a second route.
+          'line-width': 6.0,
           'line-opacity': <Object>['get', 'opacity'],
-          'line-blur': 0.2,
         },
       ),
     );
@@ -1004,18 +1029,29 @@ class RouteMapState extends State<RouteMap>
         id: _busLayerId,
         sourceId: _busSourceId,
         paint: <String, Object>{
-          'circle-radius': 8.0,
+          'circle-radius': 9.0,
           'circle-color': <Object>[
             'match',
-            <Object>['get', 'company'],
+            <Object>['get', 'brand'],
             'kmb',
-            '#C62828',
-            'ctb',
-            '#F9A825',
-            '#E53935',
+            _hex(busBrandColors[BusBrand.kmb]!),
+            'citybus',
+            _hex(busBrandColors[BusBrand.citybus]!),
+            'cityflyer',
+            _hex(busBrandColors[BusBrand.cityflyer]!),
+            'lwb',
+            _hex(busBrandColors[BusBrand.lwb]!),
+            _hex(busBrandColors[BusBrand.kmb]!),
           ],
-          'circle-stroke-width': 2.5,
-          'circle-stroke-color': '#FFFFFF',
+          // The outline keeps the dot apart from the route line and the map.
+          'circle-stroke-width': 3.0,
+          'circle-stroke-color': <Object>[
+            'match',
+            <Object>['get', 'brand'],
+            'citybus',
+            _hex(busDotDarkOutline),
+            _hex(busDotLightOutline),
+          ],
         },
       ),
     );
@@ -1206,6 +1242,7 @@ class RouteMapState extends State<RouteMap>
         'type': 'Feature',
         'properties': <String, dynamic>{
           'company': range.bus.company.name,
+          'brand': widget.route.brandOf(range.bus.company).name,
           'opacity': opacity,
         },
         'geometry': <String, dynamic>{
@@ -1229,7 +1266,10 @@ class RouteMapState extends State<RouteMap>
       'features': <dynamic>[
         <String, dynamic>{
           'type': 'Feature',
-          'properties': <String, dynamic>{'company': bus.company.name},
+          'properties': <String, dynamic>{
+            'company': bus.company.name,
+            'brand': widget.route.brandOf(bus.company).name,
+          },
           'geometry': <String, dynamic>{
             'type': 'Point',
             'coordinates': <double>[point.lng, point.lat],
@@ -1249,6 +1289,7 @@ class RouteMapState extends State<RouteMap>
       _stationLayerId,
       _busLayerId,
       _busTrailLayerId,
+      _busTrailHaloLayerId,
     ]) {
       try {
         await style.removeLayer(layerId);

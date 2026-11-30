@@ -1,6 +1,9 @@
 import 'package:hktransports/bus/model/journey_times.dart';
 import 'package:hktransports/functions/title_case.dart';
 
+/// How a route is branded, which is not the same as which company runs it.
+enum BusBrand { kmb, citybus, cityflyer, lwb, other }
+
 enum BusCompany {
   kmb,
   ctb,
@@ -321,16 +324,35 @@ class RouteEntry {
   }
 
   String companyLabel(BusCompany company, String language) {
-    final String routeNumber = route.trim().toUpperCase();
     final bool english = language == 'en';
-    if (company == BusCompany.ctb &&
-        (routeNumber.startsWith('A') || routeNumber.startsWith('NA'))) {
-      return english ? 'Cityflyer' : '城巴機場快線';
+    switch (brandOf(company)) {
+      case BusBrand.cityflyer:
+        return english ? 'Cityflyer' : '城巴機場快線';
+      case BusBrand.lwb:
+        return english ? 'LWB' : '龍運';
+      case BusBrand.citybus:
+      case BusBrand.kmb:
+      case BusBrand.other:
+        return company.label(language);
     }
-    if (company == BusCompany.kmb && _isLongWinRoute(routeNumber)) {
-      return english ? 'LWB' : '龍運';
+  }
+
+  /// The brand a company sells this route under.
+  ///
+  /// Citybus runs its airport routes as Cityflyer, and KMB runs the Long Win
+  /// network as LWB, so the company alone does not identify the brand.
+  BusBrand brandOf(BusCompany company) {
+    final String routeNumber = route.trim().toUpperCase();
+    if (company == BusCompany.ctb) {
+      if (routeNumber.startsWith('A') || routeNumber.startsWith('NA')) {
+        return BusBrand.cityflyer;
+      }
+      return BusBrand.citybus;
     }
-    return company.label(language);
+    if (company == BusCompany.kmb) {
+      return _isLongWinRoute(routeNumber) ? BusBrand.lwb : BusBrand.kmb;
+    }
+    return BusBrand.other;
   }
 
   bool _isLongWinRoute(String routeNumber) {
