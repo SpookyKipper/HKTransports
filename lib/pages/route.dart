@@ -564,35 +564,11 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
 
-    // With upstream scanning off the proprietary distance still moves the
-    // marker to an earlier stop; only the ETA walk is skipped.
-    final bool citybusEnabled = settings.isProprietaryEnabled(
-      ProprietaryEndpoint.citybusEtaStatus,
-    );
-    final bool kmbEnabled = settings.isProprietaryEnabled(
-      ProprietaryEndpoint.kmbEtaStatus,
-    );
+    // Without upstream scanning the expanded stop's own row and distance are
+    // the only inputs. No upstream stop is read, so the previous-stop pin has
+    // nothing to check either.
     if (!settings.upstreamEtaScan) {
-      ({BusEta eta, int stopIndex, bool atStop})? target;
-      if (first.company == BusCompany.ctb && citybusEnabled) {
-        target = await _resolveCitybusMapTarget(
-          index,
-          etas,
-          settings,
-          requestId,
-        );
-      } else if (first.company == BusCompany.kmb && kmbEnabled) {
-        target = await _resolveKmbMapTarget(index, etas, settings, requestId);
-      } else {
-        target = _mapTargetFor(first, index, settings);
-      }
-      if (!mounted ||
-          _disposed ||
-          requestId != _mapBusTargetRequestId ||
-          _expandedIndex != index) {
-        return;
-      }
-      _applyMapTarget(requestId, index, target);
+      _applyMapTarget(requestId, index, _mapTargetFor(first, index, settings));
       return;
     }
 
@@ -616,17 +592,22 @@ class _RoutePageState extends State<_RoutePage> {
     }
 
     // Upstream scanning decides the stop; the proprietary distance decides
-    // where on the route the marker sits. Without the proprietary feed the
-    // marker is pinned to the resolved stop instead.
+    // where on the route the marker sits.
+    final bool citybusEnabled = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.citybusEtaStatus,
+    );
+    final bool kmbEnabled = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.kmbEtaStatus,
+    );
     ({BusEta eta, int stopIndex, bool atStop})? target;
     if (first.company == BusCompany.ctb && citybusEnabled) {
       target = await _resolveCitybusMapTarget(index, etas, settings, requestId);
     } else if (first.company == BusCompany.kmb && kmbEnabled) {
       target = await _resolveKmbMapTarget(index, etas, settings, requestId);
     } else {
-      target =
-          _mapTargetFor(first, index, settings) ??
-          _mapTargetForUpstreamStop(index, settings);
+      // Upstream scanning is on but no proprietary distance is, so there is
+      // nothing to place the marker with.
+      target = null;
     }
     if (!mounted ||
         _disposed ||
@@ -635,26 +616,6 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
     _applyMapTarget(requestId, index, target);
-  }
-
-  /// The resolved upstream stop, used when no proprietary distance is on.
-  ///
-  /// The row has no distance to place the bus along the route, so the marker
-  /// sits on the stop itself. Returns null when the walk has not resolved a
-  /// different stop yet.
-  ({BusEta eta, int stopIndex, bool atStop})? _mapTargetForUpstreamStop(
-    int index,
-    AppSettings settings,
-  ) {
-    final UpstreamEtaNotice? notice = _upstreamEtaNotice;
-    if (notice == null || notice.currentIndex != index) return null;
-    final int stopIndex = notice.stopIndex;
-    if (stopIndex >= index) return null;
-    final BusEta? row =
-        _firstEta(_cachedRouteStopEtas(stopIndex) ?? _etas[stopIndex]) ??
-        _firstEta(_etasWithoutPlaceholder(stopIndex));
-    if (row == null) return null;
-    return _mapTargetFor(row, stopIndex, settings, forceAtStop: true);
   }
 
   void _applyMapTarget(
@@ -742,6 +703,9 @@ class _RoutePageState extends State<_RoutePage> {
     AppSettings settings,
     int requestId,
   ) async {
+    // Every upstream function checks the toggle itself, so no caller can start
+    // a walk while scanning is off.
+    if (!_settings.upstreamEtaScan) return null;
     final BusEta first = etas.first;
     final double? expandedDistance = _effectiveDistance(first);
     if (expandedDistance == null) {
@@ -780,6 +744,7 @@ class _RoutePageState extends State<_RoutePage> {
 
     final UpstreamTarget timeTarget = resolveUpstreamTarget(
       expandedIndex: index,
+      upstreamScan: _settings.upstreamEtaScan,
       stopCount: widget.route.primaryStops.length,
       rowsAt: (int stop) => _rowsForStop(nearby[stop]),
       arrivedAt: (int stop) {
@@ -817,6 +782,9 @@ class _RoutePageState extends State<_RoutePage> {
     AppSettings settings,
     int requestId,
   ) async {
+    // Every upstream function checks the toggle itself, so no caller can start
+    // a walk while scanning is off.
+    if (!_settings.upstreamEtaScan) return null;
     final BusEta first = etas.first;
     final DateTime? firstEta = first.usableEta;
     if (firstEta == null) return _mapTargetFor(first, index, settings);
@@ -855,6 +823,7 @@ class _RoutePageState extends State<_RoutePage> {
     );
     final UpstreamTarget timeTarget = resolveUpstreamTarget(
       expandedIndex: index,
+      upstreamScan: _settings.upstreamEtaScan,
       stopCount: open.length,
       rowsAt: (int stop) => _rowsForOpenStop(open, stop),
       arrivedAt: (int stop) => reached >= 0 && stop <= reached,
@@ -944,6 +913,8 @@ class _RoutePageState extends State<_RoutePage> {
     required RoutePath? path,
     required AppSettings settings,
   }) {
+    // The pin reads the stop above, so it only exists while scanning is on.
+    if (!_settings.upstreamEtaScan) return null;
     if (previousFirst == null || expandedIndex <= 0) return null;
     final bool pinned = pinnedAtPreviousStop(
       previousArrived: _isAtStop(previousFirst),
@@ -1016,6 +987,7 @@ class _RoutePageState extends State<_RoutePage> {
   /// the rows that were read, which both the notice and the marker use.
   Future<({UpstreamTarget target, Map<int, StopEtaRows>? rows})?>
   _resolveUpstream(int index, {bool useCache = true}) async {
+    if (!_settings.upstreamEtaScan) return null;
     if (index == 0) return null;
     if (widget.route.companies.contains(BusCompany.mtr)) return null;
 
@@ -1039,6 +1011,7 @@ class _RoutePageState extends State<_RoutePage> {
     };
     final UpstreamTarget target = resolveUpstreamTarget(
       expandedIndex: index,
+      upstreamScan: _settings.upstreamEtaScan,
       stopCount: widget.route.primaryStops.length,
       rowsAt: (int stop) => rows[stop],
       arrivedAt: (int stop) => _isArrivedAt(stop),

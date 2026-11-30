@@ -145,7 +145,16 @@ UpstreamTarget resolveUpstreamTarget({
   required int stopCount,
   required StopEtaRows? Function(int index) rowsAt,
   required bool Function(int index) arrivedAt,
+
+  /// The upstream scan toggle. When off, no stop is read at all and the
+  /// expanded stop is the answer.
+  bool upstreamScan = true,
 }) {
+  // Every upstream function checks the toggle itself, so no caller can start a
+  // walk while scanning is off.
+  if (!upstreamScan) {
+    return UpstreamTarget(stopIndex: expandedIndex, reachedBound: -1);
+  }
   // The distance column can only say a stop was reached, never that the bus is
   // still before it, so the furthest such stop bounds the answer.
   int reachedBound = -1;

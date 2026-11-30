@@ -109,7 +109,22 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
   required int stopCount,
   required bool scheduled,
   StopEtaRows? currentRows,
+
+  /// The upstream scan toggle. When off nothing is read and no notice is made.
+  bool upstreamScan = true,
+  UpstreamEtaSample? Function(int index)? readStop,
 }) {
+  // Every upstream function checks the toggle itself, so no caller can start a
+  // walk while scanning is off.
+  if (!upstreamScan) return null;
+  if (readStop != null) {
+    // Reading is owned by the callback when one is supplied, so the walk goes
+    // through it and never through the samples alone.
+    upstream = <UpstreamEtaSample>[
+      for (int index = currentIndex - 1; index >= 0; index--)
+        if (readStop(index) case final UpstreamEtaSample sample) sample,
+    ];
+  }
   final Map<int, UpstreamEtaSample> byIndex = <int, UpstreamEtaSample>{
     for (final UpstreamEtaSample sample in upstream) sample.stopIndex: sample,
   };
@@ -123,6 +138,7 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
   final UpstreamTarget target = resolveUpstreamTarget(
     expandedIndex: currentIndex,
     stopCount: stopCount,
+    upstreamScan: upstreamScan,
     rowsAt: (int index) => rows[index],
     arrivedAt: (int index) => byIndex[index]?.arrived ?? false,
   );
