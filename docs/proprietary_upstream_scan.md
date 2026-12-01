@@ -20,7 +20,7 @@ letters; the code does not (see `AGENTS.md`).
 | `a(x)` | First ETA-row time at stop `x` | `StopEtaRows.first` |
 | `c(x)` | Second ETA-row time at stop `x` | `StopEtaRows.second` |
 | `d(x)` | First ETA-row distance from the bus to stop `x` | `BusEta.distanceKm` |
-| `g(A, B)` | Along-route waypoint distance between stops `A` and `B` | `_routeGapMeters` |
+| `g(A, B)` | Along-route waypoint distance between stops `A` and `B` | `_routeGapMeters`, which only ever computes `g(N, N - 1)` |
 
 Distances are in kilometres, `g` in metres. `abs(x)` means absolute value.
 
@@ -30,11 +30,17 @@ the key with the source.
 
 ## Rows that are not departures
 
-They are dropped before anything is compared or drawn:
+Two shapes carry no departure. Neither is ever compared or shown as a time,
+but neither is thrown away either: a notice is drawn as its own text when the
+stop has nothing else, and a placeholder row stays in the list with its flag
+set.
 
 - service notices (`eta: null` with a remark, e.g. 690S
   `服務只限於星期一至五 (公眾假期除外)`, `沒有預定班次`, `尾班車已過本站`);
 - the KMB proprietary `23:59:59` placeholder, once its neighbours confirm it.
+
+The row readers skip both: `_firstEta`, `_rowsForStop`, `_rowsForOpenStop` and
+`isDisplayableEtaRow`.
 
 ### The `23:59:59` placeholder
 
@@ -44,21 +50,28 @@ times are left untouched, so a lone `23:59:59` stays a real last departure.
 
 A genuine `23:59:59` departure moves with the route: it can only repeat at the
 origin and the next stop of a circular route. The placeholder repeats
-everywhere, so it is confirmed by looking two stops away:
+everywhere, so a middle stop needs both immediate neighbours to show it:
 
 ```text
-placeholder(expanded) =
-    a(expanded) == 23:59:59
-    AND a(expanded - 2) == 23:59:59
-    AND (a(expanded - 1) == 23:59:59 OR expanded - 1 has no usable time)
+placeholder(x) =
+    a(x) == 23:59:59
+    AND a(x - 1) == 23:59:59
+    AND a(x + 1) == 23:59:59
+```
+
+The ends of the route have only one neighbour, so the check reaches two stops
+instead, and tolerates a missing nearer one:
+
+```text
+placeholder(origin) =
+    a(origin) == 23:59:59
+    AND a(origin + 2) == 23:59:59
+    AND (a(origin + 1) == 23:59:59 OR origin + 1 has no usable time)
+
+placeholder(terminus) = the same reading -1 and -2
 ```
 
 Indexes are 0-based route positions.
-
-- A middle stop needs **both** neighbours to show the clock.
-- The origin has nothing before it, so it reads `expanded + 1` and
-  `expanded + 2`.
-- The terminus reads `expanded - 1` and `expanded - 2`.
 
 `isPlaceholderClock` describes a raw `23:59:59`; `isPlaceholderAtStop` applies
 the comparison in the right direction. A confirmed row gets
@@ -69,23 +82,28 @@ displayed as a time and never bounds a scan.
 
 The feeds do not label rows by bus: the first row at one stop can belong to a
 later bus than the first row at the other stop. `compareStopPair` therefore
-tries the first/first, first/second and second/first pairings. A pairing is
-the same bus when:
-
-```text
-a(downstream) > a(upstream)
-AND c(downstream) > c(upstream)
-AND abs((a(downstream) - a(upstream)) - (c(downstream) - c(upstream))) <= 10 s
-```
+tries the first/first, first/second and second/first pairings.
 
 `upstream` is the stop nearer the origin, `downstream` the stop nearer the
-expanded stop, so every time must move forward in that order.
+expanded stop. The stop pair carries two rows each, and a pairing is one row
+from each stop. It counts when its own rows move forward in that order and the
+two **first** rows move by the same amount within `etaRowTolerance`:
 
-- The 10 s tolerance is `etaRowTolerance`. It holds in both directions: a
-  second row that moves by a different amount also fails the pairing.
-- A row that exists on only one side has no second opinion, so it is not
-  compared; one row on each side compares on `a` alone.
-- Everything else is a mismatch, including equal times.
+```text
+paired:     paired(downstream)  - paired(upstream)  > 0
+counter:    first(downstream)   - first(upstream)   > 0
+agreement:  abs(paired move - counter move) <= 10 s
+```
+
+The counter is always the first/first pair, whichever pairing is being tried:
+`agrees(pairedUpstream, pairedDownstream, upstreamFirst, downstreamFirst)`.
+That is what holds a pairing to the row the list shows.
+
+- The first/first pairing is its own counter, so it reduces to the first rows
+  moving forward. When both stops carry two rows it additionally has to satisfy
+  the same tolerance against the second/second pair.
+- Everything else is a mismatch, including equal times and a counter row that
+  does not move forward.
 
 ## The walk towards the origin
 
@@ -102,7 +120,7 @@ The last rule is a floor, not a guess: the answer is
 `max(confirmed, reachedBound + 1)`, capped at `N`. With nothing proved reached
 there is no floor at all.
 
-`stopCount` and index 0 bound the walk at the origin.
+Index 0 bounds the walk at the origin.
 
 ## The distance bound
 
@@ -117,16 +135,23 @@ walks `N-1`, `N-2` and up: each stop above must read a **positive distance
 smaller** than the stop below it. The walk ends at the first stop that is
 missing, zero, or not smaller, and the last stop it accepted is the furthest
 one proved reached. Every stop at or below that bound counts as arrived for
-the walk above.
+the marker walk above.
+
+This bound is the marker's. The banner walk does not use it: it asks each stop
+whether its own row reports the bus arrived (`_isArrivedAt`). It needs one
+stop, not the route-wide distance column; the per-row at-stop test still
+looks at that row's own distance.
 
 ### Citybus
 
 There is no route-wide proprietary distance, so a stop counts as arrived when
 its own first row reports the bus at the stop (see below).
 
-### When there is nothing to bound with
+### When there is nothing to scan with
 
-Both scans fall back to the expanded stop's own row rather than guess:
+Both marker resolvers fall back to the expanded stop's own row rather than
+guess. The banner walk has no such fallback: no rows above the expanded stop
+means no notice.
 
 - KMB: when the expanded row has no time, or either route-level feed (open data
   times, proprietary distances) is unavailable.
@@ -166,9 +191,11 @@ reads the stop above, so it only exists while upstream scanning is on.
 
 ## Stale first row
 
-The list is not reordered or rewritten for display. When the first row is
-15 seconds or more in the past (`_staleEta`) and that bus is at the stop, the
-second row is the bus still coming, so `_currentEta` follows the second row.
+`_normalise` sorts and de-duplicates every fetched list once, by usable time.
+Nothing is reordered afterwards, so a stale first row is not moved to the back
+by the page. When the first row is 15 seconds or more in the past (`_staleEta`)
+and that bus is at the stop, the second row is the bus still coming, so
+`_currentEta` follows the second row instead.
 
 That switch happens before the scan. If the row the app follows is itself
 15 seconds past, the marker uses that row's distance at the expanded stop and
@@ -182,25 +209,39 @@ from that stop to the expanded stop.
 
 ## Toggles
 
-- **Every function that reads, fetches or resolves an upstream stop checks the
-  upstream toggle itself.** No caller is trusted to have checked it.
+- **The entry points check the upstream toggle themselves**: `resolveUpstreamTarget`,
+  `findUpstreamEtaNotice`, `_scanUpstreamEta`, `_resolveUpstream`,
+  `_pinnedAtPrevious` and both map resolvers. No caller of those is trusted to
+  have checked it. The helpers below them (`furthestReachedStop`, `_rowsForStop`,
+  `_rowsForOpenStop`, `_firstEtaAt`, `_isArrivedAt`, `_fetchRouteStopEtas`)
+  take no toggle and are only reached through those entry points;
+  `_setMapTargetFromUpstream` reads the resolved stop's row and is called only
+  by `_scanUpstreamEta`, after its check.
 - Upstream off: the expanded stop's own row and distance are the only inputs.
-  No neighbouring stop is read, so the pin has nothing to check either.
+  The walk and the pin read no neighbouring stop, so the pin has nothing to
+  check either. The `23:59:59` check is the one exception: it reads cached rows
+  one or two stops away, because it has to know whether the expanded stop's own
+  clock is the placeholder before anything is drawn.
 - Proprietary off, upstream on: the ETA walk still runs, but no distance means
   no marker. Only `kmb` and `ctb` can carry a marker at all.
 - The proprietary endpoints and upstream scanning are independent settings.
 - MTR never scans upstream; its ETA is route-level only.
 
-## One answer
+## One answer, then a second walk
 
-The banner and the marker come from the same `resolveUpstreamTarget` result:
-`_scanUpstreamEta` resolves once and passes the same target to
-`upstreamEtaNoticeFrom` and `_setMapTargetFromUpstream`. They cannot point at
-different stops.
+The banner and the marker both start from `resolveUpstreamTarget`:
+`_scanUpstreamEta` resolves once and hands the same target to
+`upstreamEtaNoticeFrom` and `_setMapTargetFromUpstream`, so neither can invent
+its own stop.
 
-The marker then uses the resolved stop's own row and distance, so the banner,
-the notice and the dot agree even when the expanded stop's row says something
-else.
+The marker does not stop there. Setting the notice schedules
+`_resolveMapBusTarget`, which recomputes the marker through the operator path
+(`_resolveKmbMapTarget`, `_resolveCitybusMapTarget`) and applies the
+previous-stop pin. Those paths read their own rows: the KMB marker walk
+compares open-data route rows, the banner walk compares the rows it fetched per
+stop. The banner also never sees the pin, so a pinned marker can sit at `N-1`
+while the banner names the resolved stop. The dot is the more specific answer,
+and naming different stops on purpose is the point of the pin.
 
 ## What the map draws
 
@@ -211,7 +252,7 @@ else.
 - The trail runs from the bus to the expanded stop and needs at least 5 m of
   road ahead; anything shorter is the stop itself and draws no trail.
 - The trail is animated unless the bus is at the terminus, and is drawn over a
-  halo in the map background tone so it reads as a raised band against the
+  halo in the theme's surface colour so it reads as a raised band against the
   route line.
 - Dot and trail colours come from `bus_brand_colors.dart`:
 
@@ -233,16 +274,23 @@ else.
 /v1/transport/kmb/route-eta/{route}/{service_type}
 ```
 
-One request per route for every stop, keyed by the 1-based stop sequence. This
-is what the KMB time walk compares.
+One request per route for every stop, keyed by the 1-based stop sequence.
+The marker's KMB walk compares these rows. The banner walk compares the rows it
+fetched per stop, which are the v3 proprietary rows when that feed is on and
+these rows when it is off. A failed route request falls back to the per-stop
+endpoint.
 
 ### KMB proprietary
 
-The AES-signed v3 route ETA response, keyed by the 0-based route stop index,
-carrying `dis` (distance), `eta_seq`, and the `ex` timestamps that produce the
-`23:59:59` placeholder. The seed arrives as `--dart-define=KMB_ETA_SEED` and is
-never committed. One route-level request serves the whole scan; the scan never
-makes a per-stop proprietary request.
+The AES-signed v3 route ETA response, keyed by the 0-based route stop index. It
+carries `dis` distances (metres, divided by 1000 into kilometres), the `ex`
+timestamps that produce the `23:59:59` placeholder, `ol` occupancy and `wifi`;
+`eta_seq` is not part of the payload, the app derives it from row order. The
+seed arrives as `--dart-define=KMB_ETA_SEED` and is never committed.
+
+The sequence list is `0` to `stops - 2` plus a `999` entry for the terminus,
+chunked 32 at a time: `ceil(stops / 32)` signed POSTs, retried once on `403`.
+There is never a per-stop proprietary request.
 
 ### Citybus proprietary
 
@@ -256,8 +304,9 @@ distance per row, but only an `HH:mm` clock: no date and no seconds.
 ```
 
 Per stop and route; there is no KMB-style route-wide endpoint, so a Citybus
-walk fetches each neighbouring stop. Citybus open data carries the times, its
-proprietary feed the distances.
+walk fetches each neighbouring stop. With the proprietary feed on, those rows
+carry both the time and the distance; with it off, the times come from open
+data and there is no distance to place a marker.
 
 ## Not implemented
 
@@ -267,10 +316,13 @@ These were part of earlier revisions of this note and are **not** in the code:
   `abs((d(N) - d(X)) - g(N, X))` against a `0.0005 km` (KMB) or `0.05 km`
   (Citybus) tolerance, with the candidate order `N-6`, `N-5`, `N-4`, then
   `N-3`, does not exist. No code path compares a feed distance with a waypoint
-  gap at those tolerances. The shipped rule proves only reached stops, from
-  monotonic distance growth, and lets the times decide the next stop.
+  gap at those tolerances. The marker's rule proves only
+  reached stops, from monotonic distance growth, and lets the times decide the
+  next stop; the banner proves arrivals from each stop's own row.
 - **A distance scan down to `N-1`, `N-2`, `N-3` for Citybus.** The Citybus walk
   is time-based like the KMB one; the previous-stop pin is the only distance
   comparison it makes against a waypoint gap, and it has no tolerance.
-- **Second-level Citybus timestamps.** The newer Citybus `getEta.php` response
-  would give them, but the app still reads `nwp3`.
+- **Second-level Citybus timestamps.** The `nwp3` rows carry an `HH:mm` clock
+  only, and the app has no other Citybus proprietary source, so every Citybus
+  time is minute-resolution: its own `HH:mm` text when that feed is on, open
+  data when it is off.
