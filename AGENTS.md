@@ -77,4 +77,4 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 
 ## References
 
-- `docs/proprietary_upstream_scan.md` — the upstream scan and bus position design, including the live-data findings behind the tolerances.
+- `docs/proprietary_upstream_scan.md` — the bus position and upstream scan rules as implemented, the live-data findings behind the tolerances, and the designs that did not ship.

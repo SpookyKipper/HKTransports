@@ -1,331 +1,50 @@
-# Proprietary upstream scan rules
+# Bus position and upstream scan rules
 
-Status: design note for the estimated-bus map position. The new scan rules
-described here are **not implemented yet** unless marked otherwise.
+Status: implemented. This note describes what the app runs, not what was
+planned: `lib/bus/eta/bus_position_resolver.dart` decides the stop,
+`lib/bus/eta/upstream_eta_scan.dart` turns that answer into the banner, and
+`lib/pages/route.dart` feeds both and draws the marker. Rules that were
+designed but never shipped are listed under
+[Not implemented](#not-implemented) so they are not mistaken for behaviour.
 
-This document covers the KMB and Citybus proprietary ETA flows, the shared
-ETA-pair checks, and the map-position fallbacks.
+Every rule below comes from live KMB and Citybus data. The code comments quote
+the reading that forced the rule.
 
 ## Terminology
 
-Identifiers are case-insensitive; `N` is the expanded stop.
+`N` is the expanded stop, counted from the origin. The formulas use short
+letters; the code does not (see `AGENTS.md`).
 
-| Symbol | Meaning |
-|---|---|
-| `a(x)` | First ETA-row time at stop `x` |
-| `c(x)` | Second ETA-row time at stop `x` |
-| `d(x)` | First ETA-row distance from the bus to stop `x` |
-| `h(x)` | Second ETA-row distance from the bus to stop `x` |
-| `g(A, B)` | Along-route waypoint distance between stops `A` and `B` |
+| Symbol | Meaning | Code |
+|---|---|---|
+| `a(x)` | First ETA-row time at stop `x` | `StopEtaRows.first` |
+| `c(x)` | Second ETA-row time at stop `x` | `StopEtaRows.second` |
+| `d(x)` | First ETA-row distance from the bus to stop `x` | `BusEta.distanceKm` |
+| `g(A, B)` | Along-route waypoint distance between stops `A` and `B` | `_routeGapMeters` |
 
-Distances are in kilometres. `abs(x)` means absolute value.
+Distances are in kilometres, `g` in metres. `abs(x)` means absolute value.
 
-ETA rows are ordered as returned by the source: first row is index `0`, second
-row is index `1`. A missing row is `null`.
+Open-data route ETAs are keyed by the **1-based** stop sequence the feed uses;
+the app's own indexes are 0-based route positions. Both appear below, so read
+the key with the source.
 
-## Distance tolerances
+## Rows that are not departures
 
-| Operator | Distance tolerance |
-|---|---:|
-| KMB | `0.0005 km` = `0.5 m` |
-| Citybus | `0.05 km` = `50 m` |
+They are dropped before anything is compared or drawn:
 
-The Citybus tolerance is only a comparison tolerance. The Citybus distance
-must be used **without** the former `-0.05 km` adjustment.
+- service notices (`eta: null` with a remark, e.g. 690S
+  `服務只限於星期一至五 (公眾假期除外)`, `沒有預定班次`, `尾班車已過本站`);
+- the KMB proprietary `23:59:59` placeholder, once its neighbours confirm it.
 
-## Shared ETA-pair correctness
+### The `23:59:59` placeholder
 
-This applies to every ETA-based upstream scan, whether the ETA source is
-open data or proprietary:
+Only the **KMB proprietary** feed sends `23:59:59` for a stop with no
+departure. KMB open data sends a null `eta` with a remark instead, and its
+times are left untouched, so a lone `23:59:59` stays a real last departure.
 
-- KMB
-- Citybus
-- NLB
-- GMB, MTR, and other ETA-based operators
-
-It does **not** apply to the Citybus distance-only scan.
-
-A pair `x` and `x + 1` is correct when:
-
-```text
-a(x) < a(x + 1)
-AND
-(
-  c(x) is unavailable
-  OR c(x + 1) is unavailable
-  OR abs((a(x + 1) - a(x)) - (c(x + 1) - c(x))) <= 1 minute
-)
-```
-
-If either second-row ETA is missing, the second-row comparison is treated as
-true.
-
-A pair is a mismatch when any of these is true:
-
-```text
-a(x) > a(x + 1)
-a(x) == a(x + 1)
-the pair is not correct by the rule above
-```
-
-The upstream scan walks from `N-1` towards the origin, using the first time
-mismatch as the scan boundary.
-
-## KMB proprietary flow
-
-Preconditions:
-
-- KMB proprietary ETA is enabled.
-- Upstream scanning is enabled.
-
-### 1. Find the ETA mismatch
-
-Use the KMB **open-data** route ETA request once for the whole route, keyed by
-the open-data stop sequence. Do not use the proprietary ETA request to find the
-time mismatch.
-
-Starting at `N-1`, walk upstream and find the first ETA mismatch using the
-shared ETA-pair rules.
-
-For the purposes of this document:
-
-```text
-N-4 = first mismatched stop
-N-3 = currently matched stop immediately downstream of N-4
-```
-
-The exact pair is whatever the shared mismatch rule returns; the `N-4` /
-`N-3` labels describe the usual case.
-
-### 2. Fetch proprietary distances
-
-Fetch the proprietary first-row distances for:
-
-```text
-N-3, N-4, N-5, N-6
-```
-
-Use the proprietary route-level response where possible. Do not make a
-per-stop proprietary request for this scan.
-
-### 3. Validate candidates
-
-A stop `X` is a valid next stop when:
-
-```text
-d(X) is available
-d(N) is available
-d(X) < d(N)
-AND
-abs((d(N) - d(X)) - g(N, X)) <= 0.0005 km
-```
-
-Check candidates in this order:
-
-```text
-N-6
-N-5
-N-4
-```
-
-Use the first valid candidate and its first-row distance for the marker.
-
-If `N-6`, `N-5`, and `N-4` all fail, use `N-3`.
-
-If `g(N, X)` cannot be computed from the route waypoint path, the candidate is
-invalid.
-
-### 4. Apply the previous-stop pin
-
-After selecting the candidate, apply the previous-stop rules described below.
-
-## Citybus proprietary flow
-
-Preconditions:
-
-- Citybus proprietary ETA is enabled.
-- Upstream scanning is enabled.
-
-Remove the `-0.05 km` adjustment from all Citybus distance calculations:
-marker position, trail, at-stop checks, candidate validation, and previous-stop
-pinning.
-
-Use raw proprietary distances.
-
-### Distance scan
-
-Start at `N-1` and walk upstream.
-
-For each stop `X`, define:
-
-```text
-valid(X) =
-    d(X) is available
-    AND d(N) is available
-    AND d(X) < d(N)
-    AND abs((d(N) - d(X)) - g(N, X)) <= 0.05 km
-```
-
-Scan order:
-
-```text
-N-1, N-2, N-3, ...
-```
-
-Continue while each stop is valid. Stop at the first invalid stop and use the
-last valid stop before it.
-
-Examples:
-
-```text
-N-1 valid
-N-2 valid
-N-3 invalid
--> use N-2
-```
-
-```text
-N-1 invalid
--> use N
-```
-
-If every stop down to the origin is valid, use the origin/terminus.
-
-If `g(N, X)` is unavailable, that stop is invalid.
-
-## Previous-stop pin
-
-Immediate previous stop is always `N-1`.
-
-### Arrived-at-previous pin
-
-If:
-
-```text
-N-1 reports arrived / 0.0 km
-AND
-d(N) > g(N, N-1)
-```
-
-then place the bus at `N-1`.
-
-### Next-stop correction pin
-
-If the selected distance candidate is `N-1` and:
-
-```text
-g(N, N-1) < d(N)
-```
-
-then pin the bus at `N-1` even though the candidate's first-row distance might
-otherwise place it between stops.
-
-This handles the case where the expanded stop is the bus's next stop, but the
-reported distance is inconsistent with the route gap.
-
-## Terminus
-
-If upstream resolution selects the route origin/terminus:
-
-- place the estimated bus at the route's starting stop coordinates
-- mark it as at-stop
-- do not draw the trail
-
-A mid-route at-stop pin still draws the trail from that stop to the expanded
-stop.
-
-## Stale first ETA and second ETA row
-
-The ETA list is not reordered or rewritten for display.
-
-If the expanded stop's first ETA is at least 15 seconds in the past:
-
-```text
-now - a(N) >= 15 seconds
-```
-
-then:
-
-- If the first row also reports the bus at the stop (`0.0 km`, arrived, or
-  leaving), use the **second ETA row** for distance calculation.
-- Otherwise keep using the first row.
-- Do not run upstream scanning for this decision.
-
-`h(x)` is not used by the new distance-candidate rules. The second-row distance
-is used only where a specific fallback calls for it.
-
-## Operators with no proprietary distance
-
-- MTR must never scan upstream, even when the upstream setting is enabled.
-- The normal ETA display is unchanged.
-- ETA-based upstream scanning behaviour when proprietary APIs are disabled is
-  otherwise unchanged.
-
-## Data-source notes
-
-### Citybus current proprietary API
-
-The current implementation uses the older `nwp3` Citybus popup path. Its ETA
-text is only `HH:mm`; there are no dates or seconds in the proprietary status
-rows.
-
-The newer Citybus `getEta.php` response includes full second-level timestamps,
-but it is **not implemented in the app yet**.
-
-### Citybus open data
-
-Citybus open data exposes ETA per stop and route:
-
-```text
-/v2/transport/citybus/eta/CTB/{stopId}/{route}
-```
-
-There is no KMB-style all-stops route ETA endpoint. A route-wide scan requires
-fetching the route stop list and then requesting ETA for each stop.
-
-### KMB open data
-
-KMB provides a route-level ETA endpoint:
-
-```text
-/v1/transport/kmb/route-eta/{route}/{service_type}
-```
-
-This is used for the KMB timing scan.
-
-## Map behaviour affected by this logic
-
-Implemented separately from the pending scan rules:
-
-- Only the first matching ETA row is used for the estimated bus position.
-- The position is projected along route waypoints.
-- The camera includes every waypoint between the bus and expanded stop.
-- The camera does not refit after the user moves the map.
-- The trail is animated only when a bus position is available.
-- The trail is hidden at the terminus.
-- Mid-route pinned stops keep the trail.
-- At-stop positions hide only the zero-length trail; a mid-route pin still
-  trails to the expanded stop.
-
-## Rows that are not departures (implemented)
-
-Some routes answer with a service notice instead of an ETA. Two shapes occur:
-
-- `eta: null` with a remark, e.g. 690S
-  `服務只限於星期一至五 (公眾假期除外)`.
-- a placeholder clock `23:59:59` with the same notice. KMB's proprietary feed
-  sends `ex = 2026-11-29 23:59:59` with
-  `此路線只於星期一至五提供服務 (公眾假期除外)`.
-
-Neither is an arrival.
-
-A lone `23:59:59` is **not** enough: a real last departure can be due then. This
-placeholder only comes from the **KMB proprietary API**; KMB open data sends a
-null `eta` with a remark instead, and its times are left untouched.
-
-The placeholder is identified by repeating across the route. A genuine 23:59:59
-departure moves with the route and can only repeat at the origin and the next
-stop of a circular route, so the app checks one more stop:
+A genuine `23:59:59` departure moves with the route: it can only repeat at the
+origin and the next stop of a circular route. The placeholder repeats
+everywhere, so it is confirmed by looking two stops away:
 
 ```text
 placeholder(expanded) =
@@ -334,86 +53,224 @@ placeholder(expanded) =
     AND (a(expanded - 1) == 23:59:59 OR expanded - 1 has no usable time)
 ```
 
-Indexes are 0-based positions in route order, so the origin is `0` and the
-terminus is the last entry.
+Indexes are 0-based route positions.
 
-- A middle stop needs **both** neighbours to show 23:59:59. A real departure
-  only reaches the stop just after and just before the origin, so it never has
-  two matching neighbours.
-- The origin has nothing before it, so it reads `expanded + 1` and `+ 2`.
-- The terminus reads `expanded - 1` and `- 2`.
-- An empty neighbour does not count as matching.
+- A middle stop needs **both** neighbours to show the clock.
+- The origin has nothing before it, so it reads `expanded + 1` and
+  `expanded + 2`.
+- The terminus reads `expanded - 1` and `expanded - 2`.
 
-A 23:59:59 that is not confirmed this way stays a real departure.
+`isPlaceholderClock` describes a raw `23:59:59`; `isPlaceholderAtStop` applies
+the comparison in the right direction. A confirmed row gets
+`BusEta.placeholderEta`, which makes `usableEta` null, so the row is never
+displayed as a time and never bounds a scan.
 
-Rules:
+## Pairing two neighbouring stops
 
-- `isPlaceholderClock` describes a raw `23:59:59`; `isPlaceholderAtStop`
-  applies the comparison above in the right direction.
-- Only rows from the proprietary feed are checked (`BusEta.kmbProprietary`).
-- When the comparison holds, the matching row gets `placeholderEta`, and
-  `BusEta.usableEta` is then null. Display and the map use `usableEta`, so a
-  flagged row is never drawn as 23:59 and never bounds the scan.
-- An unflagged `23:59:59` stays a normal ETA and is shown.
-- `BusEta.isNoDeparture` marks notice rows; the clients drop those.
-
-## Bus location (implemented)
-
-`lib/bus/eta/bus_position_resolver.dart` decides which stop the bus is heading
-for. The rules come from live KMB and Citybus data.
-
-### Which rows are compared
-
-Rows that are not departures are dropped first: service notices, and the KMB
-proprietary `23:59:59` placeholder confirmed by its neighbours (see below).
-
-### Pairing two neighbouring stops
-
-The feeds do not label rows by bus, and the first row at one stop can belong to
-a later bus than the first row at the other. `compareStopPair` therefore tries
-the first/first, first/second and second/first pairings. A pairing counts when:
+The feeds do not label rows by bus: the first row at one stop can belong to a
+later bus than the first row at the other stop. `compareStopPair` therefore
+tries the first/first, first/second and second/first pairings. A pairing is
+the same bus when:
 
 ```text
 a(downstream) > a(upstream)
 AND c(downstream) > c(upstream)
-AND |(a(downstream) - a(upstream)) - (c(downstream) - c(upstream))| <= 10 s
+AND abs((a(downstream) - a(upstream)) - (c(downstream) - c(upstream))) <= 10 s
 ```
 
-A row that exists on only one side is not compared with anything; it simply has
-no second opinion. One row on each side compares as `a`/`c` only.
+`upstream` is the stop nearer the origin, `downstream` the stop nearer the
+expanded stop, so every time must move forward in that order.
 
-### Walking towards the origin
+- The 10 s tolerance is `etaRowTolerance`. It holds in both directions: a
+  second row that moves by a different amount also fails the pairing.
+- A row that exists on only one side has no second opinion, so it is not
+  compared; one row on each side compares on `a` alone.
+- Everything else is a mismatch, including equal times.
 
-The walk starts at the stop above the expanded stop and moves towards the
-origin while each pair belongs to the same bus. It ends at:
+## The walk towards the origin
 
-- **a stop with no rows** - the stop below it is the next stop;
-- **a pair that disagrees** - the next stop is the stop just below the break;
-- **the furthest stop the distance column reports reached** - the bus cannot be
+`resolveUpstreamTarget` starts at `N` and moves towards the origin while each
+pair of neighbouring stops belongs to the same bus. The answer is:
+
+- **the stop below a stop with no rows** - nothing is known about the stop
+  above, so the low end of the confirmed run is the next stop;
+- **the stop below a disagreeing pair** - the next stop lies between them;
+- **never below a stop the distance column proved reached** - the bus cannot be
   heading for a stop before one it has already passed.
 
-### Distance
+The last rule is a floor, not a guess: the answer is
+`max(confirmed, reachedBound + 1)`, capped at `N`. With nothing proved reached
+there is no floor at all.
 
-Distances are raw for every operator; the old Citybus `-0.05 km` adjustment is
-gone.
+`stopCount` and index 0 bound the walk at the origin.
 
-KMB proprietary distances confirm the stops already reached by walking `N-1`,
-`N-2` and up: each stop above must read a smaller distance than the one below
-it, and the walk ends at the first stop that is missing, zero, or not smaller.
-That furthest confirmed stop bounds the answer from below.
+## The distance bound
 
-A positive distance alone never proves the bus is still approaching a stop,
-because the feed keeps it at stops already passed. The bound therefore only
-moves the answer towards the terminus, never towards the origin.
+Distances only confirm a stop the bus has reached. A positive distance never
+proves the bus is still approaching, because the feeds keep reporting it at
+stops already passed.
 
-### One answer
+### KMB
 
-The map marker and the upstream notice both come from the same
-`resolveUpstreamTarget` call, so they cannot point at different stops. With
-upstream scanning off, the marker simply uses the expanded stop.
+The proprietary feed reports a distance to every stop, so `furthestReachedStop`
+walks `N-1`, `N-2` and up: each stop above must read a **positive distance
+smaller** than the stop below it. The walk ends at the first stop that is
+missing, zero, or not smaller, and the last stop it accepted is the furthest
+one proved reached. Every stop at or below that bound counts as arrived for
+the walk above.
 
-### Operators
+### Citybus
 
+There is no route-wide proprietary distance, so a stop counts as arrived when
+its own first row reports the bus at the stop (see below).
+
+### When there is nothing to bound with
+
+Both scans fall back to the expanded stop's own row rather than guess:
+
+- KMB: when the expanded row has no time, or either route-level feed (open data
+  times, proprietary distances) is unavailable.
+- Citybus: when the expanded row carries no distance.
+
+The marker then draws only if that row has something to place it with.
+
+## At stop
+
+`_isAtStop` accepts any of:
+
+- a KMB proprietary distance below `0.05 km` (`etaArrivedAtStop`);
+- a status text saying so: `已到達`, `已到站`, `arrived`, `正在離`, `leaving`,
+  `departing`;
+- a distance of `0 km` or less.
+
+Citybus distances are used raw. The old `-0.05 km` adjustment pushed the
+marker short of the stop and must not come back.
+
+## Previous-stop pin
+
+`pinnedAtPreviousStop` holds the bus at `N-1` when either:
+
+```text
+N-1 reports arrived
+OR
+d(N) * 1000 < g(N, N-1)
+```
+
+The second case is the inconsistent one: the expanded stop still reads a
+distance, but it is shorter than the road between the two stops, which the bus
+cannot cover instantly. The expanded stop's own distance is ignored in every
+other case because, again, a positive distance proves nothing.
+
+The pin needs `g`, so a route without waypoints can only pin on an arrival. It
+reads the stop above, so it only exists while upstream scanning is on.
+
+## Stale first row
+
+The list is not reordered or rewritten for display. When the first row is
+15 seconds or more in the past (`_staleEta`) and that bus is at the stop, the
+second row is the bus still coming, so `_currentEta` follows the second row.
+
+That switch happens before the scan. If the row the app follows is itself
+15 seconds past, the marker uses that row's distance at the expanded stop and
+no scan runs at all: there is no bus left to place.
+
+## Terminus
+
+When the walk resolves to the origin, the bus is placed at the starting stop,
+marked at-stop, and no trail is drawn. A mid-route at-stop pin still trails
+from that stop to the expanded stop.
+
+## Toggles
+
+- **Every function that reads, fetches or resolves an upstream stop checks the
+  upstream toggle itself.** No caller is trusted to have checked it.
+- Upstream off: the expanded stop's own row and distance are the only inputs.
+  No neighbouring stop is read, so the pin has nothing to check either.
+- Proprietary off, upstream on: the ETA walk still runs, but no distance means
+  no marker. Only `kmb` and `ctb` can carry a marker at all.
+- The proprietary endpoints and upstream scanning are independent settings.
 - MTR never scans upstream; its ETA is route-level only.
-- Citybus uses open data for times and its proprietary feed for distances.
 
+## One answer
+
+The banner and the marker come from the same `resolveUpstreamTarget` result:
+`_scanUpstreamEta` resolves once and passes the same target to
+`upstreamEtaNoticeFrom` and `_setMapTargetFromUpstream`. They cannot point at
+different stops.
+
+The marker then uses the resolved stop's own row and distance, so the banner,
+the notice and the dot agree even when the expanded stop's row says something
+else.
+
+## What the map draws
+
+- The estimated bus sits at the distance the resolved row reports, projected
+  along the route waypoints.
+- The camera fits every waypoint between the bus and the expanded stop, and
+  does not refit once the user moves the map.
+- The trail runs from the bus to the expanded stop and needs at least 5 m of
+  road ahead; anything shorter is the stop itself and draws no trail.
+- The trail is animated unless the bus is at the terminus, and is drawn over a
+  halo in the map background tone so it reads as a raised band against the
+  route line.
+- Dot and trail colours come from `bus_brand_colors.dart`:
+
+  | Brand | Colour |
+  |---|---|
+  | KMB | `#ED1D24` |
+  | Citybus | `#F7DE07` |
+  | Cityflyer (Citybus `A`/`NA`) | `#B11116` |
+  | LWB (Long Win) | `#F74D00` |
+
+  Citybus yellow takes a dark ring because a white one disappears on a pale
+  map; the others keep white.
+
+## Data sources
+
+### KMB open data
+
+```text
+/v1/transport/kmb/route-eta/{route}/{service_type}
+```
+
+One request per route for every stop, keyed by the 1-based stop sequence. This
+is what the KMB time walk compares.
+
+### KMB proprietary
+
+The AES-signed v3 route ETA response, keyed by the 0-based route stop index,
+carrying `dis` (distance), `eta_seq`, and the `ex` timestamps that produce the
+`23:59:59` placeholder. The seed arrives as `--dart-define=KMB_ETA_SEED` and is
+never committed. One route-level request serves the whole scan; the scan never
+makes a per-stop proprietary request.
+
+### Citybus proprietary
+
+The `nwp3` popup path, session-registered. It reports a status text and a
+distance per row, but only an `HH:mm` clock: no date and no seconds.
+
+### Citybus open data
+
+```text
+/v2/transport/citybus/eta/CTB/{stopId}/{route}
+```
+
+Per stop and route; there is no KMB-style route-wide endpoint, so a Citybus
+walk fetches each neighbouring stop. Citybus open data carries the times, its
+proprietary feed the distances.
+
+## Not implemented
+
+These were part of earlier revisions of this note and are **not** in the code:
+
+- **Waypoint-gap candidate validation.** Comparing
+  `abs((d(N) - d(X)) - g(N, X))` against a `0.0005 km` (KMB) or `0.05 km`
+  (Citybus) tolerance, with the candidate order `N-6`, `N-5`, `N-4`, then
+  `N-3`, does not exist. No code path compares a feed distance with a waypoint
+  gap at those tolerances. The shipped rule proves only reached stops, from
+  monotonic distance growth, and lets the times decide the next stop.
+- **A distance scan down to `N-1`, `N-2`, `N-3` for Citybus.** The Citybus walk
+  is time-based like the KMB one; the previous-stop pin is the only distance
+  comparison it makes against a waypoint gap, and it has no tolerance.
+- **Second-level Citybus timestamps.** The newer Citybus `getEta.php` response
+  would give them, but the app still reads `nwp3`.
