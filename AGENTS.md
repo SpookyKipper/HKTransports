@@ -36,6 +36,9 @@ For anything involving ETA rows, upstream scanning or the map, drive the app on 
 
 The app's ETA list, upstream notice and map marker are separate widgets; a bug in one does not show in the others, so check all three.
 
+## Commiting
+Sign every git commit with key 4286A5099F2D636F.
+
 ## Domain rules
 
 These come from live KMB and Citybus data and are not negotiable by convenience.
