@@ -5,7 +5,76 @@
 Build release APKs with the repository script:
 
 ```sh
-./buildRelease.sh
+./buildRelease.sh [full|foss|gplay]
 ```
 
 Do not call `flutter build apk --release` directly; the script applies the required release flags and debug-info output.
+
+- `full` and `gplay` read the KMB secret from `secrets/kmb_eta.json` (overridable with `KMB_ETA_SECRET_FILE`). `foss` builds without it.
+- The KMB proprietary seed reaches Dart as `--dart-define=KMB_ETA_SEED`; it is never committed.
+- Version and build number come from `version:` in `pubspec.yaml`. Debug builds must pass `APP_VERSION`/`APP_BUILD` at or above that, or the app shows the "update required" gate.
+
+## Testing
+
+```sh
+flutter test
+flutter analyze
+```
+
+Both must be clean before a commit. `dart format` only the files you touched — running it over `lib/` reformats unrelated files.
+
+## Verifying on a device
+
+Behaviour that depends on live feeds cannot be judged from tests alone. Install and look:
+
+```sh
+./buildRelease.sh full
+adb install -r build/app/outputs/flutter-apk/HKTransports-v<version>-full.apk
+```
+
+For anything involving ETA rows, upstream scanning or the map, drive the app on the device and read the screen, not just the logs — release builds drop `debugPrint`. When a debug build is needed for logging, gate extra output behind a `bool.fromEnvironment` flag rather than leaving it on.
+
+The app's ETA list, upstream notice and map marker are separate widgets; a bug in one does not show in the others, so check all three.
+
+## Domain rules
+
+These come from live KMB and Citybus data and are not negotiable by convenience.
+
+### ETA rows
+
+- Feeds do not label rows by bus. The first row at one stop can belong to a later bus than the first row at another, so compare rows in every pairing, not by index.
+- A pair of neighbouring stops is the same bus only when its times move forward and the first and second rows move by the same amount within **10 seconds**.
+- A row is not a departure when it is a service notice (`只於…提供服務`, `沒有預定班次`, `尾班車已過本站`) or the KMB proprietary `23:59:59` placeholder. The placeholder is only the placeholder when the same clock repeats on neighbouring stops; a lone 23:59:59 is a real last departure.
+- Rows can be stale. When the first row is 15 s or more past and the bus is at the stop, the next row is the bus still coming.
+
+### Bus position
+
+- Times decide which stop the bus is heading for; distances only confirm a stop it has reached.
+- A positive distance proves nothing — the feeds keep it at stops already passed. Only `0 km` / arrived / leaving counts.
+- Pin the bus at the previous stop when that stop reports arrived, or when the remaining distance is shorter than the road between the two stops (`g(N, N-1) < d(N)`).
+- Citybus distances are used raw. The old `-0.05 km` adjustment is wrong and must not come back.
+
+### Upstream scanning
+
+- **Every function that reads, fetches or resolves an upstream stop checks the upstream toggle itself.** Do not rely on a caller having checked it; that is how the walk leaked into the toggle-off path before.
+- With the toggle off, the expanded stop's own row and distance are the only inputs.
+- MTR never scans upstream.
+
+### Toggles
+
+- Upstream scanning and the proprietary endpoints are independent.
+- Proprietary on, upstream off: expanded stop, its own distance.
+- Upstream on, proprietary off: the ETA walk still runs; no distance means no marker.
+- Proprietary endpoints default to off and remote config can hide the toggle while the stored value stays on.
+
+## Code conventions
+
+- Descriptive names, never `a`, `c`, `d`, `g`, `h` or `n`. Those letters are only for documentation formulas; code uses `first`, `second`, `distance`, `gap`, `upstream`, `downstream`, `expandedIndex`.
+- One rule, one function, one place. If the map, the banner and the list need the same decision, they call the same function — never a second copy.
+- Shared decisions live in `lib/bus/eta/` (`bus_position_resolver.dart`, `upstream_eta_scan.dart`, `eta_models.dart`); `lib/pages/route.dart` is where they are wired to widgets.
+- Operator-specific presentation (brand colour, label, fare text) is derived once — e.g. `RouteEntry.brandOf` — and read everywhere else.
+- Comments explain why a rule exists and what breaks without it, quoting the live data that forced it.
+
+## References
+
+- `docs/proprietary_upstream_scan.md` — the upstream scan and bus position design, including the live-data findings behind the tolerances.
