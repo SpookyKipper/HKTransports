@@ -16,6 +16,7 @@ import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/eta/eta_service.dart';
 import 'package:hktransports/bus/eta/upstream_eta_scan.dart';
+import 'package:hktransports/bus/eta/upstream_walk.dart';
 import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/citybus_retry.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
@@ -577,50 +578,20 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
 
-    final UpstreamEtaNotice? upstream = _upstreamEtaNotice;
-    if (upstream != null &&
-        upstream.currentIndex == index &&
-        upstream.stopIndex == 0) {
-      final List<BusEta>? terminusEtas = _cachedRouteStopEtas(0) ?? _etas[0];
-      final BusEta? terminusEta =
-          terminusEtas != null && terminusEtas.isNotEmpty
-          ? terminusEtas.first
-          : null;
-      if (terminusEta != null) {
-        _applyMapTarget(
-          requestId,
-          index,
-          _mapTargetFor(terminusEta, 0, settings, forceAtStop: true),
-        );
-        return;
-      }
-    }
-
-    // Upstream scanning decides the stop; the proprietary distance decides
-    // where on the route the marker sits.
-    final bool citybusEnabled = settings.isProprietaryEnabled(
-      ProprietaryEndpoint.citybusEtaStatus,
-    );
-    final bool kmbEnabled = settings.isProprietaryEnabled(
-      ProprietaryEndpoint.kmbEtaStatus,
-    );
-    ({BusEta eta, int stopIndex, bool atStop})? target;
-    if (first.company == BusCompany.ctb && citybusEnabled) {
-      target = await _resolveCitybusMapTarget(index, etas, settings, requestId);
-    } else if (first.company == BusCompany.kmb && kmbEnabled) {
-      target = await _resolveKmbMapTarget(index, etas, settings, requestId);
-    } else {
-      // Upstream scanning is on but no proprietary distance is, so there is
-      // nothing to place the marker with.
-      target = null;
-    }
+    // The same walk the banner reads decides the stop; the row's own distance
+    // decides where along the route the dot sits.
+    final UpstreamWalk? walk = await _resolveUpstream(index);
     if (!mounted ||
         _disposed ||
         requestId != _mapBusTargetRequestId ||
         _expandedIndex != index) {
       return;
     }
-    _applyMapTarget(requestId, index, target);
+    _applyMapTarget(
+      requestId,
+      index,
+      walk == null ? null : _mapTargetForWalk(walk, settings),
+    );
   }
 
   void _applyMapTarget(
@@ -682,7 +653,7 @@ class _RoutePageState extends State<_RoutePage> {
   ///
   /// Citybus distances used to be shortened by 0.05 km; the live data showed
   /// that adjustment pushing the marker short of the stop, so it was removed.
-  double? _effectiveDistance(BusEta? eta) => eta?.distanceKm;
+  double? _effectiveDistance(BusEta? eta) => etaDistanceKm(eta);
 
   Future<RoutePath?> _mapPath() async {
     final String key = widget.route.key;
@@ -702,179 +673,6 @@ class _RoutePageState extends State<_RoutePage> {
     return path;
   }
 
-  Future<({BusEta eta, int stopIndex, bool atStop})?> _resolveCitybusMapTarget(
-    int index,
-    List<BusEta> etas,
-    AppSettings settings,
-    int requestId,
-  ) async {
-    // Every upstream function checks the toggle itself, so no caller can start
-    // a walk while scanning is off.
-    if (!_settings.upstreamEtaScan) return null;
-    final BusEta first = etas.first;
-    final double? expandedDistance = _effectiveDistance(first);
-    if (expandedDistance == null) {
-      return _mapTargetFor(first, index, settings);
-    }
-
-    final RoutePath? path = await _mapPath();
-    if (!mounted ||
-        _disposed ||
-        requestId != _mapBusTargetRequestId ||
-        _expandedIndex != index) {
-      return null;
-    }
-
-    // Citybus open data carries the times and the proprietary feed the
-    // distances. Read the neighbouring stops once so both rules see the same
-    // rows, then let the times pick the next stop.
-    final Map<int, List<BusEta>> nearby = <int, List<BusEta>>{index: etas};
-    for (int i = index - 1; i >= 0; i--) {
-      List<BusEta> list;
-      try {
-        list = _cachedRouteStopEtas(i) ?? await _fetchRouteStopEtas(i);
-      } catch (_) {
-        break;
-      }
-      if (!mounted ||
-          _disposed ||
-          requestId != _mapBusTargetRequestId ||
-          _expandedIndex != index) {
-        return null;
-      }
-      if (list.isEmpty) break;
-      nearby[i] = list;
-    }
-    final BusEta? previousFirst = nearby[index - 1]?.firstOrNull;
-
-    final UpstreamTarget timeTarget = resolveUpstreamTarget(
-      expandedIndex: index,
-      upstreamScan: _settings.upstreamEtaScan,
-      stopCount: widget.route.primaryStops.length,
-      rowsAt: (int stop) => _rowsForStop(nearby[stop]),
-      arrivedAt: (int stop) {
-        final List<BusEta>? list = nearby[stop];
-        if (list == null || list.isEmpty) return false;
-        return _isAtStop(list.first);
-      },
-    );
-    final int bestIndex = timeTarget.stopIndex;
-    final BusEta best = nearby[bestIndex]?.firstOrNull ?? first;
-
-    final ({BusEta eta, int stopIndex, bool atStop})? pinned =
-        _pinnedAtPrevious(
-          previousFirst: previousFirst,
-          expandedEta: first,
-          expandedIndex: index,
-          path: path,
-          settings: settings,
-        );
-    if (pinned != null) return pinned;
-    // Resolving to the stop above already puts the bus there; the pin only
-    // matters when it also reports an arrival.
-    return _mapTargetFor(
-      best,
-      bestIndex,
-      settings,
-      forceAtStop:
-          bestIndex == 0 || (bestIndex == index - 1 && _isAtStop(best)),
-    );
-  }
-
-  Future<({BusEta eta, int stopIndex, bool atStop})?> _resolveKmbMapTarget(
-    int index,
-    List<BusEta> etas,
-    AppSettings settings,
-    int requestId,
-  ) async {
-    // Every upstream function checks the toggle itself, so no caller can start
-    // a walk while scanning is off.
-    if (!_settings.upstreamEtaScan) return null;
-    final BusEta first = etas.first;
-    final DateTime? firstEta = first.usableEta;
-    if (firstEta == null) return _mapTargetFor(first, index, settings);
-
-    final RoutePath? path = await _mapPath();
-    final Map<int, List<BusEta>>? open = await _etaService
-        .fetchKmbOpenRouteEtas(widget.route);
-    if (!mounted ||
-        _disposed ||
-        requestId != _mapBusTargetRequestId ||
-        _expandedIndex != index) {
-      return null;
-    }
-    if (open == null) return _mapTargetFor(first, index, settings);
-
-    final Map<int, List<BusEta>>? proprietary = await _etaService
-        .fetchKmbProprietaryRouteEtas(widget.route);
-    if (!mounted ||
-        _disposed ||
-        requestId != _mapBusTargetRequestId ||
-        _expandedIndex != index) {
-      return null;
-    }
-    if (proprietary == null) return _mapTargetFor(first, index, settings);
-
-    final BusEta? expandedProprietary = _firstEtaAt(proprietary, index);
-
-    // Times decide which stop comes next; distances only confirm a stop the
-    // bus has reached, so they can move the answer forward but never back.
-    // The proprietary distance says how far each stop still is, so walking
-    // N-1, N-2 and up confirms the stops the bus has certainly reached.
-    final int reached = furthestReachedStop(
-      expandedIndex: index,
-      distanceAt: (int stop) =>
-          _effectiveDistance(_firstEtaAt(proprietary, stop)),
-    );
-    final UpstreamTarget timeTarget = resolveUpstreamTarget(
-      expandedIndex: index,
-      upstreamScan: _settings.upstreamEtaScan,
-      stopCount: open.length,
-      rowsAt: (int stop) => _rowsForOpenStop(open, stop),
-      arrivedAt: (int stop) => reached >= 0 && stop <= reached,
-    );
-    final int candidateIndex = timeTarget.stopIndex;
-    final BusEta? candidateEta =
-        _firstEtaAt(proprietary, candidateIndex) ??
-        (candidateIndex == index ? first : null);
-
-    final ({BusEta eta, int stopIndex, bool atStop})? pinned =
-        _pinnedAtPrevious(
-          previousFirst: _firstEtaAt(proprietary, index - 1),
-          expandedEta: expandedProprietary ?? first,
-          expandedIndex: index,
-          path: path,
-          settings: settings,
-        );
-    if (pinned != null) return pinned;
-    return _mapTargetFor(
-      candidateEta ?? first,
-      candidateIndex,
-      settings,
-      forceAtStop: candidateIndex == 0,
-    );
-  }
-
-  /// The two time rows at an open-data stop, keyed one-based.
-  StopEtaRows? _rowsForOpenStop(Map<int, List<BusEta>> open, int index) {
-    final List<BusEta>? list = open[index + 1];
-    if (list == null) return null;
-    DateTime? first;
-    DateTime? second;
-    for (final BusEta row in list) {
-      final DateTime? time = row.usableEta;
-      if (time == null) continue;
-      if (first == null) {
-        first = time;
-      } else {
-        second = time;
-        break;
-      }
-    }
-    return StopEtaRows(first: first, second: second);
-  }
-
-  /// The two time rows at a stop, ignoring rows that carry no departure.
   StopEtaRows? _rowsForStop(List<BusEta>? list) {
     if (list == null) return null;
     final List<DateTime> times = <DateTime>[
@@ -892,46 +690,6 @@ class _RoutePageState extends State<_RoutePage> {
     return StopEtaRows(
       first: currentTime,
       second: rest.isEmpty ? null : rest.first,
-    );
-  }
-
-  BusEta? _firstEtaAt(Map<int, List<BusEta>>? etas, int index) {
-    if (etas == null || index < 0) return null;
-    final List<BusEta>? list = etas[index];
-    if (list == null || list.isEmpty) return null;
-    for (final BusEta eta in list) {
-      if (eta.hasUsableEta) return eta;
-    }
-    return list.first;
-  }
-
-  /// Whether the bus belongs at the stop above [expandedIndex].
-  ///
-  /// Two independent cases hold the bus there: the stop above reports the bus
-  /// arrived, or the distance left to the expanded stop is shorter than the
-  /// road between the two stops. The expanded stop's own distance is ignored
-  /// when neither holds, because a positive distance proves nothing.
-  ({BusEta eta, int stopIndex, bool atStop})? _pinnedAtPrevious({
-    required BusEta? previousFirst,
-    required BusEta expandedEta,
-    required int expandedIndex,
-    required RoutePath? path,
-    required AppSettings settings,
-  }) {
-    // The pin reads the stop above, so it only exists while scanning is on.
-    if (!_settings.upstreamEtaScan) return null;
-    if (previousFirst == null || expandedIndex <= 0) return null;
-    final bool pinned = pinnedAtPreviousStop(
-      previousArrived: _isAtStop(previousFirst),
-      gapMeters: path == null ? null : _routeGapMeters(path, expandedIndex),
-      expandedDistanceKm: _effectiveDistance(expandedEta),
-    );
-    if (!pinned) return null;
-    return _mapTargetFor(
-      previousFirst,
-      expandedIndex - 1,
-      settings,
-      forceAtStop: true,
     );
   }
 
@@ -955,110 +713,169 @@ class _RoutePageState extends State<_RoutePage> {
         .abs();
   }
 
+  /// Resolves the stop the bus is heading for, once for the expanded stop.
+  ///
+  /// The banner and the marker both read this answer, so they cannot disagree
+  /// about the stop the bus is at. KMB answers every stop from one request and
+  /// every other operator one stop at a time; what happens once the rows are in
+  /// hand is the same for both.
+  ///
+  /// Returns null when there is no upstream to walk: MTR, the origin, or a stop
+  /// with no rows to read.
+  Future<UpstreamWalk?> _resolveUpstream(
+    int index, {
+    bool useCache = true,
+  }) async {
+    // Every upstream function checks the toggle itself, so no caller can start
+    // a walk while scanning is off.
+    if (!_settings.upstreamEtaScan) return null;
+    if (index <= 0) return null;
+    if (widget.route.companies.contains(BusCompany.mtr)) return null;
+
+    final List<BusEta>? expandedRows = _etasWithoutPlaceholder(index);
+    if (expandedRows == null || expandedRows.isEmpty) return null;
+
+    // The pin compares the distance left to the expanded stop with the road
+    // between the two stops, so the walk needs the route's waypoints.
+    final RoutePath? path = await _mapPath();
+    final double? gapMeters = path == null ? null : _routeGapMeters(path, index);
+    final double? expandedDistanceKm = _effectiveDistance(
+      _firstEta(expandedRows),
+    );
+
+    if (widget.route.companies.contains(BusCompany.kmb)) {
+      // KMB answers the whole route from one request, so its times come from
+      // that response rather than from one request per stop.
+      final Map<int, List<BusEta>>? open = await _etaService
+          .fetchKmbOpenRouteEtas(widget.route);
+      if (open != null) {
+        final Map<int, List<BusEta>>? proprietary =
+            _settings.isProprietaryEnabled(ProprietaryEndpoint.kmbEtaStatus)
+            ? await _etaService.fetchKmbProprietaryRouteEtas(widget.route)
+            : null;
+        return walkKmbRoute(
+          expandedIndex: index,
+          stopCount: widget.route.primaryStops.length,
+          expandedRows: expandedRows,
+          openRouteEtas: open,
+          proprietaryRouteEtas: proprietary,
+          upstreamScan: _settings.upstreamEtaScan,
+          previousArrived: _rowReportsAtStop(
+            proprietary?[index - 1] ?? open[index],
+          ),
+          previousGapMeters: gapMeters,
+          expandedDistanceKm: expandedDistanceKm,
+        );
+      }
+    }
+
+    // Every other operator answers per stop. Citybus distances come from its
+    // own proprietary popup, so they are only read when that feed is on.
+    final bool readDistances =
+        widget.route.companies.contains(BusCompany.ctb) &&
+        _settings.isProprietaryEnabled(ProprietaryEndpoint.citybusEtaStatus);
+    final List<BusEta>? previousRows = await _upstreamStopEtas(
+      index - 1,
+      useCache: useCache,
+    );
+    return walkStopByStop(
+      expandedIndex: index,
+      stopCount: widget.route.primaryStops.length,
+      expandedRows: expandedRows,
+      fetchStop: (int stop) => _upstreamStopEtas(stop, useCache: useCache),
+      rowsOf: _rowsForStop,
+      readDistances: readDistances,
+      upstreamScan: _settings.upstreamEtaScan,
+      previousArrived: _rowReportsAtStop(previousRows),
+      previousGapMeters: gapMeters,
+      expandedDistanceKm: expandedDistanceKm,
+    );
+  }
+
+  /// The rows at a stop above the viewed one, or null when the read fails.
+  ///
+  /// A failed stop ends the walk rather than inventing a gap, so this never
+  /// throws at its caller.
+  Future<List<BusEta>?> _upstreamStopEtas(
+    int stop, {
+    required bool useCache,
+  }) async {
+    if (stop < 0) return null;
+    try {
+      return await _fetchRouteStopEtas(stop, useCache: useCache);
+    } catch (error) {
+      debugPrint('Upstream ETA scan failed at $stop: $error');
+      return null;
+    }
+  }
+
+  /// Whether the row the app follows at a stop reports the bus at that stop.
+  bool _rowReportsAtStop(List<BusEta>? rows) {
+    final BusEta? row = _firstEta(rows);
+    return row != null && _isAtStop(row);
+  }
+
+  /// Walks upstream for the expanded stop and sets the banner and the marker
+  /// from that one answer.
   Future<void> _scanUpstreamEta(int index, {bool useCache = true}) async {
     if (!mounted || !_settings.upstreamEtaScan || _expandedIndex != index) {
       return;
     }
     final int requestId = ++_upstreamEtaRequestId;
-    // One answer for the banner and the marker: both come from the same walk.
-    final ({UpstreamTarget target, Map<int, StopEtaRows>? rows})? resolved =
-        await _resolveUpstream(index, useCache: useCache);
+    final UpstreamWalk? walk = await _resolveUpstream(index, useCache: useCache);
     if (!mounted ||
         requestId != _upstreamEtaRequestId ||
         _expandedIndex != index) {
       return;
     }
-    final Map<int, StopEtaRows>? rows = resolved?.rows;
-    if (resolved == null || rows == null) {
+    if (walk == null) {
       if (_upstreamEtaNotice != null) _setUpstreamEtaNotice(null);
+      unawaited(_resolveMapBusTarget());
       return;
     }
+    _setMapTargetFromWalk(index, walk);
     final BusEta? current = _firstEta(_etasWithoutPlaceholder(index));
-    _setMapTargetFromUpstream(index, resolved.target, rows);
     _setUpstreamEtaNotice(
       upstreamEtaNoticeFrom(
         currentIndex: index,
-        target: resolved.target,
-        etaAtStop: rows[resolved.target.stopIndex]?.first,
+        target: walk.target,
+        etaAtStop: walk.rows[walk.target.stopIndex]?.first,
         scheduled: current?.isScheduledLike ?? false,
       ),
     );
   }
 
-  /// Walks upstream from [index] with the rules the marker uses.
+  /// Points the marker at the stop the walk resolved.
   ///
-  /// Returns null when the route has no upstream to walk: MTR, the origin, or
-  /// a route with no open-data rows. Otherwise returns the resolved stop and
-  /// the rows that were read, which both the notice and the marker use.
-  Future<({UpstreamTarget target, Map<int, StopEtaRows>? rows})?>
-  _resolveUpstream(int index, {bool useCache = true}) async {
-    if (!_settings.upstreamEtaScan) return null;
-    if (index == 0) return null;
-    if (widget.route.companies.contains(BusCompany.mtr)) return null;
-
-    // Read every stop above the viewed one, so the walk sees the same rows the
-    // marker does. A failed stop ends the walk rather than inventing a gap.
-    final Map<int, List<BusEta>> stops = <int, List<BusEta>>{
-      index: _etasWithoutPlaceholder(index) ?? const <BusEta>[],
-    };
-    for (int i = index - 1; i >= 0; i--) {
-      try {
-        stops[i] = await _fetchRouteStopEtas(i, useCache: useCache);
-      } catch (error) {
-        debugPrint('Upstream ETA scan failed at $i: $error');
-        break;
-      }
-      if (!mounted || _expandedIndex != index) return null;
-    }
-    final Map<int, StopEtaRows> rows = <int, StopEtaRows>{
-      for (final MapEntry<int, List<BusEta>> entry in stops.entries)
-        entry.key: _rowsForStop(entry.value) ?? const StopEtaRows(),
-    };
-    final UpstreamTarget target = resolveUpstreamTarget(
-      expandedIndex: index,
-      upstreamScan: _settings.upstreamEtaScan,
-      stopCount: widget.route.primaryStops.length,
-      rowsAt: (int stop) => rows[stop],
-      arrivedAt: (int stop) => _isArrivedAt(stop),
-    );
-    return (target: target, rows: rows);
-  }
-
-  /// Whether the stop's rows report the bus having reached it, so it bounds
-  /// the search.
-  bool _isArrivedAt(int stop) {
-    final BusEta? row = _firstEta(_cachedRouteStopEtas(stop) ?? _etas[stop]);
-    return row != null && _isAtStop(row);
-  }
-
-  /// Points the marker at the stop the upstream walk resolved.
-  ///
-  /// When upstream scanning is on, the marker follows the resolved stop and
-  /// uses that stop's own distance, so the banner and the marker cannot
-  /// disagree. With scanning off the page keeps using the expanded stop.
-  void _setMapTargetFromUpstream(
-    int index,
-    UpstreamTarget target,
-    Map<int, StopEtaRows> rows,
-  ) {
+  /// The row's own distance decides where along the route the dot sits, and a
+  /// pinned stop is reported as at-stop because that is what the pin means.
+  void _setMapTargetFromWalk(int index, UpstreamWalk walk) {
     if (!mounted || _disposed || _expandedIndex != index) return;
-    final AppSettings settings = _settings;
-    final int stopIndex = target.stopIndex;
-    final BusEta? row =
-        _firstEta(_cachedRouteStopEtas(stopIndex) ?? _etas[stopIndex]) ??
-        (stopIndex == index ? _firstEta(_etasWithoutPlaceholder(index)) : null);
-    // The notice update that follows rebuilds the page, so no separate
-    // setState is needed here.
-    _mapBusTarget = row == null
-        ? null
-        : _mapTargetFor(row, stopIndex, settings);
+    _mapBusTarget = _mapTargetForWalk(walk, _settings);
     _mapBusTargetExpanded = index;
+  }
+
+  /// The marker for a resolved walk, or null when the row cannot place it.
+  ({BusEta eta, int stopIndex, bool atStop})? _mapTargetForWalk(
+    UpstreamWalk walk,
+    AppSettings settings,
+  ) {
+    final int stopIndex = walk.target.stopIndex;
+    final BusEta? row = firstRowWithTime(walk.stopRows[stopIndex]);
+    if (row == null) return null;
+    return _mapTargetFor(
+      row,
+      stopIndex,
+      settings,
+      forceAtStop: stopIndex == 0 || walk.target.pinnedAtPrevious,
+    );
   }
 
   void _setUpstreamEtaNotice(UpstreamEtaNotice? notice) {
     if (!mounted || _disposed) return;
+    // The walk that produced this notice also placed the marker, so there is no
+    // second resolution to trigger here.
     setState(() => _upstreamEtaNotice = notice);
-    unawaited(_resolveMapBusTarget());
   }
 
   void _onExpansionChanged(int index, bool expanded) {

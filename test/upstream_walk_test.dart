@@ -1,0 +1,303 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hktransports/bus/eta/bus_position_resolver.dart';
+import 'package:hktransports/bus/eta/eta_models.dart';
+import 'package:hktransports/bus/eta/upstream_walk.dart';
+import 'package:hktransports/bus/model/bus_models.dart';
+
+DateTime at(int hour, int minute, [int second = 0]) =>
+    DateTime.utc(2026, 11, 29, hour - 8, minute, second);
+
+/// One departure row, with a distance when the proprietary feed reports one.
+BusEta row(DateTime? eta, {double? distanceKm}) {
+  return BusEta(
+    company: BusCompany.kmb,
+    eta: eta,
+    remarkZh: '',
+    remarkEn: '',
+    destZh: '',
+    destEn: '',
+    etaSeq: 1,
+    distanceKm: distanceKm,
+  );
+}
+
+List<BusEta> rows(List<DateTime?> times) {
+  return <BusEta>[for (final DateTime? time in times) row(time)];
+}
+
+List<BusEta> measured(DateTime time, double distanceKm) {
+  return <BusEta>[row(time, distanceKm: distanceKm)];
+}
+
+/// The route-wide response KMB sends, keyed by the 1-based stop sequence.
+///
+/// [timesByIndex] is keyed by the app's 0-based route position, so a stop that
+/// is missing from the feed is simply absent here too.
+Map<int, List<BusEta>> routeEtas(Map<int, List<BusEta>> byIndex) {
+  return <int, List<BusEta>>{
+    for (final MapEntry<int, List<BusEta>> entry in byIndex.entries)
+      entry.key + 1: entry.value,
+  };
+}
+
+void main() {
+  group('row helpers', () {
+    test('a route-wide list gives its first two departure times', () {
+      final StopEtaRows? compared = stopRowsFromRouteEtas(<BusEta>[
+        row(at(12, 5)),
+        row(at(12, 20)),
+        row(at(12, 35)),
+      ]);
+      expect(compared?.first, at(12, 5));
+      expect(compared?.second, at(12, 20));
+    });
+
+    test('a notice row is not a time', () {
+      final StopEtaRows? compared = stopRowsFromRouteEtas(<BusEta>[
+        row(null),
+        row(at(12, 5)),
+      ]);
+      expect(compared?.first, at(12, 5));
+      expect(compared?.second, isNull);
+    });
+
+    test('a stop with no times has nothing to compare', () {
+      expect(stopRowsFromRouteEtas(<BusEta>[row(null)]), isNull);
+    });
+
+    test('the marker reads a notice row through its distance', () {
+      final BusEta notice = row(null, distanceKm: 0.4);
+      expect(firstRowWithTime(<BusEta>[notice]), same(notice));
+      expect(firstDepartureRow(<BusEta>[notice]), isNull);
+    });
+  });
+
+  group('KMB route-wide walk', () {
+    UpstreamWalk? walk(
+      Map<int, List<BusEta>> byIndex, {
+      required int expanded,
+      Map<int, List<BusEta>>? proprietary,
+      bool previousArrived = false,
+      bool upstreamScan = true,
+      double? expandedDistanceKm,
+    }) {
+      final Map<int, List<BusEta>> open = routeEtas(byIndex);
+      return walkKmbRoute(
+        expandedIndex: expanded,
+        stopCount: byIndex.length,
+        expandedRows: byIndex[expanded] ?? const <BusEta>[],
+        openRouteEtas: open,
+        // The proprietary response is keyed 0-based, like the app.
+        proprietaryRouteEtas: proprietary,
+        upstreamScan: upstreamScan,
+        previousArrived: previousArrived,
+        previousGapMeters: 500,
+        expandedDistanceKm: expandedDistanceKm,
+      );
+    }
+
+    test('the origin is reported when every pair agrees', () {
+      final UpstreamWalk? result = walk(<int, List<BusEta>>{
+        0: rows(<DateTime?>[at(12, 1), at(12, 20)]),
+        1: rows(<DateTime?>[at(12, 3), at(12, 22)]),
+        2: rows(<DateTime?>[at(12, 5), at(12, 24)]),
+        3: rows(<DateTime?>[at(12, 7), at(12, 26)]),
+      }, expanded: 3);
+      expect(result!.target.stopIndex, 0);
+      expect(result.target.pinnedAtPrevious, isFalse);
+      expect(result.target.reachedBound, -1);
+    });
+
+    test('a stop the feed does not answer ends the walk below it', () {
+      final UpstreamWalk? result = walk(<int, List<BusEta>>{
+        0: rows(<DateTime?>[at(12, 1)]),
+        1: rows(<DateTime?>[at(12, 3)]),
+        // no entry for stop 2
+        3: rows(<DateTime?>[at(12, 7)]),
+      }, expanded: 3);
+      expect(result!.target.stopIndex, 3);
+    });
+
+    test('a disagreeing pair keeps the stop below the break', () {
+      // KMB 116: at the further stop the first row falls 159 s while the second
+      // falls 657 s, so the two rows are not the same bus.
+      final UpstreamWalk? result = walk(<int, List<BusEta>>{
+        1: rows(<DateTime?>[at(12, 50, 48), at(13, 3, 33)]),
+        2: rows(<DateTime?>[at(12, 48, 9), at(12, 52, 36)]),
+      }, expanded: 2);
+      expect(result!.target.stopIndex, 2);
+    });
+
+    test('proprietary distances prove a stop the bus has passed', () {
+      final UpstreamWalk? result = walk(<int, List<BusEta>>{
+        0: rows(<DateTime?>[at(11, 50)]),
+        1: rows(<DateTime?>[at(11, 55)]),
+        2: rows(<DateTime?>[at(12, 0)]),
+        3: rows(<DateTime?>[at(12, 5)]),
+      }, expanded: 3, proprietary: <int, List<BusEta>>{
+        0: measured(at(11, 50), 3.0),
+        1: measured(at(11, 55), 0.9),
+        2: measured(at(12, 0), 0.5),
+        3: measured(at(12, 5), 0.2),
+      }, expandedDistanceKm: 1.2);
+      // The times alone say stop 0. The distance to stop 2 is shorter than the
+      // distance to stop 1, so the bus has passed stop 2 and cannot be heading
+      // for anything before it.
+      expect(result!.target.reachedBound, 2);
+      expect(result.target.stopIndex, 3);
+    });
+
+    test('the marker reads the row that carries the distance', () {
+      final UpstreamWalk? result = walk(<int, List<BusEta>>{
+        1: rows(<DateTime?>[at(12, 1)]),
+        2: rows(<DateTime?>[at(12, 3)]),
+        3: rows(<DateTime?>[at(12, 5)]),
+      }, expanded: 3, proprietary: <int, List<BusEta>>{
+        1: measured(at(12, 1), 0.4),
+        2: measured(at(12, 3), 1.1),
+        3: measured(at(12, 5), 1.6),
+      }, expandedDistanceKm: 1.6);
+      expect(result!.target.stopIndex, 2);
+      expect(firstRowWithTime(result.stopRows[1])?.distanceKm, 0.4);
+      expect(firstRowWithTime(result.stopRows[2])?.distanceKm, 1.1);
+    });
+
+    test('the stop above holds the bus when it reports an arrival', () {
+      final UpstreamWalk? result = walk(<int, List<BusEta>>{
+        1: rows(<DateTime?>[at(12, 1)]),
+        2: rows(<DateTime?>[at(12, 3)]),
+      }, expanded: 2, previousArrived: true);
+      expect(result!.target.stopIndex, 1);
+      expect(result.target.pinnedAtPrevious, isTrue);
+    });
+
+    test('the toggle off starts no walk', () {
+      final UpstreamWalk? result = walk(<int, List<BusEta>>{
+        1: rows(<DateTime?>[at(12, 1)]),
+      }, expanded: 1, previousArrived: true, upstreamScan: false);
+      expect(result, isNull);
+    });
+
+    test('no route-wide response means no walk', () {
+      expect(
+        walkKmbRoute(
+          expandedIndex: 2,
+          stopCount: 3,
+          expandedRows: rows(<DateTime?>[at(12, 5)]),
+          openRouteEtas: null,
+          proprietaryRouteEtas: null,
+          upstreamScan: true,
+          previousArrived: false,
+          previousGapMeters: null,
+          expandedDistanceKm: null,
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('per-stop walk', () {
+    Future<UpstreamWalk?> walk(
+      Map<int, List<BusEta>> stops, {
+      required int expanded,
+      bool readDistances = false,
+      bool previousArrived = false,
+      int maxStops = maxUpstreamStops,
+      List<int>? read,
+    }) {
+      return walkStopByStop(
+        expandedIndex: expanded,
+        stopCount: stops.length,
+        expandedRows: stops[expanded] ?? const <BusEta>[],
+        fetchStop: (int index) async {
+          read?.add(index);
+          return stops[index];
+        },
+        rowsOf: stopRowsFromRouteEtas,
+        readDistances: readDistances,
+        upstreamScan: true,
+        previousArrived: previousArrived,
+        previousGapMeters: 500,
+        expandedDistanceKm: null,
+        maxStops: maxStops,
+      );
+    }
+
+    test('reads stops one at a time, upward, then stops', () async {
+      final List<int> read = <int>[];
+      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
+        1: rows(<DateTime?>[at(12, 1)]),
+        2: rows(<DateTime?>[at(12, 3)]),
+        3: rows(<DateTime?>[at(12, 5)]),
+      }, expanded: 3, maxStops: 2, read: read);
+      expect(result!.target.stopIndex, 1);
+      expect(read, <int>[2, 1]);
+    });
+
+    test('an empty stop ends the walk', () async {
+      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
+        2: const <BusEta>[],
+        3: rows(<DateTime?>[at(12, 5)]),
+      }, expanded: 3);
+      expect(result!.target.stopIndex, 3);
+    });
+
+    test('the cap bounds how many stops are read', () async {
+      final List<int> read = <int>[];
+      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
+        for (int index = 1; index <= 5; index++)
+          index: rows(<DateTime?>[at(12, index)]),
+      }, expanded: 5, maxStops: 2, read: read);
+      expect(read, <int>[4, 3]);
+      expect(result!.target.stopIndex, 3);
+    });
+
+    test('distances lift the answer to a stop the bus has passed', () async {
+      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
+        1: measured(at(12, 1), 0.2),
+        2: measured(at(12, 3), 0.6),
+        3: measured(at(12, 5), 0.9),
+      }, expanded: 3, readDistances: true);
+      // The times say stop 1. The bus is 0.6 km from stop 2 and 0.2 km from
+      // stop 1, so it has passed stop 1 and cannot be heading for it.
+      expect(result!.target.reachedBound, 1);
+      expect(result.target.stopIndex, 2);
+    });
+
+    test('without distances the walk is times only', () async {
+      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
+        1: measured(at(12, 1), 0.2),
+        2: measured(at(12, 3), 0.6),
+        3: measured(at(12, 5), 0.9),
+      }, expanded: 3);
+      expect(result!.target.stopIndex, 1);
+      expect(result.target.reachedBound, -1);
+    });
+
+    test('the stop above holds the bus when it reports an arrival', () async {
+      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
+        1: rows(<DateTime?>[at(12, 1)]),
+        2: rows(<DateTime?>[at(12, 3)]),
+        3: rows(<DateTime?>[at(12, 5)]),
+      }, expanded: 3, previousArrived: true);
+      expect(result!.target.stopIndex, 2);
+      expect(result.target.pinnedAtPrevious, isTrue);
+    });
+
+    test('a failed read ends the walk rather than inventing a stop', () async {
+      final UpstreamWalk? result = await walkStopByStop(
+        expandedIndex: 2,
+        stopCount: 3,
+        expandedRows: rows(<DateTime?>[at(12, 5)]),
+        fetchStop: (int index) async => null,
+        rowsOf: stopRowsFromRouteEtas,
+        readDistances: false,
+        upstreamScan: true,
+        previousArrived: false,
+        previousGapMeters: null,
+        expandedDistanceKm: null,
+      );
+      expect(result!.target.stopIndex, 2);
+    });
+  });
+}

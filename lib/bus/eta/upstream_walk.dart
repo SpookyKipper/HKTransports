@@ -1,0 +1,265 @@
+/// One upstream answer per route, shared by the banner and the map marker.
+///
+/// KMB and Citybus answer differently: KMB sends every stop from one request,
+/// Citybus one stop at a time. The walk itself is the same for both, so the
+/// two operators differ only in how the rows arrive. See
+/// `docs/proprietary_upstream_scan.md`.
+library;
+
+import 'package:hktransports/bus/eta/bus_position_resolver.dart';
+import 'package:hktransports/bus/eta/eta_models.dart';
+
+/// How many stops above the expanded one a per-stop walk may read.
+///
+/// Citybus has no route-wide ETA, so every step is a request. Ten covers the
+/// gaps between buses the app has seen on live data, and caps the traffic when
+/// a route answers with rows at every stop.
+const int maxUpstreamStops = 10;
+
+/// What one walk found: the stop the bus is heading for, the rows it compared,
+/// and the raw rows those came from.
+class UpstreamWalk {
+  const UpstreamWalk({
+    required this.target,
+    required this.rows,
+    required this.stopRows,
+  });
+
+  final UpstreamTarget target;
+
+  /// The two rows compared at each stop the walk read.
+  final Map<int, StopEtaRows> rows;
+
+  /// The rows the marker reads at each stop: the proprietary rows when that
+  /// feed answered, because they are the ones that carry a distance.
+  final Map<int, List<BusEta>> stopRows;
+}
+
+/// The distance a row reports from the bus to its stop.
+///
+/// Used as reported for every operator. Citybus distances used to be shortened
+/// by 0.05 km; the live data showed that adjustment pushing the marker short of
+/// the stop, so it must not come back.
+double? etaDistanceKm(BusEta? eta) => eta?.distanceKm;
+
+/// The two rows the walk compares at a stop, from one route-wide ETA list.
+///
+/// A row that carries no departure time is not a time at all, so it takes no
+/// part in the comparison.
+StopEtaRows? stopRowsFromRouteEtas(List<BusEta>? etas) {
+  if (etas == null) return null;
+  DateTime? first;
+  DateTime? second;
+  for (final BusEta row in etas) {
+    final DateTime? time = row.usableEta;
+    if (time == null) continue;
+    if (first == null) {
+      first = time;
+    } else {
+      second = time;
+      break;
+    }
+  }
+  if (first == null) return null;
+  return StopEtaRows(first: first, second: second);
+}
+
+/// The first row at a stop that carries a departure time, else that stop's
+/// first row.
+///
+/// The proprietary feeds answer with notice rows that have no time but do have
+/// a distance, and the distance is what places the marker.
+BusEta? firstRowWithTime(List<BusEta>? etas) {
+  if (etas == null || etas.isEmpty) return null;
+  for (final BusEta eta in etas) {
+    if (eta.hasUsableEta) return eta;
+  }
+  return etas.first;
+}
+
+/// The first row at a stop that is a departure.
+BusEta? firstDepartureRow(List<BusEta>? etas) {
+  for (final BusEta eta in etas ?? const <BusEta>[]) {
+    if (!eta.isNoDeparture && eta.hasUsableEta) return eta;
+  }
+  return null;
+}
+
+/// Holds the bus at the stop above the expanded stop when that stop is where it
+/// is, and says so in the answer.
+///
+/// The banner and the marker both read this answer, so a pinned bus is named by
+/// both instead of the banner pointing at the expanded stop while the dot sits
+/// one stop earlier.
+UpstreamTarget _pinIfPreviousStopHoldsTheBus({
+  required UpstreamTarget target,
+  required int expandedIndex,
+  required bool previousArrived,
+  required double? previousGapMeters,
+  required double? expandedDistanceKm,
+}) {
+  if (expandedIndex <= 0) return target;
+  final bool pinned = pinnedAtPreviousStop(
+    previousArrived: previousArrived,
+    gapMeters: previousGapMeters,
+    expandedDistanceKm: expandedDistanceKm,
+  );
+  if (!pinned) return target;
+  return UpstreamTarget(
+    stopIndex: expandedIndex - 1,
+    reachedBound: target.reachedBound,
+    pinnedAtPrevious: true,
+  );
+}
+
+/// Walks one KMB route from its route-wide open-data response.
+///
+/// KMB answers every stop from a single request, so there is no loop: the rows
+/// are already in hand, keyed by the 1-based stop sequence the feed uses. Times
+/// come from open data; when the proprietary feed is on, its distances only
+/// confirm the stops the bus has already reached.
+UpstreamWalk? walkKmbRoute({
+  required int expandedIndex,
+  required int stopCount,
+  required List<BusEta> expandedRows,
+  required Map<int, List<BusEta>>? openRouteEtas,
+  required Map<int, List<BusEta>>? proprietaryRouteEtas,
+  required bool upstreamScan,
+  required bool previousArrived,
+  required double? previousGapMeters,
+  required double? expandedDistanceKm,
+}) {
+  // Every upstream function checks the toggle itself, so no caller can start a
+  // walk while scanning is off.
+  if (!upstreamScan) return null;
+  if (openRouteEtas == null) return null;
+
+  final Map<int, StopEtaRows> rows = <int, StopEtaRows>{};
+  final Map<int, List<BusEta>> stopRows = <int, List<BusEta>>{
+    expandedIndex: expandedRows,
+  };
+  for (int index = 0; index <= expandedIndex; index++) {
+    // The app's indexes are 0-based route positions, the feed's are 1-based.
+    final List<BusEta>? list = openRouteEtas[index + 1];
+    if (list == null) continue;
+    final StopEtaRows? compared = stopRowsFromRouteEtas(list);
+    if (compared == null) continue;
+    rows[index] = compared;
+    // Times come from open data, but the marker needs the proprietary row: it
+    // is the one that reports how far the bus still has to go.
+    stopRows[index] = proprietaryRouteEtas?[index] ?? list;
+  }
+  rows[expandedIndex] ??= stopRowsFromRouteEtas(expandedRows) ??
+      const StopEtaRows();
+  stopRows[expandedIndex] =
+      proprietaryRouteEtas?[expandedIndex] ?? expandedRows;
+
+  // The proprietary column reports a distance to every stop, so walking it
+  // upward proves the stops the bus has already passed. A positive distance on
+  // its own proves nothing.
+  final int reached = proprietaryRouteEtas == null
+      ? -1
+      : furthestReachedStop(
+          expandedIndex: expandedIndex,
+          distanceAt: (int index) =>
+              etaDistanceKm(firstRowWithTime(proprietaryRouteEtas[index])),
+        );
+
+  final UpstreamTarget resolved = resolveUpstreamTarget(
+    expandedIndex: expandedIndex,
+    stopCount: stopCount,
+    upstreamScan: upstreamScan,
+    rowsAt: (int index) => rows[index],
+    arrivedAt: (int index) => reached >= 0 && index <= reached,
+  );
+  return UpstreamWalk(
+    target: _pinIfPreviousStopHoldsTheBus(
+      target: resolved,
+      expandedIndex: expandedIndex,
+      previousArrived: previousArrived,
+      previousGapMeters: previousGapMeters,
+      expandedDistanceKm: expandedDistanceKm,
+    ),
+    rows: rows,
+    stopRows: stopRows,
+  );
+}
+
+/// Walks a route stop by stop, with the same rules as [walkKmbRoute].
+///
+/// Citybus publishes per stop and route only, so the same walk costs one
+/// request per stop instead of one per route. Reading stops one at a time also
+/// lets the walk stop as soon as a pair belongs to a different bus, which is
+/// where the answer lies anyway. Every operator without a route-wide ETA uses
+/// this walk.
+///
+/// [rowsOf] is the caller's row rule, because which row the app follows at a
+/// stop includes the stale-row switch that belongs to the page's state.
+Future<UpstreamWalk?> walkStopByStop({
+  required int expandedIndex,
+  required int stopCount,
+  required List<BusEta> expandedRows,
+  required Future<List<BusEta>?> Function(int index) fetchStop,
+  required StopEtaRows? Function(List<BusEta> rows) rowsOf,
+  required bool readDistances,
+  required bool upstreamScan,
+  required bool previousArrived,
+  required double? previousGapMeters,
+  required double? expandedDistanceKm,
+  int maxStops = maxUpstreamStops,
+}) async {
+  if (!upstreamScan) return null;
+
+  final Map<int, StopEtaRows> rows = <int, StopEtaRows>{};
+  final Map<int, List<BusEta>> stopRows = <int, List<BusEta>>{
+    expandedIndex: expandedRows,
+  };
+  rows[expandedIndex] = rowsOf(expandedRows) ?? const StopEtaRows();
+
+  // Walk towards the origin while each neighbouring pair belongs to the same
+  // bus. An empty stop, a stop with no usable rows, or a disagreeing pair all
+  // end the walk where the resolver would end it, so no stop beyond that point
+  // is fetched.
+  int below = expandedIndex;
+  final int lowest = expandedIndex - maxStops < 0 ? 0 : expandedIndex - maxStops;
+  for (int index = expandedIndex - 1; index >= lowest; index--) {
+    final List<BusEta>? list = await fetchStop(index);
+    if (list == null || list.isEmpty) break;
+    final StopEtaRows? compared = rowsOf(list);
+    if (compared == null) break;
+    final StopEtaRows belowRows = rows[below]!;
+    rows[index] = compared;
+    stopRows[index] = list;
+    if (compareStopPair(compared, belowRows) == EtaPairVerdict.mismatch) break;
+    below = index;
+  }
+
+  // Distances only exist where a proprietary feed reports them, so without one
+  // the walk has times and nothing to confirm a reached stop with.
+  final int reached = readDistances
+      ? furthestReachedStop(
+          expandedIndex: expandedIndex,
+          distanceAt: (int index) =>
+              etaDistanceKm(firstRowWithTime(stopRows[index])),
+        )
+      : -1;
+
+  final UpstreamTarget resolved = resolveUpstreamTarget(
+    expandedIndex: expandedIndex,
+    stopCount: stopCount,
+    upstreamScan: upstreamScan,
+    rowsAt: (int index) => rows[index],
+    arrivedAt: (int index) => reached >= 0 && index <= reached,
+  );
+  return UpstreamWalk(
+    target: _pinIfPreviousStopHoldsTheBus(
+      target: resolved,
+      expandedIndex: expandedIndex,
+      previousArrived: previousArrived,
+      previousGapMeters: previousGapMeters,
+      expandedDistanceKm: expandedDistanceKm,
+    ),
+    rows: rows,
+    stopRows: stopRows,
+  );
+}
