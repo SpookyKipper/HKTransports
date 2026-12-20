@@ -16,6 +16,14 @@ import 'package:hktransports/bus/eta/eta_models.dart';
 /// a route answers with rows at every stop.
 const int maxUpstreamStops = 10;
 
+/// How far two rows may drift apart and still describe the same bus when the
+/// feed reports minutes rather than seconds.
+///
+/// Citybus' proprietary popup answers `HH:mm`, so two neighbouring stops can be
+/// rounded a minute apart by nothing more than when each was published. Reading
+/// that feed with the ten second rule would split one bus into two.
+const Duration minuteRowTolerance = Duration(minutes: 1);
+
 /// What one walk found: the stop the bus is heading for, the rows it compared,
 /// and the raw rows those came from.
 class UpstreamWalk {
@@ -128,6 +136,7 @@ UpstreamWalk? walkKmbRoute({
   required bool previousArrived,
   required double? previousGapMeters,
   required double? expandedDistanceKm,
+  Duration tolerance = etaRowTolerance,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -149,8 +158,8 @@ UpstreamWalk? walkKmbRoute({
     // is the one that reports how far the bus still has to go.
     stopRows[index] = proprietaryRouteEtas?[index] ?? list;
   }
-  rows[expandedIndex] ??= stopRowsFromRouteEtas(expandedRows) ??
-      const StopEtaRows();
+  rows[expandedIndex] ??=
+      stopRowsFromRouteEtas(expandedRows) ?? const StopEtaRows();
   stopRows[expandedIndex] =
       proprietaryRouteEtas?[expandedIndex] ?? expandedRows;
 
@@ -171,6 +180,7 @@ UpstreamWalk? walkKmbRoute({
     upstreamScan: upstreamScan,
     rowsAt: (int index) => rows[index],
     arrivedAt: (int index) => reached >= 0 && index <= reached,
+    tolerance: tolerance,
   );
   return UpstreamWalk(
     target: _pinIfPreviousStopHoldsTheBus(
@@ -206,6 +216,7 @@ Future<UpstreamWalk?> walkStopByStop({
   required bool previousArrived,
   required double? previousGapMeters,
   required double? expandedDistanceKm,
+  Duration tolerance = etaRowTolerance,
   int maxStops = maxUpstreamStops,
 }) async {
   if (!upstreamScan) return null;
@@ -221,7 +232,9 @@ Future<UpstreamWalk?> walkStopByStop({
   // end the walk where the resolver would end it, so no stop beyond that point
   // is fetched.
   int below = expandedIndex;
-  final int lowest = expandedIndex - maxStops < 0 ? 0 : expandedIndex - maxStops;
+  final int lowest = expandedIndex - maxStops < 0
+      ? 0
+      : expandedIndex - maxStops;
   for (int index = expandedIndex - 1; index >= lowest; index--) {
     final List<BusEta>? list = await fetchStop(index);
     if (list == null || list.isEmpty) break;
@@ -230,7 +243,10 @@ Future<UpstreamWalk?> walkStopByStop({
     final StopEtaRows belowRows = rows[below]!;
     rows[index] = compared;
     stopRows[index] = list;
-    if (compareStopPair(compared, belowRows) == EtaPairVerdict.mismatch) break;
+    if (compareStopPair(compared, belowRows, tolerance: tolerance) ==
+        EtaPairVerdict.mismatch) {
+      break;
+    }
     below = index;
   }
 
@@ -250,6 +266,7 @@ Future<UpstreamWalk?> walkStopByStop({
     upstreamScan: upstreamScan,
     rowsAt: (int index) => rows[index],
     arrivedAt: (int index) => reached >= 0 && index <= reached,
+    tolerance: tolerance,
   );
   return UpstreamWalk(
     target: _pinIfPreviousStopHoldsTheBus(

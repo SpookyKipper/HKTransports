@@ -42,7 +42,11 @@ enum EtaPairVerdict {
 /// counts when it moves forward and the other row of the same stop moves by the
 /// same amount. A row that exists on only one side is not compared, because
 /// there is nothing to hold it to.
-EtaPairVerdict compareStopPair(StopEtaRows upstream, StopEtaRows downstream) {
+EtaPairVerdict compareStopPair(
+  StopEtaRows upstream,
+  StopEtaRows downstream, {
+  Duration tolerance = etaRowTolerance,
+}) {
   bool agrees(
     DateTime from,
     DateTime to,
@@ -54,7 +58,7 @@ EtaPairVerdict compareStopPair(StopEtaRows upstream, StopEtaRows downstream) {
     if (otherFrom == null || otherTo == null) return true;
     final Duration otherMove = otherTo.difference(otherFrom);
     if (otherMove <= Duration.zero) return false;
-    return (move - otherMove).abs() <= etaRowTolerance;
+    return (move - otherMove).abs() <= tolerance;
   }
 
   final DateTime? upstreamFirst = upstream.first;
@@ -149,6 +153,14 @@ UpstreamTarget resolveUpstreamTarget({
   /// The upstream scan toggle. When off, no stop is read at all and the
   /// expanded stop is the answer.
   bool upstreamScan = true,
+
+  /// How far two rows may drift apart and still describe the same bus.
+  ///
+  /// The KMB and Citybus open data feeds carry seconds, so ten seconds is the
+  /// rule there. The Citybus proprietary popup only carries `HH:mm`, and two
+  /// stops rounded independently can sit a minute apart, so a caller reading
+  /// that feed passes a minute instead.
+  Duration tolerance = etaRowTolerance,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -178,7 +190,8 @@ UpstreamTarget resolveUpstreamTarget({
       final StopEtaRows? belowRows = rowsAt(below);
       if (belowRows == null) return next;
       // Different buses: the next stop is the stop just below the break.
-      if (compareStopPair(rows, belowRows) == EtaPairVerdict.mismatch) {
+      if (compareStopPair(rows, belowRows, tolerance: tolerance) ==
+          EtaPairVerdict.mismatch) {
         return i + 1;
       }
       next = i;

@@ -738,7 +738,9 @@ class _RoutePageState extends State<_RoutePage> {
     // The pin compares the distance left to the expanded stop with the road
     // between the two stops, so the walk needs the route's waypoints.
     final RoutePath? path = await _mapPath();
-    final double? gapMeters = path == null ? null : _routeGapMeters(path, index);
+    final double? gapMeters = path == null
+        ? null
+        : _routeGapMeters(path, index);
     final double? expandedDistanceKm = _effectiveDistance(
       _firstEta(expandedRows),
     );
@@ -785,6 +787,9 @@ class _RoutePageState extends State<_RoutePage> {
       fetchStop: (int stop) => _upstreamStopEtas(stop, useCache: useCache),
       rowsOf: _rowsForStop,
       readDistances: readDistances,
+      // With the Citybus proprietary feed on, the rows the walk compares are
+      // its `HH:mm` popup, which cannot be held to the ten second rule.
+      tolerance: readDistances ? minuteRowTolerance : etaRowTolerance,
       upstreamScan: _settings.upstreamEtaScan,
       previousArrived: _rowReportsAtStop(previousRows),
       previousGapMeters: gapMeters,
@@ -822,7 +827,10 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
     final int requestId = ++_upstreamEtaRequestId;
-    final UpstreamWalk? walk = await _resolveUpstream(index, useCache: useCache);
+    final UpstreamWalk? walk = await _resolveUpstream(
+      index,
+      useCache: useCache,
+    );
     if (!mounted ||
         requestId != _upstreamEtaRequestId ||
         _expandedIndex != index) {

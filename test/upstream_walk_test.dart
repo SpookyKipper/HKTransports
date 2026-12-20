@@ -129,17 +129,22 @@ void main() {
     });
 
     test('proprietary distances prove a stop the bus has passed', () {
-      final UpstreamWalk? result = walk(<int, List<BusEta>>{
-        0: rows(<DateTime?>[at(11, 50)]),
-        1: rows(<DateTime?>[at(11, 55)]),
-        2: rows(<DateTime?>[at(12, 0)]),
-        3: rows(<DateTime?>[at(12, 5)]),
-      }, expanded: 3, proprietary: <int, List<BusEta>>{
-        0: measured(at(11, 50), 3.0),
-        1: measured(at(11, 55), 0.9),
-        2: measured(at(12, 0), 0.5),
-        3: measured(at(12, 5), 0.2),
-      }, expandedDistanceKm: 1.2);
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(11, 50)]),
+          1: rows(<DateTime?>[at(11, 55)]),
+          2: rows(<DateTime?>[at(12, 0)]),
+          3: rows(<DateTime?>[at(12, 5)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{
+          0: measured(at(11, 50), 3.0),
+          1: measured(at(11, 55), 0.9),
+          2: measured(at(12, 0), 0.5),
+          3: measured(at(12, 5), 0.2),
+        },
+        expandedDistanceKm: 1.2,
+      );
       // The times alone say stop 0. The distance to stop 2 is shorter than the
       // distance to stop 1, so the bus has passed stop 2 and cannot be heading
       // for anything before it.
@@ -148,33 +153,47 @@ void main() {
     });
 
     test('the marker reads the row that carries the distance', () {
-      final UpstreamWalk? result = walk(<int, List<BusEta>>{
-        1: rows(<DateTime?>[at(12, 1)]),
-        2: rows(<DateTime?>[at(12, 3)]),
-        3: rows(<DateTime?>[at(12, 5)]),
-      }, expanded: 3, proprietary: <int, List<BusEta>>{
-        1: measured(at(12, 1), 0.4),
-        2: measured(at(12, 3), 1.1),
-        3: measured(at(12, 5), 1.6),
-      }, expandedDistanceKm: 1.6);
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          1: rows(<DateTime?>[at(12, 1)]),
+          2: rows(<DateTime?>[at(12, 3)]),
+          3: rows(<DateTime?>[at(12, 5)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{
+          1: measured(at(12, 1), 0.4),
+          2: measured(at(12, 3), 1.1),
+          3: measured(at(12, 5), 1.6),
+        },
+        expandedDistanceKm: 1.6,
+      );
       expect(result!.target.stopIndex, 2);
       expect(firstRowWithTime(result.stopRows[1])?.distanceKm, 0.4);
       expect(firstRowWithTime(result.stopRows[2])?.distanceKm, 1.1);
     });
 
     test('the stop above holds the bus when it reports an arrival', () {
-      final UpstreamWalk? result = walk(<int, List<BusEta>>{
-        1: rows(<DateTime?>[at(12, 1)]),
-        2: rows(<DateTime?>[at(12, 3)]),
-      }, expanded: 2, previousArrived: true);
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          1: rows(<DateTime?>[at(12, 1)]),
+          2: rows(<DateTime?>[at(12, 3)]),
+        },
+        expanded: 2,
+        previousArrived: true,
+      );
       expect(result!.target.stopIndex, 1);
       expect(result.target.pinnedAtPrevious, isTrue);
     });
 
     test('the toggle off starts no walk', () {
-      final UpstreamWalk? result = walk(<int, List<BusEta>>{
-        1: rows(<DateTime?>[at(12, 1)]),
-      }, expanded: 1, previousArrived: true, upstreamScan: false);
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          1: rows(<DateTime?>[at(12, 1)]),
+        },
+        expanded: 1,
+        previousArrived: true,
+        upstreamScan: false,
+      );
       expect(result, isNull);
     });
 
@@ -194,6 +213,45 @@ void main() {
         isNull,
       );
     });
+  });
+
+  test('minute rows may drift a minute without splitting the bus', () async {
+    // Citybus' proprietary popup answers HH:mm, so two stops rounded apart
+    // look 60 s out of step when they carry the same bus.
+    final Map<int, List<BusEta>> stops = <int, List<BusEta>>{
+      1: rows(<DateTime?>[at(12, 1), at(12, 21)]),
+      2: rows(<DateTime?>[at(12, 3), at(12, 24)]),
+      3: rows(<DateTime?>[at(12, 5), at(12, 26)]),
+    };
+    final UpstreamWalk? lenient = await walkStopByStop(
+      expandedIndex: 3,
+      stopCount: 4,
+      expandedRows: stops[3]!,
+      fetchStop: (int index) async => stops[index],
+      rowsOf: stopRowsFromRouteEtas,
+      readDistances: false,
+      upstreamScan: true,
+      previousArrived: false,
+      previousGapMeters: null,
+      expandedDistanceKm: null,
+      tolerance: minuteRowTolerance,
+    );
+    expect(lenient!.target.stopIndex, 1);
+    final UpstreamWalk? strict = await walkStopByStop(
+      expandedIndex: 3,
+      stopCount: 4,
+      expandedRows: stops[3]!,
+      fetchStop: (int index) async => stops[index],
+      rowsOf: stopRowsFromRouteEtas,
+      readDistances: false,
+      upstreamScan: true,
+      previousArrived: false,
+      previousGapMeters: null,
+      expandedDistanceKm: null,
+    );
+    // The second rows move 3 minutes where the first move 2, so the ten
+    // second rule breaks the walk at stop 2 instead of reaching stop 1.
+    expect(strict!.target.stopIndex, 2);
   });
 
   group('per-stop walk', () {
@@ -225,11 +283,16 @@ void main() {
 
     test('reads stops one at a time, upward, then stops', () async {
       final List<int> read = <int>[];
-      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
-        1: rows(<DateTime?>[at(12, 1)]),
-        2: rows(<DateTime?>[at(12, 3)]),
-        3: rows(<DateTime?>[at(12, 5)]),
-      }, expanded: 3, maxStops: 2, read: read);
+      final UpstreamWalk? result = await walk(
+        <int, List<BusEta>>{
+          1: rows(<DateTime?>[at(12, 1)]),
+          2: rows(<DateTime?>[at(12, 3)]),
+          3: rows(<DateTime?>[at(12, 5)]),
+        },
+        expanded: 3,
+        maxStops: 2,
+        read: read,
+      );
       expect(result!.target.stopIndex, 1);
       expect(read, <int>[2, 1]);
     });
@@ -244,20 +307,29 @@ void main() {
 
     test('the cap bounds how many stops are read', () async {
       final List<int> read = <int>[];
-      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
-        for (int index = 1; index <= 5; index++)
-          index: rows(<DateTime?>[at(12, index)]),
-      }, expanded: 5, maxStops: 2, read: read);
+      final UpstreamWalk? result = await walk(
+        <int, List<BusEta>>{
+          for (int index = 1; index <= 5; index++)
+            index: rows(<DateTime?>[at(12, index)]),
+        },
+        expanded: 5,
+        maxStops: 2,
+        read: read,
+      );
       expect(read, <int>[4, 3]);
       expect(result!.target.stopIndex, 3);
     });
 
     test('distances lift the answer to a stop the bus has passed', () async {
-      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
-        1: measured(at(12, 1), 0.2),
-        2: measured(at(12, 3), 0.6),
-        3: measured(at(12, 5), 0.9),
-      }, expanded: 3, readDistances: true);
+      final UpstreamWalk? result = await walk(
+        <int, List<BusEta>>{
+          1: measured(at(12, 1), 0.2),
+          2: measured(at(12, 3), 0.6),
+          3: measured(at(12, 5), 0.9),
+        },
+        expanded: 3,
+        readDistances: true,
+      );
       // The times say stop 1. The bus is 0.6 km from stop 2 and 0.2 km from
       // stop 1, so it has passed stop 1 and cannot be heading for it.
       expect(result!.target.reachedBound, 1);
@@ -275,11 +347,15 @@ void main() {
     });
 
     test('the stop above holds the bus when it reports an arrival', () async {
-      final UpstreamWalk? result = await walk(<int, List<BusEta>>{
-        1: rows(<DateTime?>[at(12, 1)]),
-        2: rows(<DateTime?>[at(12, 3)]),
-        3: rows(<DateTime?>[at(12, 5)]),
-      }, expanded: 3, previousArrived: true);
+      final UpstreamWalk? result = await walk(
+        <int, List<BusEta>>{
+          1: rows(<DateTime?>[at(12, 1)]),
+          2: rows(<DateTime?>[at(12, 3)]),
+          3: rows(<DateTime?>[at(12, 5)]),
+        },
+        expanded: 3,
+        previousArrived: true,
+      );
       expect(result!.target.stopIndex, 2);
       expect(result.target.pinnedAtPrevious, isTrue);
     });
