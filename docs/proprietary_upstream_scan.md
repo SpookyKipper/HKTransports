@@ -305,8 +305,11 @@ stop above and the dot is drawn there as at-stop.
 
 - The estimated bus sits at the distance the resolved row reports, projected
   along the route waypoints.
-- The camera fits every waypoint between the bus and the expanded stop, and
-  does not refit once the user moves the map.
+- Expanding a stop centres the camera on that stop alone; the bus is not pulled
+  into view, and the camera does not refit once the user moves the map.
+- The bus button beside the favourite star fits the expanded stop and the bus
+  together, including every waypoint between them, so the reader sees how far
+  the bus still has to come. With no bus placed it fits the stop alone.
 - The trail runs from the bus to the expanded stop and needs at least 5 m of
   road ahead; anything shorter is the stop itself and draws no trail.
 - The trail is animated unless the bus is at the terminus, and is drawn over a
