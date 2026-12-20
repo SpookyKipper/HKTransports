@@ -102,25 +102,33 @@ BusEta? firstDepartureRow(List<BusEta>? etas) {
 double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
     etaDistanceKm(firstRowWithTime(stopRows[index]));
 
-/// Holds the bus at the stop above the expanded stop when that stop is where it
-/// is, and says so in the answer.
+/// Settles the stop the walk names, once the times have had their say.
 ///
-/// The banner and the marker both read this answer, so a pinned bus is named by
-/// both instead of the banner pointing at the expanded stop while the dot sits
-/// one stop earlier.
+/// The banner and the marker both read this answer, so they cannot disagree
+/// about the stop the bus is at. Three facts move it, in this order:
 ///
-/// A shorter distance at the expanded stop than at the stop above overrides the
-/// walk's stop instead: the column puts the bus nearer this stop, so this is the
-/// stop it is heading for whatever the times of some other bus said.
-UpstreamTarget _pinIfPreviousStopHoldsTheBus({
+/// - a trip the feed has not sent out yet leads from the origin, because it
+///   cannot be past the stop it is still standing at (`未開出`, `預定班次`);
+/// - a shorter distance at the expanded stop than at the stop above makes this
+///   stop the one it is heading for, because the column puts the bus nearer it;
+/// - otherwise the stop above holds the bus when it reports arrived, or when
+///   the road to the expanded stop is longer than the distance left to it.
+UpstreamTarget _settleTarget({
   required UpstreamTarget target,
   required int expandedIndex,
+  required bool notDeparted,
   required bool previousArrived,
   required double? previousGapMeters,
   required double? expandedDistanceKm,
   required double? previousDistanceKm,
 }) {
   if (expandedIndex <= 0) return target;
+  if (notDeparted) {
+    // Citybus answers `未開出` and KMB `預定班次` at every stop of a trip that
+    // has not left, so the times repeat up the route and the walk would name a
+    // stop the bus has never reached.
+    return UpstreamTarget(stopIndex: 0, reachedBound: target.reachedBound);
+  }
   if (expandedStopIsNearest(
     previousDistanceKm: previousDistanceKm,
     expandedDistanceKm: expandedDistanceKm,
@@ -201,6 +209,11 @@ UpstreamWalk? walkKmbRoute({
   // compares one row with another instead of two different rows of one stop.
   final double? expandedDistanceKm = _stopDistanceKm(stopRows, expandedIndex);
 
+  // A trip the feed has not sent out yet is at the origin. KMB answers the whole
+  // route from one request, so the origin's row is already in `rows`.
+  final bool notDeparted =
+      firstDepartureRow(expandedRows)?.isScheduledLike ?? false;
+
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
     stopCount: stopCount,
@@ -210,9 +223,10 @@ UpstreamWalk? walkKmbRoute({
     tolerance: tolerance,
   );
   return UpstreamWalk(
-    target: _pinIfPreviousStopHoldsTheBus(
+    target: _settleTarget(
       target: resolved,
       expandedIndex: expandedIndex,
+      notDeparted: notDeparted,
       previousArrived: previousArrived,
       previousGapMeters: previousGapMeters,
       expandedDistanceKm: expandedDistanceKm,
@@ -254,6 +268,12 @@ Future<UpstreamWalk?> walkStopByStop({
   };
   rows[expandedIndex] = rowsOf(expandedRows) ?? const StopEtaRows();
 
+  // A trip the feed has not sent out is at the origin, and that answer is the
+  // origin's row, which the loop below can miss: Citybus answers one stop per
+  // request and the loop stops at the first pair it cannot match.
+  final bool notDeparted =
+      firstDepartureRow(expandedRows)?.isScheduledLike ?? false;
+
   // Walk towards the origin while each neighbouring pair belongs to the same
   // bus. An empty stop, a stop with no usable rows, or a disagreeing pair all
   // end the walk where the resolver would end it, so no stop beyond that point
@@ -275,6 +295,15 @@ Future<UpstreamWalk?> walkStopByStop({
       break;
     }
     below = index;
+  }
+
+  if (notDeparted && !stopRows.containsKey(0)) {
+    final List<BusEta>? originRows = await fetchStop(0);
+    final StopEtaRows? compared = rowsOf(originRows ?? const <BusEta>[]);
+    if (originRows != null && compared != null) {
+      rows[0] = compared;
+      stopRows[0] = originRows;
+    }
   }
 
   // Distances only exist where a proprietary feed reports them, so without one
@@ -300,9 +329,10 @@ Future<UpstreamWalk?> walkStopByStop({
     tolerance: tolerance,
   );
   return UpstreamWalk(
-    target: _pinIfPreviousStopHoldsTheBus(
+    target: _settleTarget(
       target: resolved,
       expandedIndex: expandedIndex,
+      notDeparted: notDeparted,
       previousArrived: previousArrived,
       previousGapMeters: previousGapMeters,
       expandedDistanceKm: expandedDistanceKm,

@@ -29,6 +29,24 @@ List<BusEta> measured(DateTime time, double distanceKm) {
   return <BusEta>[row(time, distanceKm: distanceKm)];
 }
 
+/// One row of a trip the feed has not sent out yet.
+BusEta pending(DateTime? eta) {
+  return BusEta(
+    company: BusCompany.ctb,
+    eta: eta,
+    remarkZh: '',
+    remarkEn: '',
+    destZh: '',
+    destEn: '',
+    etaSeq: 1,
+    statusZh: '未開出',
+  );
+}
+
+List<BusEta> pendingRows(List<DateTime?> times) {
+  return <BusEta>[for (final DateTime? time in times) pending(time)];
+}
+
 /// The route-wide response KMB sends, keyed by the 1-based stop sequence.
 ///
 /// [timesByIndex] is keyed by the app's 0-based route position, so a stop that
@@ -305,6 +323,44 @@ void main() {
         maxStops: maxStops,
       );
     }
+
+    test('a trip that has not left is at the origin, which is read', () async {
+      final List<int> read = <int>[];
+      final UpstreamWalk? result = await walk(
+        <int, List<BusEta>>{
+          0: pendingRows(<DateTime?>[at(12, 0), at(12, 30)]),
+          1: pendingRows(<DateTime?>[at(12, 0), at(12, 30)]),
+          2: pendingRows(<DateTime?>[at(12, 1), at(12, 31)]),
+          3: pendingRows(<DateTime?>[at(12, 2), at(12, 32)]),
+        },
+        expanded: 3,
+        read: read,
+        // One stop of walk, so the origin is only in hand because the trip has
+        // not left and the answer is the stop it is standing at.
+        maxStops: 1,
+      );
+      expect(result!.target.stopIndex, 0);
+      expect(result.target.pinnedAtPrevious, isFalse);
+      expect(result.stopRows.containsKey(0), isTrue);
+      expect(read, contains(0));
+    });
+
+    test('a running trip is not sent to the origin', () async {
+      final List<int> read = <int>[];
+      final UpstreamWalk? result = await walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(11, 50)]),
+          1: rows(<DateTime?>[at(11, 55)]),
+          2: rows(<DateTime?>[at(12, 0)]),
+          3: rows(<DateTime?>[at(12, 5)]),
+        },
+        expanded: 3,
+        read: read,
+        maxStops: 1,
+      );
+      expect(result!.target.stopIndex, 2);
+      expect(read, isNot(contains(0)));
+    });
 
     test('reads stops one at a time, upward, then stops', () async {
       final List<int> read = <int>[];
