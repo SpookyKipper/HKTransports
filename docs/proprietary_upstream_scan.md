@@ -191,6 +191,23 @@ still report the stop the times named.
 Citybus distances are used raw. The old `-0.05 km` adjustment pushed the
 marker short of the stop and must not come back.
 
+## A trip that has not left
+
+Citybus answers `未開出` and KMB `預定班次` on every stop of a trip that is still
+waiting at the starting stop, and the times then repeat up the route, so a walk
+driven by times alone names a stop the bus has never reached. The row the app
+follows at the expanded stop decides instead:
+
+```text
+未開出 / 預定班次 at the expanded stop   ->   the origin is the answer
+```
+
+`_settleTarget` returns the origin, the banner takes its `開出` wording with the
+origin's time, and the dot sits on the origin stop, marked at-stop. The per-stop
+walk reads the origin on its own in that case, because its loop stops at the
+first pair it cannot match and at `maxUpstreamStops`; KMB's route-wide response
+already holds the origin.
+
 ## Previous-stop pin
 
 `pinnedAtPreviousStop` holds the bus at `N-1` when either:
