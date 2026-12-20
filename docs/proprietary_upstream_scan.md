@@ -194,19 +194,28 @@ marker short of the stop and must not come back.
 ## A trip that has not left
 
 Citybus answers `未開出` and KMB `預定班次` on every stop of a trip that is still
-waiting at the starting stop, and the times then repeat up the route, so a walk
-driven by times alone names a stop the bus has never reached. The row the app
-follows at the expanded stop decides instead:
+waiting at the starting stop. Its times then repeat up the route, and the pair
+rule reads two neighbouring stops that show the same clock as two buses, so a
+walk led by times alone names a stop the bus has never reached.
+
+The mark is not proof on its own: a bus whose position has dropped out reports
+the timetable at every stop too, and that bus left long ago. So the mark only
+tells the walk to keep reading towards the origin, and the traceback decides:
 
 ```text
-未開出 / 預定班次 at the expanded stop   ->   the origin is the answer
+a row at every stop on the way           (a missing stop confirms nothing past it)
+times never go backwards towards the origin
+the origin's departure has not passed
 ```
 
-`_settleTarget` returns the origin, the banner takes its `開出` wording with the
-origin's time, and the dot sits on the origin stop, marked at-stop. The per-stop
-walk reads the origin on its own in that case, because its loop stops at the
-first pair it cannot match and at `maxUpstreamStops`; KMB's route-wide response
-already holds the origin.
+All three hold: the origin is the answer, the banner takes its `開出` wording
+with the origin's time, and the dot sits there, marked at-stop. Fail any of
+them and the answer stays where the times put it.
+
+The per-stop loop keeps reading past a disagreeing pair while the mark is set,
+which is what lets the traceback reach the origin at all; it is still bounded by
+`maxUpstreamStops`, so a stop further than that from the origin is not confirmed.
+KMB's route-wide response already holds every stop.
 
 ## Previous-stop pin
 

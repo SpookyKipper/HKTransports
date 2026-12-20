@@ -56,7 +56,7 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 - A positive distance proves nothing — the feeds keep it at stops already passed. Only `0 km` / arrived / leaving counts.
 - Pin the bus at the previous stop when that stop reports arrived, or when the remaining distance is shorter than the road between the two stops (`g(N, N-1) < d(N)`).
 - The expanded stop `N` is the next stop when it reads the lower distance of the two (`d(N) < d(N-1)`). Nothing is pinned back then: the banner names `N` and the marker follows, because the column puts the bus closer to `N` than to the stop above it.
-- A trip the feed has not sent out yet (`未開出`, `預定班次`) is at the origin: the banner says it departs from the first stop with that stop's time, and the dot sits there, whatever stop is expanded.
+- `未開出` / `預定班次` is not proof on its own (a bus with a broken position reports the timetable too). Trace the ETA back to the origin and confirm it there: a row at every stop on the way, times never going backwards towards the origin, and the origin's departure not yet passed. Only then is the first stop the answer, named as departing with its own time, with the dot there.
 - Citybus distances are used raw. The old `-0.05 km` adjustment is wrong and must not come back.
 
 ### Upstream scanning
