@@ -54,8 +54,8 @@ class RouteMap extends StatefulWidget {
   /// Whether the bus is currently at [busStopIndex] rather than before it.
   final bool busAtStop;
 
-  /// The stop currently expanded in the route list. Camera focus always keeps
-  /// this stop and the bus position in view.
+  /// The stop currently expanded in the route list. Camera focus keeps this
+  /// stop in view on its own; the bus is only fitted on request.
   final int? expandedStopIndex;
 
   @override
@@ -111,7 +111,7 @@ class RouteMapState extends State<RouteMap>
   bool _layersReady = false;
   RoutePath? _routePath;
   RoutePoint? _busPoint;
-  int? _pendingFocusIndex;
+  ({int index, bool withBus})? _pendingFocus;
   int? _selectedIndex;
   late final AnimationController _pulseController;
   late final AnimationController _busTrailController;
@@ -197,7 +197,9 @@ class RouteMapState extends State<RouteMap>
               busMovedSignificantly) &&
           widget.expandedStopIndex != null &&
           !_userMovedMap) {
-        unawaited(_focusStationCamera(widget.expandedStopIndex!));
+        unawaited(
+          _focusStationCamera(widget.expandedStopIndex!, withBus: false),
+        );
       } else {
         unawaited(_updateBusSource());
       }
@@ -380,15 +382,35 @@ class RouteMapState extends State<RouteMap>
     }
   }
 
+  /// Centres the camera on one stop.
+  ///
+  /// This is what expanding a stop does, so the map shows the stop that was
+  /// opened rather than zooming out to wherever the bus is. The bus only comes
+  /// into view when the reader asks for it with [focusBusAndStation].
   void focusStation(int index) {
     _userMovedMap = false;
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
-      _pendingFocusIndex = index;
+      _pendingFocus = (index: index, withBus: false);
       return;
     }
-    unawaited(_focusStationCamera(index));
+    unawaited(_focusStationCamera(index, withBus: false));
+  }
+
+  /// Fits the camera to the stop and the bus together.
+  ///
+  /// The route between the two is included, so the reader sees how far the bus
+  /// still has to come rather than two dots in a rectangle.
+  void focusBusAndStation(int index) {
+    _userMovedMap = false;
+    _selectedIndex = index;
+    _startPulse();
+    if (!_layersReady || _mapController == null) {
+      _pendingFocus = (index: index, withBus: true);
+      return;
+    }
+    unawaited(_focusStationCamera(index, withBus: true));
   }
 
   Future<void> _updateUserOverlaySources() async {
@@ -619,7 +641,7 @@ class RouteMapState extends State<RouteMap>
     return Geographic(lon: lon2 * 180 / math.pi, lat: lat2 * 180 / math.pi);
   }
 
-  Future<void> _focusStationCamera(int index) async {
+  Future<void> _focusStationCamera(int index, {required bool withBus}) async {
     final MapController? controller = _mapController;
     final RouteMapStation? station = _stationAt(index);
     if (controller == null || station == null) return;
@@ -630,7 +652,13 @@ class RouteMapState extends State<RouteMap>
     _cameraMoveInProgress = true;
     try {
       await controller.fitBounds(
-        bounds: _focusBounds(station, _busPoint),
+        bounds: withBus
+            ? _focusBounds(station, _busPoint)
+            : _boundsAround(
+                station.stop.lat,
+                station.stop.lng,
+                _stationFocusSpan,
+              ),
         bearing: bearing,
         padding: const EdgeInsets.all(32),
         nativeDuration: const Duration(milliseconds: 900),
@@ -816,10 +844,10 @@ class RouteMapState extends State<RouteMap>
       return;
     }
 
-    final int? pending = _pendingFocusIndex;
+    final ({int index, bool withBus})? pending = _pendingFocus;
     if (pending != null) {
-      _pendingFocusIndex = null;
-      await _focusStationCamera(pending);
+      _pendingFocus = null;
+      await _focusStationCamera(pending.index, withBus: pending.withBus);
     } else {
       await _fitCamera(points);
       if (_selectedIndex != null) {

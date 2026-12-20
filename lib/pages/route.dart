@@ -1467,6 +1467,15 @@ class _RoutePageState extends State<_RoutePage> {
               _buildReloadAction(context, settings, index),
             const Spacer(),
             M3EIconButton(
+              tooltip: settings.text('顯示巴士位置', 'Show the bus on the map'),
+              icon: const Icon(Icons.directions_bus_outlined),
+              variant: M3EIconButtonVariant.standard,
+              size: M3EIconButtonSize.xs,
+              inflateHitTarget: false,
+              onPressed: () => _mapKey.currentState?.focusBusAndStation(index),
+            ),
+            const SizedBox(width: 4),
+            M3EIconButton(
               tooltip: settings.text('收藏此站', 'Favourite this stop'),
               icon: const Icon(Icons.star_border),
               selectedIcon: const Icon(Icons.star),
