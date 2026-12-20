@@ -111,6 +111,24 @@ class UpstreamTarget {
   final bool pinnedAtPrevious;
 }
 
+/// Whether the distance column puts the bus nearer the expanded stop than the
+/// stop above it.
+///
+/// The feeds keep a positive distance at stops the bus has already passed, so
+/// the number at the stop above proves nothing on its own. When the expanded
+/// stop reads the lower of the two, the bus is the closer to it, which makes
+/// that stop the one it is heading for.
+///
+/// Both distances have to come from one feed; a missing one leaves the answer
+/// undecided rather than guessed.
+bool expandedStopIsNearest({
+  required double? previousDistanceKm,
+  required double? expandedDistanceKm,
+}) {
+  if (previousDistanceKm == null || expandedDistanceKm == null) return false;
+  return expandedDistanceKm < previousDistanceKm;
+}
+
 /// Whether the stop above the expanded stop should hold the bus.
 ///
 /// The expanded stop's own distance can be misleading: it can still read a
@@ -119,6 +137,10 @@ class UpstreamTarget {
 /// holds when the distance left to the expanded stop is shorter than the road
 /// between the two stops, because the bus cannot cover that road instantly.
 ///
+/// Neither applies while the expanded stop is the nearer of the two (see
+/// [expandedStopIsNearest]): the column then puts the bus closer to this stop
+/// than to the stop above, so nothing is pulled back.
+///
 /// [gapMeters] is the along-route distance from the stop above to the expanded
 /// stop, and [expandedDistanceKm] the proprietary distance to the expanded
 /// stop. A null gap leaves only the arrived check.
@@ -126,8 +148,15 @@ bool pinnedAtPreviousStop({
   required bool previousArrived,
   required double? gapMeters,
   required double? expandedDistanceKm,
+  required double? previousDistanceKm,
 }) {
   if (previousArrived) return true;
+  if (expandedStopIsNearest(
+    previousDistanceKm: previousDistanceKm,
+    expandedDistanceKm: expandedDistanceKm,
+  )) {
+    return false;
+  }
   if (gapMeters == null || expandedDistanceKm == null) return false;
   return expandedDistanceKm * 1000 < gapMeters;
 }

@@ -247,18 +247,21 @@ void main() {
           previousArrived: true,
           gapMeters: 300,
           expandedDistanceKm: 1.0,
+          previousDistanceKm: 0.05,
         ),
         isTrue,
       );
     });
 
     test('a distance shorter than the gap holds the bus above', () {
-      // g(N, N-1) is 300 m but only 50 m are left to the expanded stop.
+      // g(N, N-1) is 300 m but only 50 m are left to the expanded stop, which
+      // is still further off than the stop above reads.
       expect(
         pinnedAtPreviousStop(
           previousArrived: false,
           gapMeters: 300,
           expandedDistanceKm: 0.05,
+          previousDistanceKm: 0.02,
         ),
         isTrue,
       );
@@ -270,6 +273,7 @@ void main() {
           previousArrived: false,
           gapMeters: 300,
           expandedDistanceKm: 0.9,
+          previousDistanceKm: null,
         ),
         isFalse,
       );
@@ -281,6 +285,7 @@ void main() {
           previousArrived: false,
           gapMeters: null,
           expandedDistanceKm: 0.05,
+          previousDistanceKm: 0.9,
         ),
         isFalse,
       );
@@ -289,8 +294,52 @@ void main() {
           previousArrived: true,
           gapMeters: null,
           expandedDistanceKm: 0.9,
+          previousDistanceKm: null,
         ),
         isTrue,
+      );
+    });
+
+    test('a stop nearer than the one above is not pinned back', () {
+      // The column reports 0.9 km to the stop above and 0.05 km to the expanded
+      // stop, so the bus is nearer this stop even though the gap rule on its own
+      // would hold it a stop back.
+      expect(
+        pinnedAtPreviousStop(
+          previousArrived: false,
+          gapMeters: 300,
+          expandedDistanceKm: 0.05,
+          previousDistanceKm: 0.9,
+        ),
+        isFalse,
+      );
+    });
+
+    test('only a strictly shorter distance makes the stop nearest', () {
+      expect(
+        expandedStopIsNearest(previousDistanceKm: 0.4, expandedDistanceKm: 0.4),
+        isFalse,
+      );
+      expect(
+        expandedStopIsNearest(previousDistanceKm: 0.9, expandedDistanceKm: 0.4),
+        isTrue,
+      );
+    });
+
+    test('one missing distance leaves the comparison undecided', () {
+      expect(
+        expandedStopIsNearest(
+          previousDistanceKm: null,
+          expandedDistanceKm: 0.1,
+        ),
+        isFalse,
+      );
+      expect(
+        expandedStopIsNearest(
+          previousDistanceKm: 0.1,
+          expandedDistanceKm: null,
+        ),
+        isFalse,
       );
     });
   });

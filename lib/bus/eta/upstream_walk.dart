@@ -93,24 +93,48 @@ BusEta? firstDepartureRow(List<BusEta>? etas) {
   return null;
 }
 
+/// The distance the rows at one stop report, read the way the marker reads
+/// them.
+///
+/// The pin compares this number with the expanded stop's own distance, so both
+/// have to be read through the same rule or the comparison is between two
+/// different rows of the same stop.
+double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
+    etaDistanceKm(firstRowWithTime(stopRows[index]));
+
 /// Holds the bus at the stop above the expanded stop when that stop is where it
 /// is, and says so in the answer.
 ///
 /// The banner and the marker both read this answer, so a pinned bus is named by
 /// both instead of the banner pointing at the expanded stop while the dot sits
 /// one stop earlier.
+///
+/// A shorter distance at the expanded stop than at the stop above overrides the
+/// walk's stop instead: the column puts the bus nearer this stop, so this is the
+/// stop it is heading for whatever the times of some other bus said.
 UpstreamTarget _pinIfPreviousStopHoldsTheBus({
   required UpstreamTarget target,
   required int expandedIndex,
   required bool previousArrived,
   required double? previousGapMeters,
   required double? expandedDistanceKm,
+  required double? previousDistanceKm,
 }) {
   if (expandedIndex <= 0) return target;
+  if (expandedStopIsNearest(
+    previousDistanceKm: previousDistanceKm,
+    expandedDistanceKm: expandedDistanceKm,
+  )) {
+    return UpstreamTarget(
+      stopIndex: expandedIndex,
+      reachedBound: target.reachedBound,
+    );
+  }
   final bool pinned = pinnedAtPreviousStop(
     previousArrived: previousArrived,
     gapMeters: previousGapMeters,
     expandedDistanceKm: expandedDistanceKm,
+    previousDistanceKm: previousDistanceKm,
   );
   if (!pinned) return target;
   return UpstreamTarget(
@@ -135,7 +159,6 @@ UpstreamWalk? walkKmbRoute({
   required bool upstreamScan,
   required bool previousArrived,
   required double? previousGapMeters,
-  required double? expandedDistanceKm,
   Duration tolerance = etaRowTolerance,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
@@ -174,6 +197,10 @@ UpstreamWalk? walkKmbRoute({
               etaDistanceKm(firstRowWithTime(proprietaryRouteEtas[index])),
         );
 
+  // Every stop's distance is read the way the marker reads it, so the pin
+  // compares one row with another instead of two different rows of one stop.
+  final double? expandedDistanceKm = _stopDistanceKm(stopRows, expandedIndex);
+
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
     stopCount: stopCount,
@@ -189,6 +216,7 @@ UpstreamWalk? walkKmbRoute({
       previousArrived: previousArrived,
       previousGapMeters: previousGapMeters,
       expandedDistanceKm: expandedDistanceKm,
+      previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
     ),
     rows: rows,
     stopRows: stopRows,
@@ -215,7 +243,6 @@ Future<UpstreamWalk?> walkStopByStop({
   required bool upstreamScan,
   required bool previousArrived,
   required double? previousGapMeters,
-  required double? expandedDistanceKm,
   Duration tolerance = etaRowTolerance,
   int maxStops = maxUpstreamStops,
 }) async {
@@ -260,6 +287,10 @@ Future<UpstreamWalk?> walkStopByStop({
         )
       : -1;
 
+  // Every stop's distance is read the way the marker reads it, so the pin
+  // compares one row with another instead of two different rows of one stop.
+  final double? expandedDistanceKm = _stopDistanceKm(stopRows, expandedIndex);
+
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
     stopCount: stopCount,
@@ -275,6 +306,7 @@ Future<UpstreamWalk?> walkStopByStop({
       previousArrived: previousArrived,
       previousGapMeters: previousGapMeters,
       expandedDistanceKm: expandedDistanceKm,
+      previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
     ),
     rows: rows,
     stopRows: stopRows,

@@ -79,7 +79,6 @@ void main() {
       Map<int, List<BusEta>>? proprietary,
       bool previousArrived = false,
       bool upstreamScan = true,
-      double? expandedDistanceKm,
     }) {
       final Map<int, List<BusEta>> open = routeEtas(byIndex);
       return walkKmbRoute(
@@ -92,7 +91,6 @@ void main() {
         upstreamScan: upstreamScan,
         previousArrived: previousArrived,
         previousGapMeters: 500,
-        expandedDistanceKm: expandedDistanceKm,
       );
     }
 
@@ -143,13 +141,45 @@ void main() {
           2: measured(at(12, 0), 0.5),
           3: measured(at(12, 5), 0.2),
         },
-        expandedDistanceKm: 1.2,
       );
       // The times alone say stop 0. The distance to stop 2 is shorter than the
       // distance to stop 1, so the bus has passed stop 2 and cannot be heading
       // for anything before it.
       expect(result!.target.reachedBound, 2);
       expect(result.target.stopIndex, 3);
+    });
+
+    test('the nearer stop is the answer even when the gap would pin back', () {
+      final Map<int, List<BusEta>> times = <int, List<BusEta>>{
+        1: rows(<DateTime?>[at(11, 55)]),
+        2: rows(<DateTime?>[at(12, 0)]),
+      };
+      // 0.05 km is shorter than the 500 m gap, which on its own holds the bus at
+      // stop 1. The stop above reads 0.9 km, so the column puts the bus nearer
+      // stop 2 and stop 2 is the stop it is heading for.
+      final UpstreamWalk? nearer = walk(
+        times,
+        expanded: 2,
+        proprietary: <int, List<BusEta>>{
+          1: measured(at(11, 55), 0.9),
+          2: measured(at(12, 0), 0.05),
+        },
+      );
+      expect(nearer!.target.stopIndex, 2);
+      expect(nearer.target.pinnedAtPrevious, isFalse);
+
+      // The same short distance, but the stop above reads shorter still, so the
+      // gap rule stands and the bus is held there.
+      final UpstreamWalk? held = walk(
+        times,
+        expanded: 2,
+        proprietary: <int, List<BusEta>>{
+          1: measured(at(11, 55), 0.02),
+          2: measured(at(12, 0), 0.05),
+        },
+      );
+      expect(held!.target.stopIndex, 1);
+      expect(held.target.pinnedAtPrevious, isTrue);
     });
 
     test('the marker reads the row that carries the distance', () {
@@ -165,7 +195,6 @@ void main() {
           2: measured(at(12, 3), 1.1),
           3: measured(at(12, 5), 1.6),
         },
-        expandedDistanceKm: 1.6,
       );
       expect(result!.target.stopIndex, 2);
       expect(firstRowWithTime(result.stopRows[1])?.distanceKm, 0.4);
@@ -208,7 +237,6 @@ void main() {
           upstreamScan: true,
           previousArrived: false,
           previousGapMeters: null,
-          expandedDistanceKm: null,
         ),
         isNull,
       );
@@ -233,7 +261,6 @@ void main() {
       upstreamScan: true,
       previousArrived: false,
       previousGapMeters: null,
-      expandedDistanceKm: null,
       tolerance: minuteRowTolerance,
     );
     expect(lenient!.target.stopIndex, 1);
@@ -247,7 +274,6 @@ void main() {
       upstreamScan: true,
       previousArrived: false,
       previousGapMeters: null,
-      expandedDistanceKm: null,
     );
     // The second rows move 3 minutes where the first move 2, so the ten
     // second rule breaks the walk at stop 2 instead of reaching stop 1.
@@ -276,7 +302,6 @@ void main() {
         upstreamScan: true,
         previousArrived: previousArrived,
         previousGapMeters: 500,
-        expandedDistanceKm: null,
         maxStops: maxStops,
       );
     }
@@ -371,7 +396,6 @@ void main() {
         upstreamScan: true,
         previousArrived: false,
         previousGapMeters: null,
-        expandedDistanceKm: null,
       );
       expect(result!.target.stopIndex, 2);
     });

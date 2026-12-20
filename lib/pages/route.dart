@@ -756,9 +756,6 @@ class _RoutePageState extends State<_RoutePage> {
     final double? gapMeters = path == null
         ? null
         : _routeGapMeters(path, index);
-    final double? expandedDistanceKm = _effectiveDistance(
-      _firstEta(expandedRows),
-    );
 
     if (widget.route.companies.contains(BusCompany.kmb)) {
       // KMB answers the whole route from one request, so its times come from
@@ -781,7 +778,6 @@ class _RoutePageState extends State<_RoutePage> {
             proprietary?[index - 1] ?? open[index],
           ),
           previousGapMeters: gapMeters,
-          expandedDistanceKm: expandedDistanceKm,
         );
       }
     }
@@ -808,7 +804,6 @@ class _RoutePageState extends State<_RoutePage> {
       upstreamScan: _settings.upstreamEtaScan,
       previousArrived: _rowReportsAtStop(previousRows),
       previousGapMeters: gapMeters,
-      expandedDistanceKm: expandedDistanceKm,
     );
   }
 
