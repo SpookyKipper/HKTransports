@@ -206,6 +206,24 @@ distance, but it is shorter than the road between the two stops, which the bus
 cannot cover instantly. The expanded stop's own distance is ignored in every
 other case because, again, a positive distance proves nothing.
 
+Neither case applies while the expanded stop is the nearer of the two:
+
+```text
+d(N) < d(N-1)   ->   N is the stop the bus is heading for
+```
+
+`d(N-1)` is not proof the bus is still at the stop above, because the column
+keeps a positive distance at stops already passed. When `N` reads the lower of
+the two numbers, the bus is closer to `N`, so the walk's answer becomes `N`, the
+banner names it and the dot sits on the way to it. `expandedStopIsNearest` is
+that comparison, `pinnedAtPreviousStop` and `_pinIfPreviousStopHoldsTheBus` read
+it, and both outputs take the result from the one answer.
+
+Both distances are read the way the marker reads a stop's row
+(`firstRowWithTime` then `etaDistanceKm`), so the comparison is between two
+stops rather than between two different rows of one stop. A missing distance on
+either side leaves the comparison undecided.
+
 The pin needs `g`, so a route without waypoints can only pin on an arrival. It
 reads the stop above, so it only exists while upstream scanning is on.
 

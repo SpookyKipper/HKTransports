@@ -52,9 +52,10 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 
 ### Bus position
 
-- Times decide which stop the bus is heading for; distances only confirm a stop it has reached.
+- Times decide which stop the bus is heading for; distances confirm a stop it has reached, and decide the next stop when they put the bus nearer it.
 - A positive distance proves nothing — the feeds keep it at stops already passed. Only `0 km` / arrived / leaving counts.
 - Pin the bus at the previous stop when that stop reports arrived, or when the remaining distance is shorter than the road between the two stops (`g(N, N-1) < d(N)`).
+- The expanded stop `N` is the next stop when it reads the lower distance of the two (`d(N) < d(N-1)`). Nothing is pinned back then: the banner names `N` and the marker follows, because the column puts the bus closer to `N` than to the stop above it.
 - Citybus distances are used raw. The old `-0.05 km` adjustment is wrong and must not come back.
 
 ### Upstream scanning
