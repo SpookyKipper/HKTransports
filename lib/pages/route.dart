@@ -578,6 +578,21 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
 
+    // The marker needs a proprietary distance, so do not walk when the feed
+    // that could supply one is off: the answer could not be drawn, and a
+    // Citybus walk would spend a request per stop finding that out.
+    final bool hasDistanceFeed =
+        (widget.route.companies.contains(BusCompany.kmb) &&
+            settings.isProprietaryEnabled(ProprietaryEndpoint.kmbEtaStatus)) ||
+        (widget.route.companies.contains(BusCompany.ctb) &&
+            settings.isProprietaryEnabled(
+              ProprietaryEndpoint.citybusEtaStatus,
+            ));
+    if (!hasDistanceFeed) {
+      _applyMapTarget(requestId, index, null);
+      return;
+    }
+
     // The same walk the banner reads decides the stop; the row's own distance
     // decides where along the route the dot sits.
     final UpstreamWalk? walk = await _resolveUpstream(index);
