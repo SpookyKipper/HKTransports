@@ -97,6 +97,7 @@ void main() {
       Map<int, List<BusEta>>? proprietary,
       bool previousArrived = false,
       bool upstreamScan = true,
+      DateTime? now,
     }) {
       final Map<int, List<BusEta>> open = routeEtas(byIndex);
       return walkKmbRoute(
@@ -109,6 +110,7 @@ void main() {
         upstreamScan: upstreamScan,
         previousArrived: previousArrived,
         previousGapMeters: 500,
+        now: now,
       );
     }
 
@@ -306,6 +308,7 @@ void main() {
       bool previousArrived = false,
       int maxStops = maxUpstreamStops,
       List<int>? read,
+      DateTime? now,
     }) {
       return walkStopByStop(
         expandedIndex: expanded,
@@ -320,29 +323,76 @@ void main() {
         upstreamScan: true,
         previousArrived: previousArrived,
         previousGapMeters: 500,
+        now: now,
         maxStops: maxStops,
       );
     }
 
-    test('a trip that has not left is at the origin, which is read', () async {
+    /// The ladder of a trip waiting at the origin: it repeats the same clock
+    /// between the two stops by the terminus, which is what stops the pair rule.
+    Map<int, List<BusEta>> pendingLadder() {
+      return <int, List<BusEta>>{
+        0: pendingRows(<DateTime?>[at(12, 0), at(12, 30)]),
+        1: pendingRows(<DateTime?>[at(12, 0), at(12, 30)]),
+        2: pendingRows(<DateTime?>[at(12, 1), at(12, 31)]),
+        3: pendingRows(<DateTime?>[at(12, 1), at(12, 31)]),
+      };
+    }
+
+    test('a ladder that reaches the origin puts a trip there', () async {
       final List<int> read = <int>[];
       final UpstreamWalk? result = await walk(
-        <int, List<BusEta>>{
-          0: pendingRows(<DateTime?>[at(12, 0), at(12, 30)]),
-          1: pendingRows(<DateTime?>[at(12, 0), at(12, 30)]),
-          2: pendingRows(<DateTime?>[at(12, 1), at(12, 31)]),
-          3: pendingRows(<DateTime?>[at(12, 2), at(12, 32)]),
-        },
+        pendingLadder(),
         expanded: 3,
         read: read,
-        // One stop of walk, so the origin is only in hand because the trip has
-        // not left and the answer is the stop it is standing at.
-        maxStops: 1,
+        // Half a minute before the departure the ladder starts with.
+        now: at(11, 59, 30),
       );
+      // The pairs repeat their clock, so the times alone stop at stop 2. The
+      // traceback to the origin is what confirms the bus is still there.
       expect(result!.target.stopIndex, 0);
       expect(result.target.pinnedAtPrevious, isFalse);
       expect(result.stopRows.containsKey(0), isTrue);
       expect(read, contains(0));
+    });
+
+    test('the mark alone does not put the bus at the origin', () async {
+      // A ladder that breaks between stops 1 and 2, so the times alone name
+      // stop 2, and a departure time that has passed: that is a bus with a
+      // broken position, which left long ago and reports the timetable.
+      final Map<int, List<BusEta>> stops = <int, List<BusEta>>{
+        0: pendingRows(<DateTime?>[at(11, 40)]),
+        1: pendingRows(<DateTime?>[at(11, 40)]),
+        2: pendingRows(<DateTime?>[at(11, 50)]),
+        3: pendingRows(<DateTime?>[at(11, 55)]),
+      };
+      final UpstreamWalk? marked = await walk(
+        stops,
+        expanded: 3,
+        now: at(11, 39),
+      );
+      expect(marked!.target.stopIndex, 0);
+
+      final UpstreamWalk? leftLongAgo = await walk(
+        stops,
+        expanded: 3,
+        now: at(12, 20),
+      );
+      // The pair by the terminus repeats its clock, so the answer is the stop
+      // just below that break rather than the origin.
+      expect(leftLongAgo!.target.stopIndex, 1);
+    });
+
+    test('a stop the walk could not read breaks the traceback', () async {
+      final Map<int, List<BusEta>> stops = pendingLadder()..remove(1);
+      final UpstreamWalk? result = await walk(
+        stops,
+        expanded: 3,
+        now: at(11, 59, 30),
+      );
+      // Nothing connects stop 2 to the origin, so the origin is not confirmed
+      // and the answer stays where the pair of stops below the break put it.
+      expect(result!.target.stopIndex, 3);
     });
 
     test('a running trip is not sent to the origin', () async {

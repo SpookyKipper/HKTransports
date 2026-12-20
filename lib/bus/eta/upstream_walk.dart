@@ -102,13 +102,43 @@ BusEta? firstDepartureRow(List<BusEta>? etas) {
 double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
     etaDistanceKm(firstRowWithTime(stopRows[index]));
 
+/// Whether the feed's own ladder puts a trip the feed has not sent out at the
+/// origin.
+///
+/// `未開出` and `預定班次` are not proof on their own: a bus whose position has
+/// dropped out reports the timetable at every stop too, and that bus has left.
+/// The mark therefore only says to keep tracing; this traceback decides.
+///
+/// A trip still standing at the origin has a row at every stop on the way, a
+/// ladder whose times never go backwards towards the origin, and a departure
+/// that has not passed yet. Anything less leaves the answer where the times put
+/// it, because a broken position is not evidence of a bus at the origin.
+bool ladderReachesTheOrigin({
+  required Map<int, StopEtaRows> rows,
+  required int expandedIndex,
+  required DateTime now,
+}) {
+  DateTime? below;
+  for (int index = expandedIndex; index >= 0; index--) {
+    final DateTime? time = rows[index]?.first;
+    // A stop the walk could not read breaks the chain, so nothing is confirmed
+    // past it.
+    if (time == null) return false;
+    if (below != null && time.isAfter(below)) return false;
+    below = time;
+  }
+  final DateTime? origin = rows[0]?.first;
+  return origin != null && !origin.isBefore(now);
+}
+
 /// Settles the stop the walk names, once the times have had their say.
 ///
 /// The banner and the marker both read this answer, so they cannot disagree
 /// about the stop the bus is at. Three facts move it, in this order:
 ///
-/// - a trip the feed has not sent out yet leads from the origin, because it
-///   cannot be past the stop it is still standing at (`未開出`, `預定班次`);
+/// - a trip the feed has not sent out yet, with a ladder that reaches the origin
+///   and a departure still ahead, leads from the origin (see
+///   [ladderReachesTheOrigin]);
 /// - a shorter distance at the expanded stop than at the stop above makes this
 ///   stop the one it is heading for, because the column puts the bus nearer it;
 /// - otherwise the stop above holds the bus when it reports arrived, or when
@@ -116,17 +146,14 @@ double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
 UpstreamTarget _settleTarget({
   required UpstreamTarget target,
   required int expandedIndex,
-  required bool notDeparted,
+  required bool atOrigin,
   required bool previousArrived,
   required double? previousGapMeters,
   required double? expandedDistanceKm,
   required double? previousDistanceKm,
 }) {
   if (expandedIndex <= 0) return target;
-  if (notDeparted) {
-    // Citybus answers `未開出` and KMB `預定班次` at every stop of a trip that
-    // has not left, so the times repeat up the route and the walk would name a
-    // stop the bus has never reached.
+  if (atOrigin) {
     return UpstreamTarget(stopIndex: 0, reachedBound: target.reachedBound);
   }
   if (expandedStopIsNearest(
@@ -168,6 +195,9 @@ UpstreamWalk? walkKmbRoute({
   required bool previousArrived,
   required double? previousGapMeters,
   Duration tolerance = etaRowTolerance,
+
+  /// The clock the ladder is judged against, so tests can hold it still.
+  DateTime? now,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -209,10 +239,16 @@ UpstreamWalk? walkKmbRoute({
   // compares one row with another instead of two different rows of one stop.
   final double? expandedDistanceKm = _stopDistanceKm(stopRows, expandedIndex);
 
-  // A trip the feed has not sent out yet is at the origin. KMB answers the whole
-  // route from one request, so the origin's row is already in `rows`.
-  final bool notDeparted =
-      firstDepartureRow(expandedRows)?.isScheduledLike ?? false;
+  // A trip the feed has not sent out keeps the walk looking towards the origin;
+  // the ladder decides whether it is really there. KMB answers the whole route
+  // from one request, so every stop on the way is already in `rows`.
+  final bool atOrigin =
+      (firstDepartureRow(expandedRows)?.isScheduledLike ?? false) &&
+      ladderReachesTheOrigin(
+        rows: rows,
+        expandedIndex: expandedIndex,
+        now: now ?? DateTime.now().toUtc(),
+      );
 
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
@@ -226,7 +262,7 @@ UpstreamWalk? walkKmbRoute({
     target: _settleTarget(
       target: resolved,
       expandedIndex: expandedIndex,
-      notDeparted: notDeparted,
+      atOrigin: atOrigin,
       previousArrived: previousArrived,
       previousGapMeters: previousGapMeters,
       expandedDistanceKm: expandedDistanceKm,
@@ -258,6 +294,9 @@ Future<UpstreamWalk?> walkStopByStop({
   required bool previousArrived,
   required double? previousGapMeters,
   Duration tolerance = etaRowTolerance,
+
+  /// The clock the ladder is judged against, so tests can hold it still.
+  DateTime? now,
   int maxStops = maxUpstreamStops,
 }) async {
   if (!upstreamScan) return null;
@@ -268,9 +307,10 @@ Future<UpstreamWalk?> walkStopByStop({
   };
   rows[expandedIndex] = rowsOf(expandedRows) ?? const StopEtaRows();
 
-  // A trip the feed has not sent out is at the origin, and that answer is the
-  // origin's row, which the loop below can miss: Citybus answers one stop per
-  // request and the loop stops at the first pair it cannot match.
+  // A trip the feed has not sent out keeps the walk reading towards the origin,
+  // because a scheduled ladder repeats its clock between neighbouring stops and
+  // the pair rule reads that as two buses. One request per stop up to the cap is
+  // the price of confirming the origin; the ladder decides at the end.
   final bool notDeparted =
       firstDepartureRow(expandedRows)?.isScheduledLike ?? false;
 
@@ -290,21 +330,21 @@ Future<UpstreamWalk?> walkStopByStop({
     final StopEtaRows belowRows = rows[below]!;
     rows[index] = compared;
     stopRows[index] = list;
-    if (compareStopPair(compared, belowRows, tolerance: tolerance) ==
-        EtaPairVerdict.mismatch) {
+    if (!notDeparted &&
+        compareStopPair(compared, belowRows, tolerance: tolerance) ==
+            EtaPairVerdict.mismatch) {
       break;
     }
     below = index;
   }
 
-  if (notDeparted && !stopRows.containsKey(0)) {
-    final List<BusEta>? originRows = await fetchStop(0);
-    final StopEtaRows? compared = rowsOf(originRows ?? const <BusEta>[]);
-    if (originRows != null && compared != null) {
-      rows[0] = compared;
-      stopRows[0] = originRows;
-    }
-  }
+  final bool atOrigin =
+      notDeparted &&
+      ladderReachesTheOrigin(
+        rows: rows,
+        expandedIndex: expandedIndex,
+        now: now ?? DateTime.now().toUtc(),
+      );
 
   // Distances only exist where a proprietary feed reports them, so without one
   // the walk has times and nothing to confirm a reached stop with.
@@ -332,7 +372,7 @@ Future<UpstreamWalk?> walkStopByStop({
     target: _settleTarget(
       target: resolved,
       expandedIndex: expandedIndex,
-      notDeparted: notDeparted,
+      atOrigin: atOrigin,
       previousArrived: previousArrived,
       previousGapMeters: previousGapMeters,
       expandedDistanceKm: expandedDistanceKm,
