@@ -303,7 +303,6 @@ class AppSettings extends ChangeNotifier {
   EtaFormat _etaFormat = EtaFormat.mixed;
   int _refreshSeconds = 30;
   int _textScalePercent = 110;
-  bool _routeFilter = false;
   bool _showJoyYouFare = false;
   bool _dimMapInDarkMode = true;
   bool _autoRenew = true;
@@ -326,7 +325,6 @@ class AppSettings extends ChangeNotifier {
   int get refreshSeconds => _refreshSeconds;
   int get textScalePercent => _textScalePercent;
   double get textScale => _textScalePercent / 100;
-  bool get routeFilter => _routeFilter;
   bool get showJoyYouFare => _showJoyYouFare;
   bool get dimMapInDarkMode => _dimMapInDarkMode;
   bool get autoRenew => _autoRenew;
@@ -374,7 +372,6 @@ class AppSettings extends ChangeNotifier {
     );
     _refreshSeconds = (sp.getInt('refreshSeconds') ?? 30).clamp(5, 120);
     _textScalePercent = (sp.getInt('textScalePercent') ?? 110).clamp(80, 160);
-    _routeFilter = sp.getBool('routeFilter') ?? false;
     _showJoyYouFare = sp.getBool('showJoyYouFare') ?? false;
     _dimMapInDarkMode = sp.getBool('dimMapInDarkMode') ?? true;
     _autoRenew = sp.getBool('autoRenew') ?? true;
@@ -446,13 +443,6 @@ class AppSettings extends ChangeNotifier {
     if (_textScalePercent == next) return;
     _textScalePercent = next;
     sp.setInt('textScalePercent', next);
-    notifyListeners();
-  }
-
-  void setRouteFilter(bool value) {
-    if (_routeFilter == value) return;
-    _routeFilter = value;
-    sp.setBool('routeFilter', value);
     notifyListeners();
   }
 

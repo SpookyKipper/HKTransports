@@ -186,14 +186,6 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
           SwitchListTile(
-            secondary: const Icon(Icons.filter_alt_outlined),
-            title: Text(
-              settings.text('只顯示現時服務的路線', 'Only show routes running now'),
-            ),
-            value: settings.routeFilter,
-            onChanged: settings.setRouteFilter,
-          ),
-          SwitchListTile(
             secondary: const Icon(Icons.sync),
             title: Text(settings.text('自動更新路線資料', 'Auto update route data')),
             subtitle: Text(
