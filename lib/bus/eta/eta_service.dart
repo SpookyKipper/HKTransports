@@ -368,9 +368,9 @@ class EtaService {
         .etaArguments(route, seq, _language);
     if (args == null) return const <BusEta>[];
 
-    final List<CitybusEtaStatus> statuses = await _ctbStatus.fetch(
+    final List<CitybusEtaStatus> statuses = await _citybusStatuses(
+      _statusKey(route, seq),
       args,
-      language: _language,
     );
     if (statuses.isEmpty) return const <BusEta>[];
 
@@ -452,6 +452,32 @@ class EtaService {
       return null;
     }
     return cached.statuses;
+  }
+
+  /// One stop's proprietary statuses, remembered for [statusCacheTtl].
+  ///
+  /// The upstream walk reads the same stop for the banner and for the marker,
+  /// and the proprietary popup is the most expensive request per stop the app
+  /// makes, so a short memory keeps one scan to one read per stop. Rows that
+  /// come back empty are not remembered: Citybus drops a stop's arrivals while
+  /// it republishes them, and the short retry has to see the next answer.
+  Future<List<CitybusEtaStatus>> _citybusStatuses(
+    String key,
+    CitybusEtaArguments args,
+  ) async {
+    final List<CitybusEtaStatus>? cached = _cachedStatuses(key);
+    if (cached != null) return cached;
+    final List<CitybusEtaStatus> statuses = await _ctbStatus.fetch(
+      args,
+      language: _language,
+    );
+    if (statuses.isNotEmpty) {
+      _statusCache[key] = _CachedCitybusStatus(
+        statuses: statuses,
+        fetchedAt: DateTime.now(),
+      );
+    }
+    return statuses;
   }
 
   String _statusKey(RouteEntry route, int seq) => '${route.key}|$seq';
