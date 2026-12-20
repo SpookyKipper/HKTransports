@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:hktransports/bus/eta/citybus_retry.dart';
 import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/eta/eta_service.dart';
@@ -34,6 +35,8 @@ class _RouteEtaViewState extends State<RouteEtaView> {
   StreamSubscription<EtaStatusUpdate>? _statusSubscription;
   late String _language;
   Timer? _timer;
+  Timer? _shortRetry;
+  bool _shortRetryUsed = false;
   List<BusEta>? _etas;
   bool _loading = true;
   int _requestId = 0;
@@ -76,6 +79,9 @@ class _RouteEtaViewState extends State<RouteEtaView> {
 
   void _start() {
     _timer?.cancel();
+    _shortRetry?.cancel();
+    _shortRetry = null;
+    _shortRetryUsed = false;
     final AppSettings settings = context.read<AppSettings>();
     _timer = Timer.periodic(
       Duration(seconds: settings.refreshSeconds),
@@ -88,6 +94,9 @@ class _RouteEtaViewState extends State<RouteEtaView> {
 
   Future<void> _fetch() async {
     final int requestId = ++_requestId;
+    // This fetch replaces any retry that was waiting, so at most one runs.
+    _shortRetry?.cancel();
+    _shortRetry = null;
     try {
       final List<BusEta> etas = await _etaService.fetchRouteStop(
         widget.route,
@@ -99,6 +108,7 @@ class _RouteEtaViewState extends State<RouteEtaView> {
         _loading = false;
         _failed = false;
       });
+      _maybeRetryCitybusShortly(etas);
     } catch (error) {
       debugPrint('ETA refresh failed: $error');
       if (!mounted || requestId != _requestId) return;
@@ -107,6 +117,32 @@ class _RouteEtaViewState extends State<RouteEtaView> {
         _failed = true;
       });
     }
+  }
+
+  /// Asks Citybus again shortly when a route it serves answered without a row.
+  ///
+  /// The home tiles, the nearby list and the pinned stops bar all show the same
+  /// stop this page shows, so they all retry the same way. The decision itself
+  /// lives in [shouldRetryCitybusShortly]; only the timer is owned here.
+  void _maybeRetryCitybusShortly(List<BusEta> etas) {
+    final bool answered =
+        etas.any((BusEta eta) => eta.company == BusCompany.ctb);
+    if (shouldRetryCitybusShortly(
+      routeHasCitybus: routeServesCitybus(widget.route.companies),
+      etas: etas,
+      refreshSeconds: context.read<AppSettings>().refreshSeconds,
+      alreadyRetried: _shortRetryUsed,
+    )) {
+      _shortRetryUsed = true;
+      _shortRetry = Timer(citybusShortRetry, () {
+        _shortRetry = null;
+        unawaited(_fetch());
+      });
+      return;
+    }
+    // A row from Citybus means the feed is publishing again, so the next empty
+    // answer is allowed its own retry.
+    if (answered) _shortRetryUsed = false;
   }
 
   void _onStatusUpdate(EtaStatusUpdate update) {
@@ -129,6 +165,7 @@ class _RouteEtaViewState extends State<RouteEtaView> {
   @override
   void dispose() {
     _timer?.cancel();
+    _shortRetry?.cancel();
     _statusSubscription?.cancel();
     super.dispose();
   }

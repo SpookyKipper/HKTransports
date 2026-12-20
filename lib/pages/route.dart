@@ -17,6 +17,7 @@ import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/eta/eta_service.dart';
 import 'package:hktransports/bus/eta/upstream_eta_scan.dart';
 import 'package:hktransports/bus/eta/bus_position_resolver.dart';
+import 'package:hktransports/bus/eta/citybus_retry.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
 import 'package:hktransports/bus/nlb/nlb_timetable_service.dart';
@@ -413,20 +414,24 @@ class _RoutePageState extends State<_RoutePage> {
 
   void _maybeScheduleCitybusShortRetry(int index, List<BusEta> etas) {
     if (_disposed || index != _expandedIndex) return;
-    if (!widget.route.companies.contains(BusCompany.ctb)) return;
-
-    final bool hasCitybus = etas.any(
-      (BusEta eta) => eta.company == BusCompany.ctb,
-    );
-    if (hasCitybus) {
-      _citybusShortRetryUsed = false;
+    // The home tiles ask the same question of the same stop, so the rule is
+    // shared and only the countdown is owned here.
+    if (shouldRetryCitybusShortly(
+      routeHasCitybus: routeServesCitybus(widget.route.companies),
+      etas: etas,
+      refreshSeconds: _settings.refreshSeconds,
+      alreadyRetried: _citybusShortRetryUsed,
+    )) {
+      _citybusShortRetryUsed = true;
+      _nextRefreshAt = DateTime.now().add(citybusShortRetry);
+      _updateRefreshCountdown();
       return;
     }
-    if (_citybusShortRetryUsed || _settings.refreshSeconds <= 5) return;
-
-    _citybusShortRetryUsed = true;
-    _nextRefreshAt = DateTime.now().add(const Duration(seconds: 5));
-    _updateRefreshCountdown();
+    // A row from Citybus means the feed is publishing again, so the next empty
+    // answer is allowed its own retry.
+    if (etas.any((BusEta eta) => eta.company == BusCompany.ctb)) {
+      _citybusShortRetryUsed = false;
+    }
   }
 
   Future<List<BusEta>> _fetchRouteStopEtas(
