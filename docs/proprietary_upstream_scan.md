@@ -1,7 +1,8 @@
 # Bus position and upstream scan rules
 
 Status: implemented. This note describes what the app runs, not what was
-planned: `lib/bus/eta/bus_position_resolver.dart` decides the stop,
+planned: `lib/bus/eta/upstream_walk.dart` reads one route's rows and resolves
+the stop, `lib/bus/eta/bus_position_resolver.dart` holds the rules it applies,
 `lib/bus/eta/upstream_eta_scan.dart` turns that answer into the banner, and
 `lib/pages/route.dart` feeds both and draws the marker. Rules that were
 designed but never shipped are listed under
@@ -104,6 +105,9 @@ That is what holds a pairing to the row the list shows.
   the same tolerance against the second/second pair.
 - Everything else is a mismatch, including equal times and a counter row that
   does not move forward.
+- The tolerance is a parameter. Ten seconds fits the feeds that publish
+  seconds; the Citybus proprietary popup publishes `HH:mm`, so a walk reading
+  it passes `minuteRowTolerance` instead.
 
 ## The walk towards the origin
 
@@ -122,6 +126,26 @@ there is no floor at all.
 
 Index 0 bounds the walk at the origin.
 
+## One walk per operator
+
+`upstream_walk.dart` owns how the rows arrive; everything after that is shared,
+so the two operators cannot apply different rules.
+
+| Operator | Rows for the walk | What it costs |
+|---|---|---|
+| KMB | one route-wide open-data response, keyed by the 1-based stop sequence | one request per scan, reused by the banner and the marker |
+| Citybus | one stop at a time, because there is no route-wide ETA | one request per stop read |
+| Every other operator | one stop at a time, same as Citybus | one request per stop read |
+
+`walkKmbRoute` and `walkStopByStop` both end with the same four steps: pair the
+stops, apply the distance bound, resolve with `resolveUpstreamTarget`, and apply
+the previous-stop pin. The per-stop walk stops reading as soon as a pair
+disagrees or a stop answers empty, and reads at most `maxUpstreamStops` stops.
+
+The banner, the notice's ETA and the map marker all read the one answer, so a
+pinned bus is named by all three instead of the banner pointing at a stop the
+dot has already left.
+
 ## The distance bound
 
 Distances only confirm a stop the bus has reached. A positive distance never
@@ -134,30 +158,26 @@ The proprietary feed reports a distance to every stop, so `furthestReachedStop`
 walks `N-1`, `N-2` and up: each stop above must read a **positive distance
 smaller** than the stop below it. The walk ends at the first stop that is
 missing, zero, or not smaller, and the last stop it accepted is the furthest
-one proved reached. Every stop at or below that bound counts as arrived for
-the marker walk above.
-
-This bound is the marker's. The banner walk does not use it: it asks each stop
-whether its own row reports the bus arrived (`_isArrivedAt`). It needs one
-stop, not the route-wide distance column; the per-row at-stop test still
-looks at that row's own distance.
+one proved reached. Every stop at or below that bound counts as arrived.
 
 ### Citybus
 
-There is no route-wide proprietary distance, so a stop counts as arrived when
-its own first row reports the bus at the stop (see below).
+There is no route-wide proprietary distance, so the bound is walked over the
+stops the per-stop loop already read: each stop's first proprietary row reports
+how far the bus still has to go, and the same `furthestReachedStop` turns that
+column into the stops it has certainly passed. Without the proprietary feed
+there is no distance at all, so the walk is times only.
 
 ### When there is nothing to scan with
 
-Both marker resolvers fall back to the expanded stop's own row rather than
-guess. The banner walk has no such fallback: no rows above the expanded stop
-means no notice.
+There is one fallback and it belongs to the marker: with no row to place it, or
+no distance on that row, the dot is simply not drawn. The banner and the notice
+still report the stop the times named.
 
-- KMB: when the expanded row has no time, or either route-level feed (open data
-  times, proprietary distances) is unavailable.
-- Citybus: when the expanded row carries no distance.
-
-The marker then draws only if that row has something to place it with.
+- KMB: when the route-wide open-data response fails, the walk falls back to
+  reading stops one at a time, so the banner keeps working.
+- Citybus: without its proprietary feed the walk runs, the banner shows, and
+  nothing is drawn on the map.
 
 ## At stop
 
@@ -209,14 +229,13 @@ from that stop to the expanded stop.
 
 ## Toggles
 
-- **The entry points check the upstream toggle themselves**: `resolveUpstreamTarget`,
-  `findUpstreamEtaNotice`, `_scanUpstreamEta`, `_resolveUpstream`,
-  `_pinnedAtPrevious` and both map resolvers. No caller of those is trusted to
-  have checked it. The helpers below them (`furthestReachedStop`, `_rowsForStop`,
-  `_rowsForOpenStop`, `_firstEtaAt`, `_isArrivedAt`, `_fetchRouteStopEtas`)
-  take no toggle and are only reached through those entry points;
-  `_setMapTargetFromUpstream` reads the resolved stop's row and is called only
-  by `_scanUpstreamEta`, after its check.
+- **The entry points check the upstream toggle themselves**: `walkKmbRoute`,
+  `walkStopByStop`, `resolveUpstreamTarget`, `findUpstreamEtaNotice`,
+  `_resolveUpstream`, `_scanUpstreamEta` and `_resolveMapBusTarget`. No caller of
+  those is trusted to have checked it. The helpers below them
+  (`furthestReachedStop`, `_rowsForStop`, `_upstreamStopEtas`,
+  `_rowReportsAtStop`, `_fetchRouteStopEtas`) take no toggle and are only
+  reached through those entry points.
 - Upstream off: the expanded stop's own row and distance are the only inputs.
   The walk and the pin read no neighbouring stop, so the pin has nothing to
   check either. The `23:59:59` check is the one exception: it reads cached rows
@@ -227,21 +246,16 @@ from that stop to the expanded stop.
 - The proprietary endpoints and upstream scanning are independent settings.
 - MTR never scans upstream; its ETA is route-level only.
 
-## One answer, then a second walk
+## One answer
 
-The banner and the marker both start from `resolveUpstreamTarget`:
-`_scanUpstreamEta` resolves once and hands the same target to
-`upstreamEtaNoticeFrom` and `_setMapTargetFromUpstream`, so neither can invent
-its own stop.
+`_resolveUpstream` resolves once per expanded stop and both the banner and the
+marker read that answer: `upstreamEtaNoticeFrom` for the text, `_mapTargetForWalk`
+for the dot. Neither re-resolves on its own, so they cannot name different stops.
 
-The marker does not stop there. Setting the notice schedules
-`_resolveMapBusTarget`, which recomputes the marker through the operator path
-(`_resolveKmbMapTarget`, `_resolveCitybusMapTarget`) and applies the
-previous-stop pin. Those paths read their own rows: the KMB marker walk
-compares open-data route rows, the banner walk compares the rows it fetched per
-stop. The banner also never sees the pin, so a pinned marker can sit at `N-1`
-while the banner names the resolved stop. The dot is the more specific answer,
-and naming different stops on purpose is the point of the pin.
+The previous-stop pin is part of the walk, not a correction applied afterwards:
+when the stop above holds the bus, the answer is that stop and
+`UpstreamTarget.pinnedAtPrevious` is set, so the banner says the bus is at the
+stop above and the dot is drawn there as at-stop.
 
 ## What the map draws
 
@@ -274,11 +288,10 @@ and naming different stops on purpose is the point of the pin.
 /v1/transport/kmb/route-eta/{route}/{service_type}
 ```
 
-One request per route for every stop, keyed by the 1-based stop sequence.
-The marker's KMB walk compares these rows. The banner walk compares the rows it
-fetched per stop, which are the v3 proprietary rows when that feed is on and
-these rows when it is off. A failed route request falls back to the per-stop
-endpoint.
+One request per route for every stop, keyed by the 1-based stop sequence. This
+is where the KMB walk gets its times, for the banner and the marker alike: the
+comparison must see every stop, and the proprietary feed answers one stop at a
+time. A failed route request falls back to reading stops one at a time.
 
 ### KMB proprietary
 
@@ -304,9 +317,10 @@ distance per row, but only an `HH:mm` clock: no date and no seconds.
 ```
 
 Per stop and route; there is no KMB-style route-wide endpoint, so a Citybus
-walk fetches each neighbouring stop. With the proprietary feed on, those rows
-carry both the time and the distance; with it off, the times come from open
-data and there is no distance to place a marker.
+walk fetches each neighbouring stop. With the proprietary feed on, the rows
+come from the `nwp3` popup and carry both the minute clock and the distance;
+with it off, the times come from open data and there is no distance, so nothing
+is drawn on the map.
 
 ## Not implemented
 
@@ -316,13 +330,14 @@ These were part of earlier revisions of this note and are **not** in the code:
   `abs((d(N) - d(X)) - g(N, X))` against a `0.0005 km` (KMB) or `0.05 km`
   (Citybus) tolerance, with the candidate order `N-6`, `N-5`, `N-4`, then
   `N-3`, does not exist. No code path compares a feed distance with a waypoint
-  gap at those tolerances. The marker's rule proves only
-  reached stops, from monotonic distance growth, and lets the times decide the
-  next stop; the banner proves arrivals from each stop's own row.
-- **A distance scan down to `N-1`, `N-2`, `N-3` for Citybus.** The Citybus walk
-  is time-based like the KMB one; the previous-stop pin is the only distance
-  comparison it makes against a waypoint gap, and it has no tolerance.
-- **Second-level Citybus timestamps.** The `nwp3` rows carry an `HH:mm` clock
-  only, and the app has no other Citybus proprietary source, so every Citybus
-  time is minute-resolution: its own `HH:mm` text when that feed is on, open
-  data when it is off.
+  gap at those tolerances. The walk proves reached stops from monotonic
+  distance growth and lets the times decide the next stop; the only gap
+  comparison left is the previous-stop pin, which has no tolerance.
+- **Second-level Citybus times on the proprietary feed.** The `nwp3` rows carry
+  an `HH:mm` clock only, so when that feed is on the Citybus walk compares at
+  `minuteRowTolerance` and cannot see a departure that moved by less than a
+  minute. Reading Citybus open data for the times and the popup only for
+  distances would fix that, at one extra request per stop; it is not done.
+- **Citybus distances past the expanded stop.** The bound walks the stops the
+  scan already read, so it is capped by `maxUpstreamStops` rather than by the
+  whole route, unlike KMB's route-wide distance column.
