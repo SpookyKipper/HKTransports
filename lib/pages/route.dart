@@ -114,7 +114,7 @@ class _RoutePageState extends State<_RoutePage> {
   bool _upstreamEtaEnabled = false;
   bool _autoFocusAttempted = false;
   bool _userSelectedStation = false;
-  bool _citybusShortRetryUsed = false;
+  int _citybusShortRetries = 0;
   bool _disposed = false;
 
   @override
@@ -281,7 +281,7 @@ class _RoutePageState extends State<_RoutePage> {
     bool manualReload = false,
   }) {
     _timer?.cancel();
-    _citybusShortRetryUsed = false;
+    _citybusShortRetries = 0;
     _fetch(
       index,
       scanUpstream: true,
@@ -439,9 +439,9 @@ class _RoutePageState extends State<_RoutePage> {
       routeHasCitybus: routeServesCitybus(widget.route.companies),
       etas: etas,
       refreshSeconds: _settings.refreshSeconds,
-      alreadyRetried: _citybusShortRetryUsed,
+      shortRetriesUsed: _citybusShortRetries,
     )) {
-      _citybusShortRetryUsed = true;
+      _citybusShortRetries++;
       _nextRefreshAt = DateTime.now().add(citybusShortRetry);
       _updateRefreshCountdown();
       return;
@@ -449,7 +449,7 @@ class _RoutePageState extends State<_RoutePage> {
     // A row from Citybus means the feed is publishing again, so the next empty
     // answer is allowed its own retry.
     if (etas.any((BusEta eta) => eta.company == BusCompany.ctb)) {
-      _citybusShortRetryUsed = false;
+      _citybusShortRetries = 0;
     }
   }
 
@@ -946,7 +946,7 @@ class _RoutePageState extends State<_RoutePage> {
       });
       _timer?.cancel();
       _nextRefreshAt = null;
-      _citybusShortRetryUsed = false;
+      _citybusShortRetries = 0;
       _refreshCountdown.value = 0;
     }
   }

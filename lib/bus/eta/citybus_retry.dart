@@ -5,9 +5,17 @@ import 'package:hktransports/bus/model/bus_models.dart';
 ///
 /// Citybus open data drops a stop's arrivals while it re-publishes them, and
 /// the proprietary popup does the same between sessions, so a stop can come
-/// back empty while a bus is still on its way. Five seconds is short enough to
-/// catch the next publication and long enough not to hammer the feed.
-const Duration citybusShortRetry = Duration(seconds: 5);
+/// back empty while a bus is still on its way. A second is short enough to
+/// catch the next publication, which is what the page is waiting for.
+const Duration citybusShortRetry = Duration(seconds: 1);
+
+/// How many short retries one visit to a stop gets.
+///
+/// Two, and then the feed is left alone until the user's own interval comes
+/// round: a stop that stays empty is a stop with no bus, and asking every
+/// second would spend the whole interval on it. The count belongs to the visit,
+/// so it starts again when the page or the stop on it changes.
+const int citybusShortRetryLimit = 2;
 
 /// Whether a Citybus stop that answered without a Citybus row should be asked
 /// again in [citybusShortRetry] instead of waiting for the next refresh.
@@ -18,15 +26,16 @@ const Duration citybusShortRetry = Duration(seconds: 5);
 /// - Only routes that Citybus serves can answer with a Citybus row.
 /// - A refresh interval at or below the retry interval already asks sooner, so
 ///   a second timer would only double the requests.
-/// - One retry per refresh: [alreadyRetried] keeps a feed that stays empty from
-///   turning into a tight loop.
+/// - [shortRetriesUsed] caps the retries, so a feed that stays empty falls back
+///   to the user's interval instead of turning into a tight loop.
 bool shouldRetryCitybusShortly({
   required bool routeHasCitybus,
   required Iterable<BusEta> etas,
   required int refreshSeconds,
-  required bool alreadyRetried,
+  required int shortRetriesUsed,
 }) {
-  if (!routeHasCitybus || alreadyRetried) return false;
+  if (!routeHasCitybus) return false;
+  if (shortRetriesUsed >= citybusShortRetryLimit) return false;
   if (refreshSeconds <= citybusShortRetry.inSeconds) return false;
   return !etas.any((BusEta eta) => eta.company == BusCompany.ctb);
 }

@@ -23,7 +23,7 @@ void main() {
           routeHasCitybus: true,
           etas: <BusEta>[_eta(BusCompany.kmb)],
           refreshSeconds: 30,
-          alreadyRetried: false,
+          shortRetriesUsed: 0,
         ),
         isTrue,
       );
@@ -35,7 +35,7 @@ void main() {
           routeHasCitybus: true,
           etas: <BusEta>[_eta(BusCompany.ctb)],
           refreshSeconds: 30,
-          alreadyRetried: false,
+          shortRetriesUsed: 0,
         ),
         isFalse,
       );
@@ -47,7 +47,7 @@ void main() {
           routeHasCitybus: false,
           etas: <BusEta>[_eta(BusCompany.kmb)],
           refreshSeconds: 30,
-          alreadyRetried: false,
+          shortRetriesUsed: 0,
         ),
         isFalse,
       );
@@ -59,10 +59,36 @@ void main() {
           routeHasCitybus: true,
           etas: <BusEta>[_eta(BusCompany.kmb)],
           refreshSeconds: citybusShortRetry.inSeconds,
-          alreadyRetried: false,
+          shortRetriesUsed: 0,
         ),
         isFalse,
       );
+    });
+
+    test('one visit retries twice and then waits for the interval', () {
+      expect(
+        shouldRetryCitybusShortly(
+          routeHasCitybus: true,
+          etas: <BusEta>[_eta(BusCompany.kmb)],
+          refreshSeconds: 30,
+          shortRetriesUsed: 1,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldRetryCitybusShortly(
+          routeHasCitybus: true,
+          etas: <BusEta>[_eta(BusCompany.kmb)],
+          refreshSeconds: 30,
+          shortRetriesUsed: citybusShortRetryLimit,
+        ),
+        isFalse,
+      );
+    });
+
+    test('the retry is a second long', () {
+      expect(citybusShortRetry, const Duration(seconds: 1));
+      expect(citybusShortRetryLimit, 2);
     });
 
     test('the same refresh only retries once', () {
@@ -71,7 +97,7 @@ void main() {
           routeHasCitybus: true,
           etas: <BusEta>[_eta(BusCompany.kmb)],
           refreshSeconds: 30,
-          alreadyRetried: true,
+          shortRetriesUsed: citybusShortRetryLimit,
         ),
         isFalse,
       );

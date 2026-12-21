@@ -36,7 +36,7 @@ class _RouteEtaViewState extends State<RouteEtaView> {
   late String _language;
   Timer? _timer;
   Timer? _shortRetry;
-  bool _shortRetryUsed = false;
+  int _shortRetries = 0;
   List<BusEta>? _etas;
   bool _loading = true;
   int _requestId = 0;
@@ -81,7 +81,7 @@ class _RouteEtaViewState extends State<RouteEtaView> {
     _timer?.cancel();
     _shortRetry?.cancel();
     _shortRetry = null;
-    _shortRetryUsed = false;
+    _shortRetries = 0;
     final AppSettings settings = context.read<AppSettings>();
     _timer = Timer.periodic(
       Duration(seconds: settings.refreshSeconds),
@@ -125,15 +125,16 @@ class _RouteEtaViewState extends State<RouteEtaView> {
   /// stop this page shows, so they all retry the same way. The decision itself
   /// lives in [shouldRetryCitybusShortly]; only the timer is owned here.
   void _maybeRetryCitybusShortly(List<BusEta> etas) {
-    final bool answered =
-        etas.any((BusEta eta) => eta.company == BusCompany.ctb);
+    final bool answered = etas.any(
+      (BusEta eta) => eta.company == BusCompany.ctb,
+    );
     if (shouldRetryCitybusShortly(
       routeHasCitybus: routeServesCitybus(widget.route.companies),
       etas: etas,
       refreshSeconds: context.read<AppSettings>().refreshSeconds,
-      alreadyRetried: _shortRetryUsed,
+      shortRetriesUsed: _shortRetries,
     )) {
-      _shortRetryUsed = true;
+      _shortRetries++;
       _shortRetry = Timer(citybusShortRetry, () {
         _shortRetry = null;
         unawaited(_fetch());
@@ -142,7 +143,7 @@ class _RouteEtaViewState extends State<RouteEtaView> {
     }
     // A row from Citybus means the feed is publishing again, so the next empty
     // answer is allowed its own retry.
-    if (answered) _shortRetryUsed = false;
+    if (answered) _shortRetries = 0;
   }
 
   void _onStatusUpdate(EtaStatusUpdate update) {
