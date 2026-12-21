@@ -1132,9 +1132,14 @@ class RouteMapState extends State<RouteMap>
       return (distance: projection?.pathDistance ?? 0, point: stopPoint);
     }
     if (projection == null) return null;
-    final double busDistance =
-        projection.pathDistance - effectiveDistanceKm * 1000;
-    if (busDistance < 0 || busDistance > path.length) return null;
+    // A distance the route cannot hold is still distance data: before the first
+    // stop it puts the bus at the start of the line, so the dot and the trail
+    // are drawn rather than dropped.
+    final double? busDistance = busAlongRouteDistance(
+      stopDistance: projection.pathDistance,
+      distanceKm: effectiveDistanceKm,
+    );
+    if (busDistance == null) return null;
     return (distance: busDistance, point: path.pointAtDistance(busDistance));
   }
 

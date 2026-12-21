@@ -331,7 +331,12 @@ stop above and the dot is drawn there as at-stop.
 ## What the map draws
 
 - The estimated bus sits at the distance the resolved row reports, projected
-  along the route waypoints.
+  along the route waypoints. A distance longer than the road from the first stop
+  puts the bus before the route begins, and the dot then sits at the start of the
+  line: `秀茂坪商場` is 811 m along the `290A` 特別班 line and its row reported
+  7.0 km, so the trip was still on its way to `上秀茂坪` from `彩明`. The data
+  still says how far back the bus is, so the marker is drawn rather than
+  dropped, and the trail runs from there to the expanded stop.
 - Expanding a stop centres the camera on that stop alone; the bus is not pulled
   into view, and the camera does not refit once the user moves the map.
 - The bus button beside the favourite star fits the expanded stop and the bus
@@ -339,9 +344,9 @@ stop above and the dot is drawn there as at-stop.
   the bus still has to come.
 - With no bus placed it fits the stop alone, which is where the camera already
   is, and the page says `沒有可顯示的巴士位置` / `No bus position to show`
-  rather than leaving a press that appears to do nothing. A row whose distance
-  cannot be placed on the route (a distance longer than the road before the
-  stop, as on `290A` above) draws no dot, and this is the case that reaches it.
+  rather than leaving a press that appears to do nothing. This is the case with
+  no row to place: no waypoints for the route, an operator whose rows carry no
+  distance, or a row the app cannot use as a departure.
 - The trail runs from the bus to the expanded stop and needs at least 5 m of
   road ahead; anything shorter is the stop itself and draws no trail.
 - The trail is animated unless the bus is at the terminus, and is drawn over a

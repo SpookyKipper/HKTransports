@@ -59,6 +59,7 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 - The expanded stop `N` is the next stop when it reads the lower distance of the two (`d(N) < d(N-1)`). Nothing is pinned back then: the banner names `N` and the marker follows, because the column puts the bus closer to `N` than to the stop above it.
 - `未開出` / `預定班次` is not proof on its own (a bus with a broken position reports the timetable too). Trace the ETA back to the origin and confirm it there: a row at every stop on the way, times never going backwards towards the origin, and the origin's departure not yet passed. Only then is the first stop the answer, named as departing with its own time, with the dot there.
 - Citybus distances are used raw. The old `-0.05 km` adjustment is wrong and must not come back.
+- A reported distance longer than the road from the first stop puts the bus before the route begins; the dot sits at the start of the line, not nowhere. `290A` 特別班: `秀茂坪商場` is 811 m along the line and its row read 7.0 km, the trip still coming to `上秀茂坪` from `彩明`.
 
 ### Upstream scanning
 
