@@ -387,6 +387,9 @@ class _RoutePageState extends State<_RoutePage> {
     if (_loading.contains(index)) return;
     if (!useUpstreamCache) {
       _etaService.invalidateKmbRouteCache(widget.route);
+      // Citybus' proprietary popup is the same kind of memory, so a reload has
+      // to drop it too or the same rows come straight back.
+      _etaService.invalidateCitybusStatuses();
     }
     setState(() => _loading.add(index));
     try {

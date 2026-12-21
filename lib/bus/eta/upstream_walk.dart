@@ -243,9 +243,25 @@ UpstreamTarget _settleTarget({
   required bool expandedStopImminent,
 }) {
   if (expandedIndex <= 0) return target;
-  if (expandedStopImminent) {
+  if (expandedStopIsNearest(
+    previousDistanceKm: previousDistanceKm,
+    expandedDistanceKm: expandedDistanceKm,
+  )) {
     return UpstreamTarget(
       stopIndex: expandedIndex,
+      reachedBound: target.reachedBound,
+    );
+  }
+  if (expandedStopImminent) {
+    // Two neighbouring stops cannot both hold the next bus. With 0.5 km to the
+    // stop above and 1.5 km to this one, the bus is short of the stop above, so
+    // this stop is not the answer even though its own row is a minute out.
+    final bool previousNearer = previousStopIsNearer(
+      previousDistanceKm: previousDistanceKm,
+      expandedDistanceKm: expandedDistanceKm,
+    );
+    return UpstreamTarget(
+      stopIndex: previousNearer ? expandedIndex - 1 : expandedIndex,
       reachedBound: target.reachedBound,
     );
   }

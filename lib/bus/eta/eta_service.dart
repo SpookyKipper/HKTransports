@@ -227,6 +227,14 @@ class EtaService {
     _kmbV3RouteCache.remove(_kmbV3RouteCacheKey(route));
   }
 
+  /// Forgets every proprietary Citybus status, so the next read asks again.
+  ///
+  /// The popup is remembered for [statusCacheTtl] so that one scan reads a stop
+  /// once for the banner and once for the marker. A reload pressed by the user
+  /// has to see the feed, not that memory: without this the button only reset
+  /// the countdown and drew the same rows back.
+  void invalidateCitybusStatuses() => _statusCache.clear();
+
   String _kmbV3RouteCacheKey(RouteEntry route) {
     return '${route.key}|${route.serviceType}|'
         '${route.boundFor(BusCompany.kmb) ?? ''}|$_language';

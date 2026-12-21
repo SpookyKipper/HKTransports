@@ -129,6 +129,24 @@ bool expandedStopIsNearest({
   return expandedDistanceKm < previousDistanceKm;
 }
 
+/// Whether the distance column puts the bus nearer the stop above the expanded
+/// stop than the expanded stop itself.
+///
+/// This is [expandedStopIsNearest] answered the other way, and it is what stops
+/// two neighbouring stops from both being announced as the next one: with 0.5 km
+/// to `N-1` and 1.5 km to `N`, the bus is short of `N-1` and `N` is not its next
+/// stop, whatever that stop's own row says.
+///
+/// Both numbers have to come from one feed, so a missing one leaves the answer
+/// undecided rather than guessed.
+bool previousStopIsNearer({
+  required double? previousDistanceKm,
+  required double? expandedDistanceKm,
+}) {
+  if (previousDistanceKm == null || expandedDistanceKm == null) return false;
+  return expandedDistanceKm > previousDistanceKm;
+}
+
 /// Whether the stop above the expanded stop should hold the bus.
 ///
 /// This is a fallback for a stop whose own row cannot say the bus is coming.

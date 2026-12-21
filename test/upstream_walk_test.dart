@@ -355,6 +355,47 @@ void main() {
       expect(result!.target.stopIndex, 3);
     });
 
+    test('a nearer stop above wins over a row a minute out', () {
+      // 0.5 km to the stop above and 1.5 km here: the bus is short of the stop
+      // above, so this stop is not the next one even though its row is a
+      // minute out. Both stops waving at once is the bug this prevents.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 10)]),
+          1: rows(<DateTime?>[at(12, 12)]),
+          2: rows(<DateTime?>[at(12, 14)]),
+          3: rows(<DateTime?>[at(12, 15)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{
+          2: measured(at(12, 14), 0.5),
+          3: measured(at(12, 15), 1.5),
+        },
+        now: at(12, 14, 30),
+      );
+      expect(result!.target.stopIndex, 2);
+    });
+
+    test('the nearer stop on screen keeps its wave', () {
+      // The same two rows the other way round: 0.5 km here, 1.5 km above, so
+      // this stop is the one the bus is heading for.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 10)]),
+          1: rows(<DateTime?>[at(12, 12)]),
+          2: rows(<DateTime?>[at(12, 14)]),
+          3: rows(<DateTime?>[at(12, 15)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{
+          2: measured(at(12, 14), 1.5),
+          3: measured(at(12, 15), 0.5),
+        },
+        now: at(12, 14, 30),
+      );
+      expect(result!.target.stopIndex, 3);
+    });
+
     test('a row five minutes out leaves the walk to the times', () {
       // The same ladder with the bus further off: nothing here says it has
       // reached this stop's leg yet, so the times still decide.
