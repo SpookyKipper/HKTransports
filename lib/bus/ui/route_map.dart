@@ -360,11 +360,17 @@ class RouteMapState extends State<RouteMap>
     _compassSubscription = null;
   }
 
-  /// Fits [bounds] into the map over [duration].
+  /// Fits [bounds] into the map with [animation].
+  ///
+  /// The animation is a flight rather than an ease on purpose: maplibre 0.3
+  /// fitted bounds through the native bounds update, which zooms out, travels
+  /// and zooms back in, so a jump to a faraway stop read as one movement. A
+  /// plain ease pans at the current zoom, which loses that when the two stops
+  /// are streets apart.
   Future<void> _fitCameraTo(
     GeoBox bounds, {
     required EdgeInsets padding,
-    required Duration duration,
+    required CameraAnimation animation,
   }) async {
     final MapController? controller = _mapController;
     if (controller == null) return;
@@ -376,7 +382,7 @@ class RouteMapState extends State<RouteMap>
           padding: padding,
           bearing: controller.getCamera().bearing,
         ),
-        animation: CameraAnimation.ease(duration: duration),
+        animation: animation,
       );
     } finally {
       _cameraMoveInProgress = false;
@@ -498,7 +504,9 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       bounds,
       padding: const EdgeInsets.all(32),
-      duration: const Duration(milliseconds: 600),
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 600),
+      ),
     );
   }
 
@@ -704,7 +712,9 @@ class RouteMapState extends State<RouteMap>
               _stationFocusSpan,
             ),
       padding: const EdgeInsets.all(32),
-      duration: const Duration(milliseconds: 900),
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 900),
+      ),
     );
     _restartBusTrailForCamera();
     return withBus && bus != null;
@@ -1538,7 +1548,9 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       _boundsForPoints(points),
       padding: const EdgeInsets.all(44),
-      duration: const Duration(milliseconds: 500),
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 500),
+      ),
     );
   }
 
