@@ -57,8 +57,8 @@ void main() {
     expect(kmbEta(0.0).distanceLabel('en'), isNull);
     expect(kmbEta(0.04).distanceLabel('zh'), isNull);
     expect(kmbEta(0.04).distanceLabel('en'), isNull);
-    expect(kmbEta(0.4).distanceLabel('zh'), '距離 0.4 公里');
-    expect(kmbEta(0.4).distanceLabel('en'), '0.4 km away');
+    expect(kmbEta(0.4).distanceLabel('zh'), '0.4 公里');
+    expect(kmbEta(0.4).distanceLabel('en'), '0.4 km');
   });
 
   test('shows whole minutes for an ETA at least one minute away', () {

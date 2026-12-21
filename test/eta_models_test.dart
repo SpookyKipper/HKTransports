@@ -63,8 +63,8 @@ void main() {
 
     expect(eta.status('zh'), '未開出');
     expect(eta.status('en'), 'Not yet departed');
-    expect(eta.distanceLabel('zh'), '距離 1.2 公里');
-    expect(eta.distanceLabel('en'), '1.2 km away');
+    expect(eta.distanceLabel('zh'), '1.2 公里');
+    expect(eta.distanceLabel('en'), '1.2 km');
     expect(eta.isScheduledLike, isTrue);
   });
 

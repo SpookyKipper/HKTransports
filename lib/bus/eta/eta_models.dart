@@ -125,7 +125,9 @@ class BusEta {
     if (value == null) return null;
     if (kmbProprietary && value < 0.05) return null;
     final String distance = value.toStringAsFixed(1);
-    return language == 'en' ? '$distance km away' : '距離 $distance 公里';
+    // The word before the number costs the width of two glyphs in a row that
+    // already carries the clock, the trip type and the company.
+    return language == 'en' ? '$distance km' : '$distance 公里';
   }
 
   String? occupancyLabel(String language) {
