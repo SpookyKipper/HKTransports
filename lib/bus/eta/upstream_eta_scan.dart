@@ -81,26 +81,24 @@ class UpstreamEtaNotice {
 ///
 /// The viewed stop can be the answer itself: the bus then lies between the stop
 /// above and this one, the distance column puts it nearer this stop, or it is
-/// standing here. The banner has something to say there too (see
-/// [UpstreamEtaNotice.stopIndex]), but only while the row's time is still to
-/// come. A row whose time has passed is left to the ETA list, because the banner
-/// could only repeat a bus that is already gone.
+/// rolling up to it. The banner has a wording for that (`準備揚手啦`), so it is
+/// made whenever the viewed stop's own row still waits for its bus
+/// ([etaWaitsForItsBus]). A row with no distance, or one the feed has left
+/// behind, is refused: the banner could only repeat a bus that is not coming.
 UpstreamEtaNotice? upstreamEtaNoticeFrom({
   required int currentIndex,
   required UpstreamTarget target,
   required DateTime? etaAtStop,
   required bool scheduled,
 
-  /// The clock the viewed stop is judged against, so tests can hold it still.
-  DateTime? now,
+  /// Whether the viewed stop's own row still waits for its bus, which is what
+  /// the banner's `準備揚手啦` says.
+  bool viewedStopWaits = false,
 }) {
   final int stopIndex = target.stopIndex;
   final DateTime? eta = etaAtStop;
   if (stopIndex > currentIndex || eta == null) return null;
-  if (stopIndex == currentIndex) {
-    final DateTime clock = now ?? DateTime.now().toUtc();
-    if (!eta.isAfter(clock)) return null;
-  }
+  if (stopIndex == currentIndex && !viewedStopWaits) return null;
   return UpstreamEtaNotice(
     currentIndex: currentIndex,
     stopIndex: stopIndex,
@@ -127,8 +125,8 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
   bool upstreamScan = true,
   UpstreamEtaSample? Function(int index)? readStop,
 
-  /// The clock the viewed stop is judged against, so tests can hold it still.
-  DateTime? now,
+  /// Whether the viewed stop's own row still waits for its bus.
+  bool viewedStopWaits = false,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -163,6 +161,6 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
     target: target,
     etaAtStop: rows[target.stopIndex]?.first,
     scheduled: scheduled,
-    now: now,
+    viewedStopWaits: viewedStopWaits,
   );
 }

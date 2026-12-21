@@ -129,22 +129,60 @@ double? _reachedDistanceKm(
   return etaDistanceKm(row);
 }
 
-/// Whether a stop's own row still waits for its bus: it reports a distance and
-/// a time that has not passed, so it describes a bus on its way to that stop.
+/// How far behind the clock a row may read and still describe a bus that has
+/// not arrived.
 ///
-/// A row whose time has already passed, or one served by another trip, says
-/// nothing about a bus coming here, and a row with no distance cannot place it.
+/// The KMB proprietary feed answers `HH:mm`, so a row the page shows as
+/// `<1 分鐘` carries the minute it was published in. By the time the walk has
+/// run, that minute is up to sixty seconds in the past while the bus is still
+/// short of the stop.
+const Duration imminentRowTolerance = Duration(minutes: 1);
+
+/// Whether a row still waits for its bus at the stop it is announcing: it
+/// reports a distance, so the bus has not reached that stop yet.
+///
+/// The distance is what says the bus is coming, not the clock: a feed with a
+/// minute's resolution hands over a row that is already behind the clock while
+/// the bus is still on its way. A row served by another trip measured its
+/// distance on another road, and a row with no distance cannot place the bus, so
+/// neither says anything about a bus coming here.
+bool etaWaitsForItsBus(BusEta? row, DateTime now) {
+  if (row == null || row.otherServiceBus) return false;
+  final double? distance = etaDistanceKm(row);
+  if (distance == null || distance <= 0) return false;
+  final DateTime? time = row.usableEta;
+  if (time != null && time.isBefore(now.subtract(imminentRowTolerance))) {
+    return false;
+  }
+  return true;
+}
+
+/// [etaWaitsForItsBus] for a stop the walk has already read.
 bool _stopWaitsForItsBus(
   Map<int, List<BusEta>> stopRows,
   int index,
   DateTime now,
 ) {
+  return etaWaitsForItsBus(firstRowWithTime(stopRows[index]), now);
+}
+
+/// How soon the expanded stop's own row has to arrive for that stop to be the
+/// one the bus is heading for, whatever the rows above it agree on.
+///
+/// The feed answers in minutes, so a row that reads `<1 分鐘` can be one minute
+/// either side of the clock.
+const Duration imminentArrival = Duration(minutes: 1);
+
+/// Whether the expanded stop's own row is a bus rolling up to it.
+///
+/// The bus has then already left the stop above, so the leg the times describe
+/// is behind it and the next stop is this one.
+bool _stopIsImminent(Map<int, List<BusEta>> stopRows, int index, DateTime now) {
   final BusEta? row = firstRowWithTime(stopRows[index]);
-  if (row == null || row.otherServiceBus) return false;
-  final DateTime? time = row.usableEta;
-  if (time == null || !time.isAfter(now)) return false;
-  final double? distance = etaDistanceKm(row);
-  return distance != null && distance > 0;
+  if (!etaWaitsForItsBus(row, now)) return false;
+  final DateTime? time = row?.usableEta;
+  if (time == null) return false;
+  return !time.isAfter(now.add(imminentArrival));
 }
 
 /// Whether the feed's own ladder puts a trip the feed has not sent out at the
@@ -181,6 +219,8 @@ bool ladderReachesTheOrigin({
 /// The banner and the marker both read this answer, so they cannot disagree
 /// about the stop the bus is at. Three facts move it, in this order:
 ///
+/// - a row at the expanded stop that is a minute away, with a distance, is that
+///   stop's own bus rolling up to it, so the answer is this stop;
 /// - a trip the feed has not sent out yet, with a ladder that reaches the origin
 ///   and a departure still ahead, leads from the origin (see
 ///   [ladderReachesTheOrigin]);
@@ -200,8 +240,15 @@ UpstreamTarget _settleTarget({
   required double? expandedDistanceKm,
   required double? previousDistanceKm,
   required bool expandedStopWaits,
+  required bool expandedStopImminent,
 }) {
   if (expandedIndex <= 0) return target;
+  if (expandedStopImminent) {
+    return UpstreamTarget(
+      stopIndex: expandedIndex,
+      reachedBound: target.reachedBound,
+    );
+  }
   if (atOrigin) {
     return UpstreamTarget(stopIndex: 0, reachedBound: target.reachedBound);
   }
@@ -320,6 +367,7 @@ UpstreamWalk? walkKmbRoute({
       expandedDistanceKm: expandedDistanceKm,
       previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
       expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
+      expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
     ),
     rows: rows,
     stopRows: stopRows,
@@ -432,6 +480,7 @@ Future<UpstreamWalk?> walkStopByStop({
       expandedDistanceKm: expandedDistanceKm,
       previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
       expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
+      expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
     ),
     rows: rows,
     stopRows: stopRows,

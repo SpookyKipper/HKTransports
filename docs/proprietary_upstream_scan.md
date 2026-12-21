@@ -301,6 +301,15 @@ a stop just served, so that arrival belonged to the bus that had already left,
 and the pin named a stop this bus had passed. The row with a time to come is
 this stop's own bus, and the banner follows it.
 
+A row can do more than keep the pin off. `_stopIsImminent` reads the expanded
+stop's row and asks for a distance plus an arrival within `imminentArrival`, one
+minute. That row is this stop's own bus rolling up to it, so the answer becomes
+`N` however the rows above agree with each other, and the banner says
+`準備揚手啦`. The minute is the feed's own resolution: a row the page shows as
+`<1 分鐘` carries `HH:mm`, so it can be a minute behind the clock while the bus
+is still short of the stop, which is why the clock alone is not the test
+(`etaWaitsForItsBus`).
+
 `pinnedAtPreviousStop` holds the bus at `N-1` when either:
 
 ```text

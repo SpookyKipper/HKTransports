@@ -84,6 +84,27 @@ void main() {
       expect(stopRowsFromRouteEtas(<BusEta>[row(null)]), isNull);
     });
 
+    test('a row that is a minute past still waits for its bus', () {
+      // The KMB proprietary feed answers `HH:mm`, so a row the page shows as
+      // `<1 分鐘` is already behind the clock while the bus is short of the stop.
+      final DateTime now = at(12, 30, 40);
+      expect(etaWaitsForItsBus(row(at(12, 30), distanceKm: 1.4), now), isTrue);
+      expect(etaWaitsForItsBus(row(at(12, 28), distanceKm: 1.4), now), isFalse);
+    });
+
+    test('a row with nothing to place the bus does not wait', () {
+      final DateTime now = at(12, 30);
+      expect(etaWaitsForItsBus(row(at(12, 35)), now), isFalse);
+      expect(etaWaitsForItsBus(row(at(12, 35), distanceKm: 0), now), isFalse);
+      expect(
+        etaWaitsForItsBus(
+          row(at(12, 35), distanceKm: 1.4, otherServiceBus: true),
+          now,
+        ),
+        isFalse,
+      );
+    });
+
     test('the marker reads a notice row through its distance', () {
       final BusEta notice = row(null, distanceKm: 0.4);
       expect(firstRowWithTime(<BusEta>[notice]), same(notice));
@@ -314,6 +335,41 @@ void main() {
       );
       expect(result!.target.stopIndex, 3);
       expect(result.target.pinnedAtPrevious, isFalse);
+    });
+
+    test('a row a minute out makes the expanded stop the answer', () {
+      // Every pair above the stop on screen agrees, so the walk alone names the
+      // origin. The row here is a minute out with 1.2 km left, which is this
+      // stop's own bus rolling up to it, and the banner has to say to wave.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 10)]),
+          1: rows(<DateTime?>[at(12, 12)]),
+          2: rows(<DateTime?>[at(12, 14)]),
+          3: rows(<DateTime?>[at(12, 15)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{3: measured(at(12, 15), 1.2)},
+        now: at(12, 14, 30),
+      );
+      expect(result!.target.stopIndex, 3);
+    });
+
+    test('a row five minutes out leaves the walk to the times', () {
+      // The same ladder with the bus further off: nothing here says it has
+      // reached this stop's leg yet, so the times still decide.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 10)]),
+          1: rows(<DateTime?>[at(12, 12)]),
+          2: rows(<DateTime?>[at(12, 14)]),
+          3: rows(<DateTime?>[at(12, 19)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{3: measured(at(12, 19), 1.2)},
+        now: at(12, 14, 30),
+      );
+      expect(result!.target.stopIndex, 0);
     });
 
     test('a row that has passed cannot keep the bus coming', () {

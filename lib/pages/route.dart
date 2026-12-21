@@ -862,7 +862,9 @@ class _RoutePageState extends State<_RoutePage> {
         target: walk.target,
         etaAtStop: walk.rows[walk.target.stopIndex]?.first,
         scheduled: current?.isScheduledLike ?? false,
-        now: DateTime.now().toUtc(),
+        // A row that still reports a distance at this stop is a bus on its way
+        // here, so the banner has the wording for it.
+        viewedStopWaits: etaWaitsForItsBus(current, DateTime.now().toUtc()),
       ),
     );
   }
