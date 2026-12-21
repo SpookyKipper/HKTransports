@@ -54,6 +54,7 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 
 - Times decide which stop the bus is heading for; distances confirm a stop it has reached, and decide the next stop when they put the bus nearer it.
 - A positive distance proves nothing — the feeds keep it at stops already passed. Only `0 km` / arrived / leaving counts.
+- A stop whose own row is still to come has not been reached, whatever its distance reads. The column can describe another bus than the row being announced (`290A` 特別班: 7.0 km at a stop 26 minutes away, and a decreasing ladder above it, while the bus was eight stops further on). The times win; the walk stops at that stop and nothing above it counts as reached.
 - Pin the bus at the previous stop when that stop reports arrived, or when the remaining distance is shorter than the road between the two stops (`g(N, N-1) < d(N)`).
 - The expanded stop `N` is the next stop when it reads the lower distance of the two (`d(N) < d(N-1)`). Nothing is pinned back then: the banner names `N` and the marker follows, because the column puts the bus closer to `N` than to the stop above it.
 - `未開出` / `預定班次` is not proof on its own (a bus with a broken position reports the timetable too). Trace the ETA back to the origin and confirm it there: a row at every stop on the way, times never going backwards towards the origin, and the origin's departure not yet passed. Only then is the first stop the answer, named as departing with its own time, with the dot there.

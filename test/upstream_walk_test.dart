@@ -202,6 +202,33 @@ void main() {
       expect(held.target.pinnedAtPrevious, isTrue);
     });
 
+    test('a stop still waiting for its bus has not been reached', () {
+      // KMB 290A 特別班, stop 4 秀茂坪商場 at 14:55. The row the list follows is
+      // the 15:16 departure, which is still at the origin, so every stop on the
+      // way is ahead of the clock. The proprietary column read 7.0 km there and
+      // 6.7, 6.5, 6.3 km above, the shape of a passed stop, because it belonged
+      // to the bus at 利恒樓 eight stops on. The reached bound used to pull the
+      // answer one stop past 秀明樓, the stop the ladder still had to reach.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: <BusEta>[row(null)],
+          1: rows(<DateTime?>[at(15, 16, 44), at(15, 35, 47)]),
+          2: rows(<DateTime?>[at(15, 17, 51), at(15, 36, 54)]),
+          3: rows(<DateTime?>[at(15, 19, 7), at(15, 38, 9)]),
+        },
+        expanded: 3,
+        now: at(14, 55),
+        proprietary: <int, List<BusEta>>{
+          0: <BusEta>[row(null)],
+          1: measured(at(15, 17, 18), 6.253),
+          2: measured(at(15, 18, 25), 6.482),
+          3: measured(at(15, 19, 42), 6.734),
+        },
+      );
+      expect(result!.target.reachedBound, -1);
+      expect(result.target.stopIndex, 1);
+    });
+
     test('the marker reads the row that carries the distance', () {
       final UpstreamWalk? result = walk(
         <int, List<BusEta>>{
@@ -475,6 +502,24 @@ void main() {
       }, expanded: 3);
       expect(result!.target.stopIndex, 1);
       expect(result.target.reachedBound, -1);
+    });
+
+    test('a stop still waiting for its bus has not been reached', () async {
+      // The same shape as the route-wide walk: distances that fall towards the
+      // origin, but a row at each stop that is still ahead of the clock, so the
+      // column belongs to another bus and proves nothing.
+      final UpstreamWalk? result = await walk(
+        <int, List<BusEta>>{
+          1: measured(at(15, 17, 18), 6.253),
+          2: measured(at(15, 18, 25), 6.482),
+          3: measured(at(15, 19, 42), 6.734),
+        },
+        expanded: 3,
+        readDistances: true,
+        now: at(14, 55),
+      );
+      expect(result!.target.reachedBound, -1);
+      expect(result.target.stopIndex, 1);
     });
 
     test('the stop above holds the bus when it reports an arrival', () async {

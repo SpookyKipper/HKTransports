@@ -168,6 +168,33 @@ how far the bus still has to go, and the same `furthestReachedStop` turns that
 column into the stops it has certainly passed. Without the proprietary feed
 there is no distance at all, so the walk is times only.
 
+### A stop still waiting for its bus
+
+The column can describe a different bus than the row the app is announcing, so
+its distances cannot be read on their own. A stop whose own row is still ahead
+of the clock has not been served, and `_reachedDistanceKm` returns nothing for
+it: the walk stops there and no stop above it counts as reached.
+
+Live KMB `290A` 特別班, stop 4 `秀茂坪商場` at 14:55:
+
+| Stop | Row the app follows | Proprietary distance |
+|---|---|---|
+| 1 `上秀茂坪總站` | no departure published | none |
+| 2 `秀茂坪邨秀明樓` | 15:16 | 6.253 km |
+| 3 `秀茂坪邨秀富樓` | 15:18 | 6.482 km |
+| 4 `秀茂坪商場` | 15:19 | 6.734 km |
+
+The 15:16 departure was the trip being announced: it had not left the origin,
+and the ladder above the expanded stop was still to come. The distances fall
+towards the origin, which is the shape of a stop the bus has passed, but they
+belonged to the bus eight stops further on at `利恒樓`, which read `0 km` there.
+Read on its own the column claimed stops 2 and 3 reached and pulled the banner
+one stop past `秀明樓`; the times name `秀明樓` and that is the answer.
+
+The same stop reads `0 km` while its row is ahead only when the position has
+dropped out, which is what the traceback in
+[A trip that has not left](#a-trip-that-has-not-left) is for.
+
 ### When there is nothing to scan with
 
 There is one fallback and it belongs to the marker: with no row to place it, or

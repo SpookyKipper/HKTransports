@@ -102,6 +102,31 @@ BusEta? firstDepartureRow(List<BusEta>? etas) {
 double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
     etaDistanceKm(firstRowWithTime(stopRows[index]));
 
+/// The distance that may prove a stop reached, or null when that stop's own row
+/// is still to come.
+///
+/// The column cannot put the bus past a stop that is still waiting for it. A
+/// stop whose row reads a time ahead of the clock has not been served, whatever
+/// its distance says, so the walk stops there and nothing above it counts as
+/// reached.
+///
+/// KMB 290A 特別班 at 秀茂坪商場: the expanded stop read 7.0 km while its own
+/// row was 26 minutes away, and the stops above read 6.7, 6.5 and 6.3 km, which
+/// is the shape of a bus that has passed them. The bus was at 利恒樓, eight
+/// stops on, and the 15:16 departure the ladder still had to reach 秀明樓 was
+/// the trip being announced. Without this the reached bound pulled the banner
+/// one stop past 秀明樓.
+double? _reachedDistanceKm(
+  Map<int, List<BusEta>> stopRows,
+  int index,
+  DateTime now,
+) {
+  final BusEta? row = firstRowWithTime(stopRows[index]);
+  final DateTime? time = row?.usableEta;
+  if (time != null && time.isAfter(now)) return null;
+  return etaDistanceKm(row);
+}
+
 /// Whether the feed's own ladder puts a trip the feed has not sent out at the
 /// origin.
 ///
@@ -224,15 +249,17 @@ UpstreamWalk? walkKmbRoute({
   stopRows[expandedIndex] =
       proprietaryRouteEtas?[expandedIndex] ?? expandedRows;
 
+  final DateTime clock = now ?? DateTime.now().toUtc();
+
   // The proprietary column reports a distance to every stop, so walking it
   // upward proves the stops the bus has already passed. A positive distance on
-  // its own proves nothing.
+  // its own proves nothing, and neither does one at a stop that is still
+  // waiting for its bus.
   final int reached = proprietaryRouteEtas == null
       ? -1
       : furthestReachedStop(
           expandedIndex: expandedIndex,
-          distanceAt: (int index) =>
-              etaDistanceKm(firstRowWithTime(proprietaryRouteEtas[index])),
+          distanceAt: (int index) => _reachedDistanceKm(stopRows, index, clock),
         );
 
   // Every stop's distance is read the way the marker reads it, so the pin
@@ -247,7 +274,7 @@ UpstreamWalk? walkKmbRoute({
       ladderReachesTheOrigin(
         rows: rows,
         expandedIndex: expandedIndex,
-        now: now ?? DateTime.now().toUtc(),
+        now: clock,
       );
 
   final UpstreamTarget resolved = resolveUpstreamTarget(
@@ -338,12 +365,14 @@ Future<UpstreamWalk?> walkStopByStop({
     below = index;
   }
 
+  final DateTime clock = now ?? DateTime.now().toUtc();
+
   final bool atOrigin =
       notDeparted &&
       ladderReachesTheOrigin(
         rows: rows,
         expandedIndex: expandedIndex,
-        now: now ?? DateTime.now().toUtc(),
+        now: clock,
       );
 
   // Distances only exist where a proprietary feed reports them, so without one
@@ -351,8 +380,7 @@ Future<UpstreamWalk?> walkStopByStop({
   final int reached = readDistances
       ? furthestReachedStop(
           expandedIndex: expandedIndex,
-          distanceAt: (int index) =>
-              etaDistanceKm(firstRowWithTime(stopRows[index])),
+          distanceAt: (int index) => _reachedDistanceKm(stopRows, index, clock),
         )
       : -1;
 
