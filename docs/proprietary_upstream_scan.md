@@ -323,6 +323,24 @@ either side leaves the comparison undecided.
 The pin needs `g`, so a route without waypoints can only pin on an arrival. It
 reads the stop above, so it only exists while upstream scanning is on.
 
+## The banner at the viewed stop
+
+`N` can be the answer itself: the rows disagree on the leg between `N-1` and
+`N`, the distance column puts the bus nearer `N`, or the bus has already
+reached `N-1`. The banner has something to say there as well, and
+`_UpstreamEtaBanner` carries the wording for it (`準備揚手啦`,
+`Get ready to wave!`; the rail and ferry versions replace it).
+
+`upstreamEtaNoticeFrom` therefore only refuses a stop *below* `N`. It refuses
+the viewed stop when that stop is no longer waiting for the bus: its row reports
+the bus standing there (`viewedStopArrived`), or its time is not after the
+clock. The ETA row underneath says both of those already, and the banner would
+only repeat it.
+
+Making this a `>=` comparison is what removed the banner on live data: KMB 290A
+at 將軍澳廣場 with a bus six minutes out resolved to the viewed stop, the notice
+was thrown away, and nothing was drawn above the rows.
+
 ## Stale first row
 
 `_normalise` sorts and de-duplicates every fetched list once, by usable time.

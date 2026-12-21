@@ -862,6 +862,10 @@ class _RoutePageState extends State<_RoutePage> {
         target: walk.target,
         etaAtStop: walk.rows[walk.target.stopIndex]?.first,
         scheduled: current?.isScheduledLike ?? false,
+        // The resolved stop can be this one, and the banner then has to know
+        // whether this stop is still waiting for that bus.
+        viewedStopArrived: current != null && _isAtStop(current),
+        now: DateTime.now().toUtc(),
       ),
     );
   }

@@ -32,6 +32,7 @@ void main() {
       currentIndex: current,
       stopCount: stops,
       scheduled: true,
+      now: now,
       currentRows: StopEtaRows(
         first: minutesFromNow(30),
         second: minutesFromNow(60),
@@ -56,6 +57,7 @@ void main() {
       currentIndex: current,
       stopCount: stops,
       scheduled: false,
+      now: now,
       currentRows: StopEtaRows(
         first: minutesFromNow(30),
         second: minutesFromNow(60),
@@ -81,6 +83,7 @@ void main() {
       currentIndex: current,
       stopCount: stops,
       scheduled: false,
+      now: now,
       currentRows: StopEtaRows(
         first: minutesFromNow(20),
         second: minutesFromNow(40),
@@ -101,6 +104,7 @@ void main() {
       currentIndex: current,
       stopCount: stops,
       scheduled: false,
+      now: now,
       currentRows: StopEtaRows(
         first: minutesFromNow(20),
         second: minutesFromNow(40),
@@ -118,6 +122,7 @@ void main() {
       currentIndex: current,
       stopCount: stops,
       scheduled: false,
+      now: now,
       currentRows: StopEtaRows(
         first: minutesFromNow(20),
         second: minutesFromNow(40),
@@ -131,8 +136,63 @@ void main() {
         sample(6, 12, 32),
       ],
     );
-    // The bus has reached 7, so 7 cannot be its next stop and no upstream
-    // notice should point at or above it.
+    // The bus has reached 7, so 7 cannot be its next stop: the viewed stop is,
+    // and the banner says to get ready there rather than pointing at 7.
+    expect(notice, isNotNull);
+    expect(notice!.stopIndex, current);
+    expect(notice.remainingStops, 0);
+  });
+
+  test('the viewed stop is announced while its bus is still coming', () {
+    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
+      currentIndex: current,
+      stopCount: stops,
+      scheduled: false,
+      now: now,
+      currentRows: StopEtaRows(
+        first: minutesFromNow(6),
+        second: minutesFromNow(36),
+      ),
+      // 7 is later than 8, so the rows move backwards: the bus is on the leg
+      // between the two stops and is heading for the viewed stop itself.
+      upstream: <UpstreamEtaSample>[sample(7, 30, 60)],
+    );
+    // KMB 290A 將軍澳廣場 lost its banner here: the walk named the viewed stop
+    // and the notice was thrown away, so a bus 6 minutes out said nothing.
+    expect(notice, isNotNull);
+    expect(notice!.stopIndex, current);
+    expect(notice.eta, minutesFromNow(6));
+  });
+
+  test('a viewed stop whose bus has come and gone says nothing', () {
+    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
+      currentIndex: current,
+      stopCount: stops,
+      scheduled: false,
+      now: now,
+      viewedStopArrived: true,
+      currentRows: StopEtaRows(
+        first: minutesFromNow(6),
+        second: minutesFromNow(36),
+      ),
+      upstream: <UpstreamEtaSample>[sample(7, 30, 60)],
+    );
+    // The row below already says arrived, so the banner would repeat it.
+    expect(notice, isNull);
+  });
+
+  test('a viewed stop whose row has passed says nothing', () {
+    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
+      currentIndex: current,
+      stopCount: stops,
+      scheduled: false,
+      now: now,
+      currentRows: StopEtaRows(
+        first: minutesFromNow(-2),
+        second: minutesFromNow(28),
+      ),
+      upstream: <UpstreamEtaSample>[sample(7, 20, 50)],
+    );
     expect(notice, isNull);
   });
 }

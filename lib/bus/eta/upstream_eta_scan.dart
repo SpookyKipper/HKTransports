@@ -77,17 +77,34 @@ class UpstreamEtaNotice {
 ///
 /// The notice and the marker share one answer: [target] comes from
 /// [resolveUpstreamTarget], so the banner can never point at a different stop
-/// than the one the marker uses. Returns null when the resolved stop is the
-/// viewed stop itself, because there is nothing upstream to announce.
+/// than the one the marker uses.
+///
+/// The viewed stop can be the answer itself: the bus then lies between the stop
+/// above and this one, or the distance column puts it nearer this stop. The
+/// banner has something to say there too (see [UpstreamEtaNotice.stopIndex]),
+/// but only while this stop is still waiting for that bus. A row that has
+/// already passed, or that reports the bus standing at the stop, is left to the
+/// ETA list, because the banner would only repeat what the row below says.
 UpstreamEtaNotice? upstreamEtaNoticeFrom({
   required int currentIndex,
   required UpstreamTarget target,
   required DateTime? etaAtStop,
   required bool scheduled,
+
+  /// Whether the row the page follows at the viewed stop reports the bus
+  /// standing there.
+  bool viewedStopArrived = false,
+
+  /// The clock the viewed stop is judged against, so tests can hold it still.
+  DateTime? now,
 }) {
   final int stopIndex = target.stopIndex;
   final DateTime? eta = etaAtStop;
-  if (stopIndex >= currentIndex || eta == null) return null;
+  if (stopIndex > currentIndex || eta == null) return null;
+  if (stopIndex == currentIndex) {
+    final DateTime clock = now ?? DateTime.now().toUtc();
+    if (viewedStopArrived || !eta.isAfter(clock)) return null;
+  }
   return UpstreamEtaNotice(
     currentIndex: currentIndex,
     stopIndex: stopIndex,
@@ -113,6 +130,12 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
   /// The upstream scan toggle. When off nothing is read and no notice is made.
   bool upstreamScan = true,
   UpstreamEtaSample? Function(int index)? readStop,
+
+  /// Whether the viewed stop's own row reports the bus standing there.
+  bool viewedStopArrived = false,
+
+  /// The clock the viewed stop is judged against, so tests can hold it still.
+  DateTime? now,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -147,5 +170,7 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
     target: target,
     etaAtStop: rows[target.stopIndex]?.first,
     scheduled: scheduled,
+    viewedStopArrived: viewedStopArrived,
+    now: now,
   );
 }
