@@ -248,6 +248,7 @@ void main() {
           gapMeters: 300,
           expandedDistanceKm: 1.0,
           previousDistanceKm: 0.05,
+          expandedStopWaits: false,
         ),
         isTrue,
       );
@@ -262,6 +263,7 @@ void main() {
           gapMeters: 300,
           expandedDistanceKm: 0.05,
           previousDistanceKm: 0.02,
+          expandedStopWaits: false,
         ),
         isTrue,
       );
@@ -274,6 +276,7 @@ void main() {
           gapMeters: 300,
           expandedDistanceKm: 0.9,
           previousDistanceKm: null,
+          expandedStopWaits: false,
         ),
         isFalse,
       );
@@ -286,6 +289,7 @@ void main() {
           gapMeters: null,
           expandedDistanceKm: 0.05,
           previousDistanceKm: 0.9,
+          expandedStopWaits: false,
         ),
         isFalse,
       );
@@ -295,6 +299,7 @@ void main() {
           gapMeters: null,
           expandedDistanceKm: 0.9,
           previousDistanceKm: null,
+          expandedStopWaits: false,
         ),
         isTrue,
       );
@@ -310,6 +315,23 @@ void main() {
           gapMeters: 300,
           expandedDistanceKm: 0.05,
           previousDistanceKm: 0.9,
+          expandedStopWaits: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('a stop whose own row still waits is not pinned back', () {
+      // KMB 290A: 銀澳路·新寶城 read `5 分鐘 · 1.4 公里` while 將軍澳廣場, the
+      // stop above, still reported its own earlier bus arrived. A row with a
+      // distance and a time to come is this stop's bus coming.
+      expect(
+        pinnedAtPreviousStop(
+          previousArrived: true,
+          gapMeters: 300,
+          expandedDistanceKm: 1.4,
+          previousDistanceKm: 0.0,
+          expandedStopWaits: true,
         ),
         isFalse,
       );

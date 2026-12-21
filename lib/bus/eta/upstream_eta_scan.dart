@@ -80,20 +80,16 @@ class UpstreamEtaNotice {
 /// than the one the marker uses.
 ///
 /// The viewed stop can be the answer itself: the bus then lies between the stop
-/// above and this one, or the distance column puts it nearer this stop. The
-/// banner has something to say there too (see [UpstreamEtaNotice.stopIndex]),
-/// but only while this stop is still waiting for that bus. A row that has
-/// already passed, or that reports the bus standing at the stop, is left to the
-/// ETA list, because the banner would only repeat what the row below says.
+/// above and this one, the distance column puts it nearer this stop, or it is
+/// standing here. The banner has something to say there too (see
+/// [UpstreamEtaNotice.stopIndex]), but only while the row's time is still to
+/// come. A row whose time has passed is left to the ETA list, because the banner
+/// could only repeat a bus that is already gone.
 UpstreamEtaNotice? upstreamEtaNoticeFrom({
   required int currentIndex,
   required UpstreamTarget target,
   required DateTime? etaAtStop,
   required bool scheduled,
-
-  /// Whether the row the page follows at the viewed stop reports the bus
-  /// standing there.
-  bool viewedStopArrived = false,
 
   /// The clock the viewed stop is judged against, so tests can hold it still.
   DateTime? now,
@@ -103,7 +99,7 @@ UpstreamEtaNotice? upstreamEtaNoticeFrom({
   if (stopIndex > currentIndex || eta == null) return null;
   if (stopIndex == currentIndex) {
     final DateTime clock = now ?? DateTime.now().toUtc();
-    if (viewedStopArrived || !eta.isAfter(clock)) return null;
+    if (!eta.isAfter(clock)) return null;
   }
   return UpstreamEtaNotice(
     currentIndex: currentIndex,
@@ -130,9 +126,6 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
   /// The upstream scan toggle. When off nothing is read and no notice is made.
   bool upstreamScan = true,
   UpstreamEtaSample? Function(int index)? readStop,
-
-  /// Whether the viewed stop's own row reports the bus standing there.
-  bool viewedStopArrived = false,
 
   /// The clock the viewed stop is judged against, so tests can hold it still.
   DateTime? now,
@@ -170,7 +163,6 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
     target: target,
     etaAtStop: rows[target.stopIndex]?.first,
     scheduled: scheduled,
-    viewedStopArrived: viewedStopArrived,
     now: now,
   );
 }

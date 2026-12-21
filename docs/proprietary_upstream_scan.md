@@ -289,6 +289,18 @@ KMB's route-wide response already holds every stop.
 
 ## Previous-stop pin
 
+The pin is a fallback for a stop whose own row cannot say the bus is coming.
+`_stopWaitsForItsBus` reads that row: a distance and a time that has not passed
+means the bus is on its way to `N`, so `pinnedAtPreviousStop` returns false
+whatever the stop above reports. A row already past, a row with no distance, and
+a row served by another trip do not count, and the pin may hold the bus above.
+
+KMB 290A at 銀澳路·新寶城 read `16:21 · 5 分鐘 · 1.4 公里` while 將軍澳廣場, the
+stop above, still reported its own earlier bus arrived. The feeds keep a row at
+a stop just served, so that arrival belonged to the bus that had already left,
+and the pin named a stop this bus had passed. The row with a time to come is
+this stop's own bus, and the banner follows it.
+
 `pinnedAtPreviousStop` holds the bus at `N-1` when either:
 
 ```text
@@ -331,15 +343,15 @@ reached `N-1`. The banner has something to say there as well, and
 `_UpstreamEtaBanner` carries the wording for it (`準備揚手啦`,
 `Get ready to wave!`; the rail and ferry versions replace it).
 
-`upstreamEtaNoticeFrom` therefore only refuses a stop *below* `N`. It refuses
-the viewed stop when that stop is no longer waiting for the bus: its row reports
-the bus standing there (`viewedStopArrived`), or its time is not after the
-clock. The ETA row underneath says both of those already, and the banner would
-only repeat it.
+`upstreamEtaNoticeFrom` therefore only refuses a stop *below* `N`. A row whose
+time has already passed is refused too, because the banner could only repeat a
+bus that is gone; a row still to come keeps its banner, including one that
+reports the bus standing at the stop, where `準備揚手啦` is exactly right.
 
 Making this a `>=` comparison is what removed the banner on live data: KMB 290A
 at 將軍澳廣場 with a bus six minutes out resolved to the viewed stop, the notice
-was thrown away, and nothing was drawn above the rows.
+was thrown away, and nothing was drawn above the rows. Suppressing it again on
+an arrival took the banner off a stop whose bus was standing there.
 
 ## Stale first row
 

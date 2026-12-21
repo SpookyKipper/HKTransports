@@ -164,23 +164,6 @@ void main() {
     expect(notice.eta, minutesFromNow(6));
   });
 
-  test('a viewed stop whose bus has come and gone says nothing', () {
-    final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
-      currentIndex: current,
-      stopCount: stops,
-      scheduled: false,
-      now: now,
-      viewedStopArrived: true,
-      currentRows: StopEtaRows(
-        first: minutesFromNow(6),
-        second: minutesFromNow(36),
-      ),
-      upstream: <UpstreamEtaSample>[sample(7, 30, 60)],
-    );
-    // The row below already says arrived, so the banner would repeat it.
-    expect(notice, isNull);
-  });
-
   test('a viewed stop whose row has passed says nothing', () {
     final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
       currentIndex: current,

@@ -131,11 +131,19 @@ bool expandedStopIsNearest({
 
 /// Whether the stop above the expanded stop should hold the bus.
 ///
-/// The expanded stop's own distance can be misleading: it can still read a
-/// kilometre while the stop just above reports the bus arrived there. The bus
-/// is then at the stop above, not on its way to the expanded stop. The same
-/// holds when the distance left to the expanded stop is shorter than the road
-/// between the two stops, because the bus cannot cover that road instantly.
+/// This is a fallback for a stop whose own row cannot say the bus is coming.
+/// When that row still waits for its bus (see [expandedStopWaits]), the bus is
+/// on its way here and no distance at the stop above moves the answer back: the
+/// feed keeps a positive distance at stops already served, so the stop above
+/// reporting arrived is usually an earlier bus, not this one. KMB 290A at
+/// 銀澳路·新寶城: the row read `16:21 · 5 分鐘 · 1.4 公里` while 將軍澳廣場, the
+/// stop above, still reported its own earlier bus arrived, and the pin named a
+/// stop this bus had already left.
+///
+/// With nothing to say the bus is coming, the stop above holds it when that
+/// stop reports arrived, or when the distance left to the expanded stop is
+/// shorter than the road between the two stops, because the bus cannot cover
+/// that road instantly.
 ///
 /// Neither applies while the expanded stop is the nearer of the two (see
 /// [expandedStopIsNearest]): the column then puts the bus closer to this stop
@@ -149,7 +157,9 @@ bool pinnedAtPreviousStop({
   required double? gapMeters,
   required double? expandedDistanceKm,
   required double? previousDistanceKm,
+  required bool expandedStopWaits,
 }) {
+  if (expandedStopWaits) return false;
   if (previousArrived) return true;
   if (expandedStopIsNearest(
     previousDistanceKm: previousDistanceKm,

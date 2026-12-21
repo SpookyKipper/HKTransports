@@ -129,6 +129,24 @@ double? _reachedDistanceKm(
   return etaDistanceKm(row);
 }
 
+/// Whether a stop's own row still waits for its bus: it reports a distance and
+/// a time that has not passed, so it describes a bus on its way to that stop.
+///
+/// A row whose time has already passed, or one served by another trip, says
+/// nothing about a bus coming here, and a row with no distance cannot place it.
+bool _stopWaitsForItsBus(
+  Map<int, List<BusEta>> stopRows,
+  int index,
+  DateTime now,
+) {
+  final BusEta? row = firstRowWithTime(stopRows[index]);
+  if (row == null || row.otherServiceBus) return false;
+  final DateTime? time = row.usableEta;
+  if (time == null || !time.isAfter(now)) return false;
+  final double? distance = etaDistanceKm(row);
+  return distance != null && distance > 0;
+}
+
 /// Whether the feed's own ladder puts a trip the feed has not sent out at the
 /// origin.
 ///
@@ -170,6 +188,9 @@ bool ladderReachesTheOrigin({
 ///   stop the one it is heading for, because the column puts the bus nearer it;
 /// - otherwise the stop above holds the bus when it reports arrived, or when
 ///   the road to the expanded stop is longer than the distance left to it.
+///
+/// [expandedStopWaits] is the expanded stop's own row saying a bus is coming;
+/// it keeps the stop above from moving the answer back.
 UpstreamTarget _settleTarget({
   required UpstreamTarget target,
   required int expandedIndex,
@@ -178,6 +199,7 @@ UpstreamTarget _settleTarget({
   required double? previousGapMeters,
   required double? expandedDistanceKm,
   required double? previousDistanceKm,
+  required bool expandedStopWaits,
 }) {
   if (expandedIndex <= 0) return target;
   if (atOrigin) {
@@ -197,6 +219,7 @@ UpstreamTarget _settleTarget({
     gapMeters: previousGapMeters,
     expandedDistanceKm: expandedDistanceKm,
     previousDistanceKm: previousDistanceKm,
+    expandedStopWaits: expandedStopWaits,
   );
   if (!pinned) return target;
   return UpstreamTarget(
@@ -296,6 +319,7 @@ UpstreamWalk? walkKmbRoute({
       previousGapMeters: previousGapMeters,
       expandedDistanceKm: expandedDistanceKm,
       previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
+      expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
     ),
     rows: rows,
     stopRows: stopRows,
@@ -407,6 +431,7 @@ Future<UpstreamWalk?> walkStopByStop({
       previousGapMeters: previousGapMeters,
       expandedDistanceKm: expandedDistanceKm,
       previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
+      expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
     ),
     rows: rows,
     stopRows: stopRows,

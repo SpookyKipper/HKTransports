@@ -293,6 +293,51 @@ void main() {
       expect(result.target.pinnedAtPrevious, isTrue);
     });
 
+    test('the expanded stop keeps the bus when its own row waits', () {
+      // KMB 290A at 銀澳路·新寶城: the bus was 5 minutes and 1.4 km out while
+      // 將軍澳廣場, the stop above, still reported its own earlier bus there.
+      // The pin named the stop the bus had already left.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 1), at(12, 20)]),
+          1: rows(<DateTime?>[at(12, 3), at(12, 22)]),
+          2: rows(<DateTime?>[at(12, 5), at(12, 24)]),
+          3: rows(<DateTime?>[at(12, 9), at(12, 30)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{
+          2: measured(at(12, 5), 0.0),
+          3: measured(at(12, 9), 1.4),
+        },
+        previousArrived: true,
+        now: at(12, 4),
+      );
+      expect(result!.target.stopIndex, 3);
+      expect(result.target.pinnedAtPrevious, isFalse);
+    });
+
+    test('a row that has passed cannot keep the bus coming', () {
+      // The same shape, but the expanded stop's row is five minutes old, so it
+      // says nothing about a bus on its way and the stop above still holds it.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 1)]),
+          1: rows(<DateTime?>[at(12, 2)]),
+          2: rows(<DateTime?>[at(12, 3)]),
+          3: rows(<DateTime?>[at(12, 3)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{
+          2: measured(at(12, 3), 0.5),
+          3: measured(at(12, 3), 0.5),
+        },
+        previousArrived: true,
+        now: at(12, 10),
+      );
+      expect(result!.target.stopIndex, 2);
+      expect(result.target.pinnedAtPrevious, isTrue);
+    });
+
     test('the toggle off starts no walk', () {
       final UpstreamWalk? result = walk(
         <int, List<BusEta>>{
