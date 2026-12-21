@@ -195,6 +195,16 @@ class _ParsedName {
 }
 
 final RegExp _stationCodePattern = RegExp(r'\s*\(([A-Z]{2}\d{3}[a-z]?)\)\s*$');
+
+/// The code an operator prints at the end of a stop's own name, e.g. `TK915`
+/// in `CHOI MING BUS TERMINUS (TK915)`.
+///
+/// The bundled names carry no code, so a caller that has a name from the
+/// operator's own feed reads the code out of it with this one rule rather than
+/// with a second pattern of its own.
+String? stopCodeInName(String name) =>
+    _stationCodePattern.firstMatch(name)?.group(1);
+
 final RegExp _kmbStopIdPattern = RegExp(r'^[0-9A-Fa-f]{16}$');
 final RegExp _platformCodePattern = RegExp(r'\s*\(([A-Z]\d{1,2})\)\s*$');
 final RegExp _alightingOnlyPattern = RegExp(

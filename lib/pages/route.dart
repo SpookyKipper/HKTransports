@@ -19,6 +19,7 @@ import 'package:hktransports/bus/eta/upstream_eta_scan.dart';
 import 'package:hktransports/bus/eta/upstream_walk.dart';
 import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/citybus_retry.dart';
+import 'package:hktransports/bus/kmb/kmb_stop_codes.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
 import 'package:hktransports/bus/nlb/nlb_timetable_service.dart';
@@ -122,6 +123,12 @@ class _RoutePageState extends State<_RoutePage> {
   bool _autoFocusAttempted = false;
   bool _userSelectedStation = false;
   int _citybusShortRetries = 0;
+
+  /// Stop position -> the code KMB prints for it. Empty until KMB answers, and
+  /// kept empty for a route whose codes the reader has not enabled.
+  Map<int, String> _kmbStopCodes = const <int, String>{};
+
+  bool _kmbStopCodesEnabled = false;
   bool _disposed = false;
 
   @override
@@ -143,6 +150,7 @@ class _RoutePageState extends State<_RoutePage> {
     );
     _statusSubscription = _etaService.statusUpdates.listen(_onStatusUpdate);
     _prefetchNlbPage(settings);
+    _loadKmbStopCodes();
     final int initialIndex = widget.route.primaryStops.indexOf(
       widget.initialStopId ?? '',
     );
@@ -160,6 +168,25 @@ class _RoutePageState extends State<_RoutePage> {
         _autoFocusNearestStation();
       });
     }
+  }
+
+  /// Asks KMB for the codes it prints beside this route's stops.
+  ///
+  /// The codes belong to KMB's own route data, so the toggle that turns that
+  /// data on owns them too: with it off the app shows no code rather than
+  /// reaching for a feed the reader has switched away from.
+  void _loadKmbStopCodes() {
+    final bool enabled = _settings.isProprietaryEnabled(
+      ProprietaryEndpoint.kmbRouteDatabase,
+    );
+    _kmbStopCodesEnabled = enabled;
+    if (!enabled || !widget.route.companies.contains(BusCompany.kmb)) return;
+    unawaited(
+      KmbStopCodes.fetch(widget.route).then((Map<int, String> codes) {
+        if (!mounted || _disposed || codes.isEmpty) return;
+        setState(() => _kmbStopCodes = codes);
+      }),
+    );
   }
 
   void _autoFocusNearestStation() {
@@ -252,6 +279,11 @@ class _RoutePageState extends State<_RoutePage> {
   void _onSettingsChanged() {
     if (!mounted || _disposed) return;
     unawaited(_resolveMapBusTarget());
+    if (_settings.isProprietaryEnabled(ProprietaryEndpoint.kmbRouteDatabase) !=
+        _kmbStopCodesEnabled) {
+      setState(() => _kmbStopCodes = const <int, String>{});
+      _loadKmbStopCodes();
+    }
     final bool enabled = _settings.upstreamEtaScan;
     if (enabled == _upstreamEtaEnabled) return;
     _upstreamEtaEnabled = enabled;
@@ -1325,7 +1357,9 @@ class _RoutePageState extends State<_RoutePage> {
     final String? holidayFare = route.fareAt(index, holiday: true);
     final String? fare = holiday ? holidayFare : weekdayFare;
     final String? normalFare = weekdayFare;
-    final String? code = stop?.stationCode;
+    // KMB prints the code on the pole but not in the bundled data, so the
+    // feed's answer wins over anything the name carried.
+    final String? code = _kmbStopCodes[index] ?? stop?.stationCode;
     final String? platform = stop?.platformCode;
     final bool isTerminus = index == stopIds.length - 1;
     final bool kmbAlightingOnly =
@@ -1596,6 +1630,7 @@ class _RoutePageState extends State<_RoutePage> {
           route: route,
           stopId: stopId,
           stopIndex: stopIndex,
+          stopCode: _kmbStopCodes[stopIndex],
         );
       },
     );
@@ -2120,11 +2155,15 @@ class _StopInfoSheet extends StatelessWidget {
     required this.route,
     required this.stopId,
     required this.stopIndex,
+    this.stopCode,
   });
 
   final RouteEntry route;
   final String stopId;
   final int stopIndex;
+
+  /// The code the operator prints for this stop, when the app has it.
+  final String? stopCode;
 
   @override
   Widget build(BuildContext context) {
@@ -2136,6 +2175,7 @@ class _StopInfoSheet extends StatelessWidget {
         ? const []
         : repository.physicalStopIds(company, stopId);
     final String? citybusStopId = _citybusStopId(route, stopId, stopIndex);
+    final String? code = stopCode ?? stop?.stationCode;
     final List<RouteStopRef> routes = [];
     final Set<String> seenRoutes = {};
     for (final String physicalId in physicalIds) {
@@ -2153,8 +2193,7 @@ class _StopInfoSheet extends StatelessWidget {
             title: Text(stop?.displayName(settings.language) ?? stopId),
             subtitle: Text(
               [
-                if (stop?.stationCode != null)
-                  '${settings.text('站碼', 'Code')} ${stop!.stationCode}',
+                if (code != null) '${settings.text('站碼', 'Code')} $code',
                 if (stop?.platformCode != null)
                   '${settings.text('月台', 'Platform')} ${stop!.platformCode}',
               ].join('  '),
