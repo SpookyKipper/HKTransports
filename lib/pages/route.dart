@@ -937,6 +937,25 @@ class _RoutePageState extends State<_RoutePage> {
     _scrollToStation(index);
   }
 
+  /// Fits the map to the stop and the bus, and says so when there is no bus.
+  ///
+  /// A row whose distance the route cannot place draws no marker, so the press
+  /// would only refit the stop that is already centred and look dead. Saying it
+  /// is better than a button that appears to do nothing.
+  Future<void> _showBusOnMap(int index) async {
+    final RouteMapState? map = _mapKey.currentState;
+    final bool shown = map == null
+        ? false
+        : await map.focusBusAndStation(index);
+    if (shown) return;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(_settings.text('沒有可顯示的巴士位置', 'No bus position to show')),
+      ),
+    );
+  }
+
   void _scrollToStation(int index) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future<void>.delayed(const Duration(milliseconds: 300), () {
@@ -1472,7 +1491,7 @@ class _RoutePageState extends State<_RoutePage> {
               variant: M3EIconButtonVariant.standard,
               size: M3EIconButtonSize.xs,
               inflateHitTarget: false,
-              onPressed: () => _mapKey.currentState?.focusBusAndStation(index),
+              onPressed: () => _showBusOnMap(index),
             ),
             const SizedBox(width: 4),
             M3EIconButton(

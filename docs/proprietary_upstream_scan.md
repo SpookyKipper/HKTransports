@@ -336,7 +336,12 @@ stop above and the dot is drawn there as at-stop.
   into view, and the camera does not refit once the user moves the map.
 - The bus button beside the favourite star fits the expanded stop and the bus
   together, including every waypoint between them, so the reader sees how far
-  the bus still has to come. With no bus placed it fits the stop alone.
+  the bus still has to come.
+- With no bus placed it fits the stop alone, which is where the camera already
+  is, and the page says `沒有可顯示的巴士位置` / `No bus position to show`
+  rather than leaving a press that appears to do nothing. A row whose distance
+  cannot be placed on the route (a distance longer than the road before the
+  stop, as on `290A` above) draws no dot, and this is the case that reaches it.
 - The trail runs from the bus to the expanded stop and needs at least 5 m of
   road ahead; anything shorter is the stop itself and draws no trail.
 - The trail is animated unless the bus is at the terminus, and is drawn over a

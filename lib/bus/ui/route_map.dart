@@ -402,15 +402,15 @@ class RouteMapState extends State<RouteMap>
   ///
   /// The route between the two is included, so the reader sees how far the bus
   /// still has to come rather than two dots in a rectangle.
-  void focusBusAndStation(int index) {
+  Future<bool> focusBusAndStation(int index) async {
     _userMovedMap = false;
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
       _pendingFocus = (index: index, withBus: true);
-      return;
+      return true;
     }
-    unawaited(_focusStationCamera(index, withBus: true));
+    return _focusStationCamera(index, withBus: true);
   }
 
   Future<void> _updateUserOverlaySources() async {
@@ -641,19 +641,24 @@ class RouteMapState extends State<RouteMap>
     return Geographic(lon: lon2 * 180 / math.pi, lat: lat2 * 180 / math.pi);
   }
 
-  Future<void> _focusStationCamera(int index, {required bool withBus}) async {
+  /// Moves the camera to [index], and to the bus as well when [withBus] is set.
+  ///
+  /// Returns whether the camera was fitted to the bus too. A bus the route
+  /// cannot place has no point to fit, and the caller then has nothing to show.
+  Future<bool> _focusStationCamera(int index, {required bool withBus}) async {
     final MapController? controller = _mapController;
     final RouteMapStation? station = _stationAt(index);
-    if (controller == null || station == null) return;
+    if (controller == null || station == null) return false;
     await _updateStationSource();
     await _updateBusSource();
-    if (!mounted || !identical(_mapController, controller)) return;
+    if (!mounted || !identical(_mapController, controller)) return false;
+    final RoutePoint? bus = _busPoint;
     final double bearing = controller.getCamera().bearing;
     _cameraMoveInProgress = true;
     try {
       await controller.fitBounds(
-        bounds: withBus
-            ? _focusBounds(station, _busPoint)
+        bounds: withBus && bus != null
+            ? _focusBounds(station, bus)
             : _boundsAround(
                 station.stop.lat,
                 station.stop.lng,
@@ -668,6 +673,7 @@ class RouteMapState extends State<RouteMap>
       _cameraMoveInProgress = false;
     }
     _restartBusTrailForCamera();
+    return withBus && bus != null;
   }
 
   void _restartBusTrailForCamera() {
