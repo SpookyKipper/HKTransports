@@ -275,10 +275,19 @@ class _RoutePageState extends State<_RoutePage> {
     unawaited(_resolveMapBusTarget());
   }
 
-  void _startRefresh(int index, {bool useUpstreamCache = true}) {
+  void _startRefresh(
+    int index, {
+    bool useUpstreamCache = true,
+    bool manualReload = false,
+  }) {
     _timer?.cancel();
     _citybusShortRetryUsed = false;
-    _fetch(index, scanUpstream: true, useUpstreamCache: useUpstreamCache);
+    _fetch(
+      index,
+      scanUpstream: true,
+      useUpstreamCache: useUpstreamCache,
+      manualReload: manualReload,
+    );
     _nextRefreshAt = DateTime.now().add(
       Duration(seconds: _settings.refreshSeconds),
     );
@@ -369,7 +378,11 @@ class _RoutePageState extends State<_RoutePage> {
           label: settings.text('$seconds 秒', '${seconds}s'),
           onPressed: loading
               ? null
-              : () => _startRefresh(index, useUpstreamCache: false),
+              : () => _startRefresh(
+                  index,
+                  useUpstreamCache: false,
+                  manualReload: true,
+                ),
           tooltip: settings.text(
             '立即重新整理（$seconds 秒）',
             'Reload now (${seconds}s)',
@@ -383,14 +396,16 @@ class _RoutePageState extends State<_RoutePage> {
     int index, {
     bool scanUpstream = false,
     bool useUpstreamCache = true,
+    bool manualReload = false,
   }) async {
     if (_loading.contains(index)) return;
     if (!useUpstreamCache) {
       _etaService.invalidateKmbRouteCache(widget.route);
-      // Citybus' proprietary popup is the same kind of memory, so a reload has
-      // to drop it too or the same rows come straight back.
-      _etaService.invalidateCitybusStatuses();
     }
+    // Only a press drops the Citybus popup memory. The refresh cycle passes
+    // `useUpstreamCache: false` every 30 seconds, and clearing it there would
+    // re-read every upstream stop on every cycle instead of once per scan.
+    if (manualReload) _etaService.invalidateCitybusStatuses();
     setState(() => _loading.add(index));
     try {
       final List<BusEta> etas = await _fetchRouteStopEtas(index);
