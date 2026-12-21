@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:geolocator/geolocator.dart' as geo;
@@ -282,6 +283,7 @@ class RouteMapState extends State<RouteMap>
     if (_isChinese == zh) return;
     _isChinese = zh;
     _layersReady = false;
+    _styleController?.removeListener(_refreshAttributions);
     _styleController = null;
     _mapController = null;
     _attributions = const [];
@@ -299,6 +301,7 @@ class RouteMapState extends State<RouteMap>
     _busTrailRestartTimer?.cancel();
     _cameraQuietTimer?.cancel();
     _busTrailController.dispose();
+    _styleController?.removeListener(_refreshAttributions);
     _styleController = null;
     _mapController = null;
     super.dispose();
@@ -357,13 +360,51 @@ class RouteMapState extends State<RouteMap>
     _compassSubscription = null;
   }
 
+  /// Fits [bounds] into the map over [duration].
+  Future<void> _fitCameraTo(
+    GeoBox bounds, {
+    required EdgeInsets padding,
+    required Duration duration,
+  }) async {
+    final MapController? controller = _mapController;
+    if (controller == null) return;
+    _cameraMoveInProgress = true;
+    try {
+      await controller.animateCamera(
+        CameraUpdate.bounds(
+          bounds,
+          padding: padding,
+          bearing: controller.getCamera().bearing,
+        ),
+        animation: CameraAnimation.ease(duration: duration),
+      );
+    } finally {
+      _cameraMoveInProgress = false;
+    }
+  }
+
+  /// The box that holds every one of [points].
+  GeoBox _boxForPoints(List<Geographic> points) {
+    double west = points.first.lon;
+    double east = points.first.lon;
+    double south = points.first.lat;
+    double north = points.first.lat;
+    for (final Geographic point in points) {
+      west = math.min(west, point.lon);
+      east = math.max(east, point.lon);
+      south = math.min(south, point.lat);
+      north = math.max(north, point.lat);
+    }
+    return GeoBox(west: west, south: south, east: east, north: north);
+  }
+
   Future<void> _updateUserDirectionSource() async {
     final StyleController? style = _styleController;
     if (!_layersReady || style == null) return;
     try {
-      await style.updateGeoJsonSource(
-        id: _userDirectionSourceId,
-        data: jsonEncode(_userDirectionGeoJson()),
+      await style.sources.updateGeoJsonData(
+        _userDirectionSourceId,
+        GeoJsonData.text(jsonEncode(_userDirectionGeoJson())),
       );
     } catch (error) {
       debugPrint('Unable to update user direction overlay: $error');
@@ -431,17 +472,17 @@ class RouteMapState extends State<RouteMap>
     if (!_layersReady || style == null) return;
     try {
       await Future.wait(<Future<void>>[
-        style.updateGeoJsonSource(
-          id: _userLocationSourceId,
-          data: jsonEncode(_userLocationGeoJson()),
+        style.sources.updateGeoJsonData(
+          _userLocationSourceId,
+          GeoJsonData.text(jsonEncode(_userLocationGeoJson())),
         ),
-        style.updateGeoJsonSource(
-          id: _userAccuracySourceId,
-          data: jsonEncode(_userAccuracyGeoJson()),
+        style.sources.updateGeoJsonData(
+          _userAccuracySourceId,
+          GeoJsonData.text(jsonEncode(_userAccuracyGeoJson())),
         ),
-        style.updateGeoJsonSource(
-          id: _userDirectionSourceId,
-          data: jsonEncode(_userDirectionGeoJson()),
+        style.sources.updateGeoJsonData(
+          _userDirectionSourceId,
+          GeoJsonData.text(jsonEncode(_userDirectionGeoJson())),
         ),
       ]);
     } catch (error) {
@@ -450,27 +491,15 @@ class RouteMapState extends State<RouteMap>
   }
 
   Future<void> _fitUserLocation(geo.Position position) async {
-    final MapController? controller = _mapController;
-    if (controller == null) return;
     final List<Geographic> points = _userFitPoints(position);
-    final LngLatBounds bounds;
-    if (points.length == 1) {
-      bounds = _boundsAround(position.latitude, position.longitude, 0.001);
-    } else {
-      bounds = LngLatBounds.fromPoints(points);
-    }
-    _cameraMoveInProgress = true;
-    try {
-      await controller.fitBounds(
-        bounds: bounds,
-        bearing: controller.getCamera().bearing,
-        padding: const EdgeInsets.all(32),
-        nativeDuration: const Duration(milliseconds: 600),
-        webMaxDuration: const Duration(milliseconds: 600),
-      );
-    } finally {
-      _cameraMoveInProgress = false;
-    }
+    final GeoBox bounds = points.length == 1
+        ? _boundsAround(position.latitude, position.longitude, 0.001)
+        : _boxForPoints(points);
+    await _fitCameraTo(
+      bounds,
+      padding: const EdgeInsets.all(32),
+      duration: const Duration(milliseconds: 600),
+    );
   }
 
   List<Geographic> _userFitPoints(geo.Position position) {
@@ -666,25 +695,17 @@ class RouteMapState extends State<RouteMap>
     await _updateBusSource();
     if (!mounted || !identical(_mapController, controller)) return false;
     final RoutePoint? bus = _busPoint;
-    final double bearing = controller.getCamera().bearing;
-    _cameraMoveInProgress = true;
-    try {
-      await controller.fitBounds(
-        bounds: withBus && bus != null
-            ? _focusBounds(station, bus)
-            : _boundsAround(
-                station.stop.lat,
-                station.stop.lng,
-                _stationFocusSpan,
-              ),
-        bearing: bearing,
-        padding: const EdgeInsets.all(32),
-        nativeDuration: const Duration(milliseconds: 900),
-        webMaxDuration: const Duration(milliseconds: 900),
-      );
-    } finally {
-      _cameraMoveInProgress = false;
-    }
+    await _fitCameraTo(
+      withBus && bus != null
+          ? _focusBounds(station, bus)
+          : _boundsAround(
+              station.stop.lat,
+              station.stop.lng,
+              _stationFocusSpan,
+            ),
+      padding: const EdgeInsets.all(32),
+      duration: const Duration(milliseconds: 900),
+    );
     _restartBusTrailForCamera();
     return withBus && bus != null;
   }
@@ -699,7 +720,7 @@ class RouteMapState extends State<RouteMap>
     unawaited(_updateBusTrailSource());
   }
 
-  LngLatBounds _focusBounds(RouteMapStation station, RoutePoint? bus) {
+  GeoBox _focusBounds(RouteMapStation station, RoutePoint? bus) {
     if (bus == null) {
       return _boundsAround(
         station.stop.lat,
@@ -734,12 +755,12 @@ class RouteMapState extends State<RouteMap>
       }
     }
 
-    final LngLatBounds bounds = LngLatBounds.fromPoints(focusPoints);
+    final GeoBox bounds = _boxForPoints(focusPoints);
     final double minimumSpan = _stationFocusSpan * 2;
-    double west = bounds.longitudeWest;
-    double east = bounds.longitudeEast;
-    double south = bounds.latitudeSouth;
-    double north = bounds.latitudeNorth;
+    double west = bounds.west;
+    double east = bounds.east;
+    double south = bounds.south;
+    double north = bounds.north;
 
     if (east - west < minimumSpan) {
       final double center = (east + west) / 2;
@@ -751,12 +772,7 @@ class RouteMapState extends State<RouteMap>
       south = center - minimumSpan / 2;
       north = center + minimumSpan / 2;
     }
-    return LngLatBounds(
-      longitudeWest: west,
-      longitudeEast: east,
-      latitudeSouth: south,
-      latitudeNorth: north,
-    );
+    return GeoBox(west: west, south: south, east: east, north: north);
   }
 
   RouteMapStation? _stationAt(int index) {
@@ -766,23 +782,13 @@ class RouteMapState extends State<RouteMap>
     return null;
   }
 
-  void _onMapEvent(MapEvent event) {
-    // A pan, a zoom or a fit moves the camera under a trail that was laid out
-    // for the old one, so the band is dropped until the camera settles. The dot
-    // stays: a point does not need the camera to stay still.
-    if (event is MapEventStartMoveCamera || event is MapEventMoveCamera) {
-      if (event is MapEventMoveCamera && !_cameraMoveInProgress) {
-        _userMovedMap = true;
-      }
-      _cameraMoved();
-      return;
+  void _onCameraMove(MapEventCameraMove event) {
+    // A gesture is the reader moving the map; anything else is the page fitting
+    // it, which must not stop a later fit.
+    if (event.reason == CameraChangeReason.gesture && !_cameraMoveInProgress) {
+      _userMovedMap = true;
     }
-    if (event is MapEventCameraIdle || event is MapEventIdle) {
-      _cameraSettled();
-      return;
-    }
-    if (event is! MapEventClick) return;
-    _onMapClick(event.screenPoint);
+    _cameraMoved();
   }
 
   /// Keeps the trail off while camera events keep arriving.
@@ -863,6 +869,18 @@ class RouteMapState extends State<RouteMap>
     widget.onStationTap(stations[nearestIndex].index);
   }
 
+  /// Reads the attributions the style reports.
+  ///
+  /// A source's attribution can arrive after the style loads, when its TileJSON
+  /// does, so the map listens rather than reading once.
+  void _refreshAttributions() {
+    final StyleController? style = _styleController;
+    if (!mounted || style == null) return;
+    final List<String> next = style.attributions;
+    if (listEquals(next, _attributions)) return;
+    setState(() => _attributions = next);
+  }
+
   Future<String> _prepareMap(Future<String> styleFuture) async {
     final String style = await styleFuture;
     await _waypointsFuture;
@@ -882,8 +900,12 @@ class RouteMapState extends State<RouteMap>
 
   Future<void> _onStyleLoaded(StyleController style) async {
     if (!mounted) return;
+    if (!identical(_styleController, style)) {
+      _styleController?.removeListener(_refreshAttributions);
+      style.addListener(_refreshAttributions);
+    }
     _styleController = style;
-    _attributions = style.getAttributionsSync();
+    _attributions = style.attributions;
     _layersReady = false;
     if (mounted) setState(() {});
     final List<RouteMapStation> stations = _validStations();
@@ -936,15 +958,21 @@ class RouteMapState extends State<RouteMap>
     final Map<String, dynamic> fallback = _fallbackRouteGeoJson(points);
     Map<String, dynamic> routeData = waypoints ?? fallback;
     try {
-      await style.addSource(
-        GeoJsonSource(id: _routeSourceId, data: jsonEncode(routeData)),
+      await style.sources.add(
+        GeoJsonSource.data(
+          id: _routeSourceId,
+          data: GeoJsonData.text(jsonEncode(routeData)),
+        ),
       );
     } catch (error) {
       debugPrint('Unable to add route source: $error');
       routeData = fallback;
       try {
-        await style.addSource(
-          GeoJsonSource(id: _routeSourceId, data: jsonEncode(routeData)),
+        await style.sources.add(
+          GeoJsonSource.data(
+            id: _routeSourceId,
+            data: GeoJsonData.text(jsonEncode(routeData)),
+          ),
         );
       } catch (error) {
         debugPrint('Unable to add fallback route source: $error');
@@ -952,17 +980,18 @@ class RouteMapState extends State<RouteMap>
       }
     }
 
-    await style.addLayer(
-      LineStyleLayer(
-        id: _routeLayerId,
-        sourceId: _routeSourceId,
-        paint: <String, Object>{
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _routeLayerId,
+        'type': 'line',
+        'source': _routeSourceId,
+        'paint': <String, Object?>{
           'line-color': routeColor,
           'line-width': 4.0,
           'line-join': 'round',
           'line-opacity': 0.9,
         },
-      ),
+      }),
     );
 
     try {
@@ -975,11 +1004,12 @@ class RouteMapState extends State<RouteMap>
         id: _arrowImageName,
         asset: 'assets/images/route_arrow.png',
       );
-      await style.addLayer(
-        SymbolStyleLayer(
-          id: _routeArrowLayerId,
-          sourceId: _routeSourceId,
-          layout: <String, Object>{
+      await style.layers.add(
+        StyleLayer.fromJson(<String, Object?>{
+          'id': _routeArrowLayerId,
+          'type': 'symbol',
+          'source': _routeSourceId,
+          'layout': <String, Object?>{
             'symbol-placement': 'line',
             'symbol-spacing': 50.0,
             'icon-image': _arrowImageName,
@@ -989,39 +1019,41 @@ class RouteMapState extends State<RouteMap>
             'icon-ignore-placement': true,
             'icon-rotation-alignment': 'map',
           },
-        ),
+        }),
       );
     } catch (error) {
       debugPrint('Unable to draw route direction arrows: $error');
     }
 
-    await style.addSource(
-      GeoJsonSource(
+    await style.sources.add(
+      GeoJsonSource.data(
         id: _busTrailSourceId,
-        data: jsonEncode(_busTrailGeoJson()),
+        data: GeoJsonData.text(jsonEncode(_busTrailGeoJson())),
       ),
     );
     // The trail runs along the route line, so a halo underneath separates it
     // from both the route line and the map. Without it the animated tail is
     // only visible where its colour happens to differ from the line.
-    await style.addLayer(
-      LineStyleLayer(
-        id: _busTrailHaloLayerId,
-        sourceId: _busTrailSourceId,
-        layout: <String, Object>{'line-cap': 'butt', 'line-join': 'round'},
-        paint: <String, Object>{
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _busTrailHaloLayerId,
+        'type': 'line',
+        'source': _busTrailSourceId,
+        'layout': <String, Object?>{'line-cap': 'butt', 'line-join': 'round'},
+        'paint': <String, Object?>{
           'line-color': trailHaloColor,
           'line-width': 10.0,
           'line-opacity': <Object>['get', 'opacity'],
         },
-      ),
+      }),
     );
-    await style.addLayer(
-      LineStyleLayer(
-        id: _busTrailLayerId,
-        sourceId: _busTrailSourceId,
-        layout: <String, Object>{'line-cap': 'butt', 'line-join': 'round'},
-        paint: <String, Object>{
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _busTrailLayerId,
+        'type': 'line',
+        'source': _busTrailSourceId,
+        'layout': <String, Object?>{'line-cap': 'butt', 'line-join': 'round'},
+        'paint': <String, Object?>{
           'line-color': <Object>[
             'match',
             <Object>['get', 'brand'],
@@ -1041,84 +1073,98 @@ class RouteMapState extends State<RouteMap>
           'line-width': 6.0,
           'line-opacity': <Object>['get', 'opacity'],
         },
-      ),
+      }),
     );
-    await style.addSource(
-      GeoJsonSource(
+    await style.sources.add(
+      GeoJsonSource.data(
         id: _userAccuracySourceId,
-        data: jsonEncode(_userAccuracyGeoJson()),
+        data: GeoJsonData.text(jsonEncode(_userAccuracyGeoJson())),
       ),
     );
-    await style.addLayer(
-      FillStyleLayer(
-        id: _userAccuracyLayerId,
-        sourceId: _userAccuracySourceId,
-        paint: <String, Object>{
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _userAccuracyLayerId,
+        'type': 'fill',
+        'source': _userAccuracySourceId,
+        'paint': <String, Object?>{
           'fill-color': _userColor,
           'fill-opacity': 0.16,
           'fill-outline-color': _userColor,
         },
-      ),
+      }),
     );
 
-    await style.addSource(
-      GeoJsonSource(
+    await style.sources.add(
+      GeoJsonSource.data(
         id: _userDirectionSourceId,
-        data: jsonEncode(_userDirectionGeoJson()),
+        data: GeoJsonData.text(jsonEncode(_userDirectionGeoJson())),
       ),
     );
-    await style.addLayer(
-      FillStyleLayer(
-        id: _userDirectionLayerId,
-        sourceId: _userDirectionSourceId,
-        paint: <String, Object>{'fill-color': _userColor, 'fill-opacity': 0.22},
-      ),
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _userDirectionLayerId,
+        'type': 'fill',
+        'source': _userDirectionSourceId,
+        'paint': <String, Object?>{
+          'fill-color': _userColor,
+          'fill-opacity': 0.22,
+        },
+      }),
     );
 
-    await style.addSource(
-      GeoJsonSource(
+    await style.sources.add(
+      GeoJsonSource.data(
         id: _userLocationSourceId,
-        data: jsonEncode(_userLocationGeoJson()),
+        data: GeoJsonData.text(jsonEncode(_userLocationGeoJson())),
       ),
     );
-    await style.addLayer(
-      CircleStyleLayer(
-        id: _userLocationLayerId,
-        sourceId: _userLocationSourceId,
-        paint: <String, Object>{
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _userLocationLayerId,
+        'type': 'circle',
+        'source': _userLocationSourceId,
+        'paint': <String, Object?>{
           'circle-radius': 7.0,
           'circle-color': _userColor,
           'circle-stroke-width': 2.5,
           'circle-stroke-color': '#FFFFFF',
         },
-      ),
+      }),
     );
 
-    await style.addSource(
-      GeoJsonSource(id: _stationSourceId, data: jsonEncode(_stationGeoJson())),
+    await style.sources.add(
+      GeoJsonSource.data(
+        id: _stationSourceId,
+        data: GeoJsonData.text(jsonEncode(_stationGeoJson())),
+      ),
     );
-    await style.addLayer(
-      CircleStyleLayer(
-        id: _stationLayerId,
-        sourceId: _stationSourceId,
-        paint: <String, Object>{
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _stationLayerId,
+        'type': 'circle',
+        'source': _stationSourceId,
+        'paint': <String, Object?>{
           'circle-radius': 6.0,
           'circle-color': routeColor,
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#FFFFFF',
           'circle-opacity': <Object>['get', 'opacity'],
         },
-      ),
+      }),
     );
 
-    await style.addSource(
-      GeoJsonSource(id: _busSourceId, data: jsonEncode(_busGeoJson())),
+    await style.sources.add(
+      GeoJsonSource.data(
+        id: _busSourceId,
+        data: GeoJsonData.text(jsonEncode(_busGeoJson())),
+      ),
     );
-    await style.addLayer(
-      CircleStyleLayer(
-        id: _busLayerId,
-        sourceId: _busSourceId,
-        paint: <String, Object>{
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _busLayerId,
+        'type': 'circle',
+        'source': _busSourceId,
+        'paint': <String, Object?>{
           'circle-radius': 9.0,
           'circle-color': <Object>[
             'match',
@@ -1143,7 +1189,7 @@ class RouteMapState extends State<RouteMap>
             _hex(busDotLightOutline),
           ],
         },
-      ),
+      }),
     );
   }
 
@@ -1156,9 +1202,9 @@ class RouteMapState extends State<RouteMap>
       widget.onBusMarkerChanged?.call(_busPoint != null);
     }
     try {
-      await style.updateGeoJsonSource(
-        id: _busSourceId,
-        data: jsonEncode(_busGeoJson()),
+      await style.sources.updateGeoJsonData(
+        _busSourceId,
+        GeoJsonData.text(jsonEncode(_busGeoJson())),
       );
     } catch (error) {
       debugPrint('Unable to update next bus marker: $error');
@@ -1294,9 +1340,9 @@ class RouteMapState extends State<RouteMap>
     try {
       do {
         _busTrailSourceDirty = false;
-        await style.updateGeoJsonSource(
-          id: _busTrailSourceId,
-          data: jsonEncode(_busTrailGeoJson()),
+        await style.sources.updateGeoJsonData(
+          _busTrailSourceId,
+          GeoJsonData.text(jsonEncode(_busTrailGeoJson())),
         );
       } while (_busTrailSourceDirty &&
           mounted &&
@@ -1392,7 +1438,7 @@ class RouteMapState extends State<RouteMap>
       _busTrailHaloLayerId,
     ]) {
       try {
-        await style.removeLayer(layerId);
+        await style.layers.remove(layerId);
       } catch (_) {
         // Layer does not exist on a fresh style.
       }
@@ -1407,7 +1453,7 @@ class RouteMapState extends State<RouteMap>
       _busTrailSourceId,
     ]) {
       try {
-        await style.removeSource(sourceId);
+        await style.sources.remove(sourceId);
       } catch (_) {
         // Source does not exist on a fresh style.
       }
@@ -1425,9 +1471,9 @@ class RouteMapState extends State<RouteMap>
     try {
       do {
         _stationSourceDirty = false;
-        await style.updateGeoJsonSource(
-          id: _stationSourceId,
-          data: jsonEncode(_stationGeoJson()),
+        await style.sources.updateGeoJsonData(
+          _stationSourceId,
+          GeoJsonData.text(jsonEncode(_stationGeoJson())),
         );
       } while (_stationSourceDirty &&
           mounted &&
@@ -1488,46 +1534,35 @@ class RouteMapState extends State<RouteMap>
   }
 
   Future<void> _fitCamera(List<Geographic> points) async {
-    final MapController? controller = _mapController;
-    if (controller == null || points.isEmpty) return;
-    final LngLatBounds bounds = _boundsForPoints(points);
-    final double bearing = controller.getCamera().bearing;
-    _cameraMoveInProgress = true;
-    try {
-      await controller.fitBounds(
-        bounds: bounds,
-        bearing: bearing,
-        padding: const EdgeInsets.all(44),
-        nativeDuration: const Duration(milliseconds: 500),
-        webMaxDuration: const Duration(milliseconds: 500),
-      );
-    } finally {
-      _cameraMoveInProgress = false;
-    }
+    if (points.isEmpty) return;
+    await _fitCameraTo(
+      _boundsForPoints(points),
+      padding: const EdgeInsets.all(44),
+      duration: const Duration(milliseconds: 500),
+    );
   }
 
-  LngLatBounds _boundsForPoints(List<Geographic> points) {
+  GeoBox _boundsForPoints(List<Geographic> points) {
     if (points.length == 1) {
       return _boundsAround(points.first.lat, points.first.lon, 0.004);
     }
-    final LngLatBounds bounds = LngLatBounds.fromPoints(points);
-    if (bounds.longitudeWest == bounds.longitudeEast ||
-        bounds.latitudeSouth == bounds.latitudeNorth) {
+    final GeoBox bounds = _boxForPoints(points);
+    if (bounds.west == bounds.east || bounds.south == bounds.north) {
       return _boundsAround(
-        (bounds.latitudeSouth + bounds.latitudeNorth) / 2,
-        (bounds.longitudeWest + bounds.longitudeEast) / 2,
+        (bounds.south + bounds.north) / 2,
+        (bounds.west + bounds.east) / 2,
         0.004,
       );
     }
     return bounds;
   }
 
-  LngLatBounds _boundsAround(double lat, double lng, double delta) {
-    return LngLatBounds(
-      longitudeWest: lng - delta,
-      longitudeEast: lng + delta,
-      latitudeSouth: lat - delta,
-      latitudeNorth: lat + delta,
+  GeoBox _boundsAround(double lat, double lng, double delta) {
+    return GeoBox(
+      west: lng - delta,
+      south: lat - delta,
+      east: lng + delta,
+      north: lat + delta,
     );
   }
 
@@ -1703,12 +1738,16 @@ class RouteMapState extends State<RouteMap>
                 MapLibreMap(
                   key: ValueKey<String>('route-map-${_isChinese == true}'),
                   options: MapOptions(
-                    initStyle: style,
-                    initCenter: _initialCenter(),
-                    initZoom: 11,
+                    style: MapStyle.json(style),
+                    initCamera: CameraUpdate.position(
+                      center: _initialCenter(),
+                      zoom: 11,
+                    ),
                     minZoom: 8,
                     maxZoom: 17,
-                    gestures: const MapGestures.all(rotate: true, pitch: false),
+                    // The compass shows the bearing, so rotation stays; the map
+                    // is never tilted.
+                    movements: const MapMovements(pitch: false),
                   ),
                   onMapCreated: (MapController controller) {
                     _mapController = controller;
@@ -1716,7 +1755,18 @@ class RouteMapState extends State<RouteMap>
                   onStyleLoaded: (StyleController style) {
                     unawaited(_onStyleLoaded(style));
                   },
-                  onEvent: _onMapEvent,
+                  onClick: (MapEventClick event) =>
+                      _onMapClick(event.screenPoint),
+                  // A pan, a zoom or a fit moves the camera under a trail laid
+                  // out for the old one, so the band is dropped until the
+                  // camera settles. The dot stays: a point does not need the
+                  // camera to stay still.
+                  onCameraMoveStart: (MapEventCameraMoveStart event) =>
+                      _cameraMoved(),
+                  onCameraMove: _onCameraMove,
+                  onCameraMoveEnd: (MapEventCameraMoveEnd event) =>
+                      _cameraSettled(),
+                  onIdle: (MapEventIdle event) => _cameraSettled(),
                   children: [
                     MapCompass(
                       hideIfRotatedNorth: true,
