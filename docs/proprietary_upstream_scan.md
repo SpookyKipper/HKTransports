@@ -170,26 +170,27 @@ there is no distance at all, so the walk is times only.
 
 ### A stop still waiting for its bus
 
-The column can describe a different bus than the row the app is announcing, so
-its distances cannot be read on their own. A stop whose own row is still ahead
-of the clock has not been served, and `_reachedDistanceKm` returns nothing for
-it: the walk stops there and no stop above it counts as reached.
+The column can also describe a different bus than the row the app is announcing
+while both run the same trip, and a feed without a service type (Citybus) has no
+other way to say so. A stop whose own row is still ahead of the clock has not
+been served, and `_reachedDistanceKm` returns nothing for it: the walk stops
+there and no stop above it counts as reached.
 
-Live KMB `290A` 特別班, stop 4 `秀茂坪商場` at 14:55:
+Live `290A` 特別班, stop 4 `秀茂坪商場` at 14:55, with the distances read as the
+column used to read them:
 
-| Stop | Row the app follows | Proprietary distance |
+| Stop | Row the app follows | Distance |
 |---|---|---|
-| 1 `上秀茂坪總站` | no departure published | none |
+| 1 `上秀茂坪總站` | nothing published | none |
 | 2 `秀茂坪邨秀明樓` | 15:16 | 6.253 km |
 | 3 `秀茂坪邨秀富樓` | 15:18 | 6.482 km |
 | 4 `秀茂坪商場` | 15:19 | 6.734 km |
 
-The 15:16 departure was the trip being announced: it had not left the origin,
-and the ladder above the expanded stop was still to come. The distances fall
-towards the origin, which is the shape of a stop the bus has passed, but they
-belonged to the bus eight stops further on at `利恒樓`, which read `0 km` there.
-Read on its own the column claimed stops 2 and 3 reached and pulled the banner
-one stop past `秀明樓`; the times name `秀明樓` and that is the answer.
+The distances fall towards the origin, which is the shape of a stop the bus has
+passed, but every row was served by a regular trip and the row the list followed
+had not even left the origin. Read on its own the column claimed stops 2 and 3
+reached and pulled the banner one stop past `秀明樓`; the times name `秀明樓` and
+that is the answer.
 
 The same stop reads `0 km` while its row is ahead only when the position has
 dropped out, which is what the traceback in
@@ -332,11 +333,7 @@ stop above and the dot is drawn there as at-stop.
 
 - The estimated bus sits at the distance the resolved row reports, projected
   along the route waypoints. A distance longer than the road from the first stop
-  puts the bus before the route begins, and the dot then sits at the start of the
-  line: `秀茂坪商場` is 811 m along the `290A` 特別班 line and its row reported
-  7.0 km, so the trip was still on its way to `上秀茂坪` from `彩明`. The data
-  still says how far back the bus is, so the marker is drawn rather than
-  dropped, and the trail runs from there to the expanded stop.
+  does not place it, and the dot is left off.
 - Expanding a stop centres the camera on that stop alone; the bus is not pulled
   into view, and the camera does not refit once the user moves the map.
 - The bus button beside the favourite star fits the expanded stop and the bus

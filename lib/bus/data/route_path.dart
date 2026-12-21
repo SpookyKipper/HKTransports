@@ -25,31 +25,6 @@ class RouteProjection {
   final double distanceFromPath;
 }
 
-/// Where along the route a feed's distance places the bus.
-///
-/// [stopDistance] is the route position of the stop the bus is heading for and
-/// [distanceKm] the distance the feed reports to that stop, so subtracting one
-/// from the other is where the bus sits.
-///
-/// A distance longer than the road from the first stop puts the bus before the
-/// route begins: it is still on its way to the first stop, which is where a bus
-/// waiting to depart is drawn. The dot sits at the start of the line rather than
-/// disappearing, because the app does know which way the bus is coming and the
-/// row carries how far back it is.
-///
-/// Returns null when the row has no distance to place the bus with.
-///
-/// KMB 290A 特別班: 秀茂坪商場 is 811 m along a 21.8 km line and the row the app
-/// announced reported 7.0 km, the trip still on its way to 上秀茂坪 from 彩明.
-double? busAlongRouteDistance({
-  required double stopDistance,
-  required double distanceKm,
-}) {
-  if (!distanceKm.isFinite || distanceKm <= 0) return null;
-  final double busDistance = stopDistance - distanceKm * 1000;
-  return busDistance < 0 ? 0 : busDistance;
-}
-
 /// Ordered geometry for a route, built from the waypoint GeoJSON.
 class RoutePath {
   RoutePath._(this.points, this._cumulative);
