@@ -37,6 +37,7 @@ class RouteMap extends StatefulWidget {
     this.busStopIndex,
     this.busAtStop = false,
     this.expandedStopIndex,
+    this.onBusMarkerChanged,
   });
 
   final RouteEntry route;
@@ -57,6 +58,14 @@ class RouteMap extends StatefulWidget {
   /// The stop currently expanded in the route list. Camera focus keeps this
   /// stop in view on its own; the bus is only fitted on request.
   final int? expandedStopIndex;
+
+  /// Called when this map gains or loses the bus marker.
+  ///
+  /// Whether a row can be drawn is decided here, where the route geometry and
+  /// the stop's distance along it are known: a distance that runs past the
+  /// start of the line draws no dot. The route page hides its bus button while
+  /// this is false instead of offering a press that has nothing to show.
+  final ValueChanged<bool>? onBusMarkerChanged;
 
   @override
   RouteMapState createState() => RouteMapState();
@@ -1094,7 +1103,11 @@ class RouteMapState extends State<RouteMap>
   Future<void> _updateBusSource() async {
     final StyleController? style = _styleController;
     if (!_layersReady || style == null) return;
+    final bool hadMarker = _busPoint != null;
     _busPoint = _busPathPosition()?.point;
+    if ((_busPoint != null) != hadMarker) {
+      widget.onBusMarkerChanged?.call(_busPoint != null);
+    }
     try {
       await style.updateGeoJsonSource(
         id: _busSourceId,

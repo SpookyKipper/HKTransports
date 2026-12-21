@@ -109,6 +109,13 @@ class _RoutePageState extends State<_RoutePage> {
   ({BusEta eta, int stopIndex, bool atStop})? _mapBusTarget;
   int? _mapBusTargetExpanded;
   int _mapBusTargetRequestId = 0;
+
+  /// Whether the map is drawing the bus right now.
+  ///
+  /// The map decides it, because a distance that runs past the start of the
+  /// line draws no dot even when a row carries one. The bus button is hidden
+  /// while this is false: a press could only refit the stop already centred.
+  bool _busMarkerVisible = false;
   RoutePath? _mapRoutePath;
   String? _mapRoutePathKey;
   bool _upstreamEtaEnabled = false;
@@ -964,8 +971,9 @@ class _RoutePageState extends State<_RoutePage> {
   /// Fits the map to the stop and the bus, and says so when there is no bus.
   ///
   /// A row whose distance the route cannot place draws no marker, so the press
-  /// would only refit the stop that is already centred and look dead. Saying it
-  /// is better than a button that appears to do nothing.
+  /// would only refit the stop that is already centred and look dead. The
+  /// button is hidden in that case, and this stays as the answer for the one
+  /// frame where the marker can still go missing under the finger.
   Future<void> _showBusOnMap(int index) async {
     final RouteMapState? map = _mapKey.currentState;
     if (map == null) return;
@@ -977,6 +985,16 @@ class _RoutePageState extends State<_RoutePage> {
         content: Text(_settings.text('沒有可顯示的巴士位置', 'No bus position to show')),
       ),
     );
+  }
+
+  void _onBusMarkerChanged(bool visible) {
+    if (visible == _busMarkerVisible) return;
+    // The map reports from its own async update, so the rebuild waits for the
+    // frame to end instead of marking the tree dirty mid-build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed || visible == _busMarkerVisible) return;
+      setState(() => _busMarkerVisible = visible);
+    });
   }
 
   void _scrollToStation(int index) {
@@ -1234,6 +1252,7 @@ class _RoutePageState extends State<_RoutePage> {
               busStopIndex: nextBus?.stopIndex,
               busAtStop: nextBus?.atStop ?? false,
               expandedStopIndex: _expandedIndex,
+              onBusMarkerChanged: _onBusMarkerChanged,
             ),
           ),
           _RouteUpdateNotice(route: route),
@@ -1511,15 +1530,17 @@ class _RoutePageState extends State<_RoutePage> {
             if (_etas[index] != null)
               _buildReloadAction(context, settings, index),
             const Spacer(),
-            M3EIconButton(
-              tooltip: settings.text('顯示巴士位置', 'Show the bus on the map'),
-              icon: const Icon(Icons.directions_bus_outlined),
-              variant: M3EIconButtonVariant.standard,
-              size: M3EIconButtonSize.xs,
-              inflateHitTarget: false,
-              onPressed: () => _showBusOnMap(index),
-            ),
-            const SizedBox(width: 4),
+            if (_busMarkerVisible) ...[
+              M3EIconButton(
+                tooltip: settings.text('顯示巴士位置', 'Show the bus on the map'),
+                icon: const Icon(Icons.directions_bus_outlined),
+                variant: M3EIconButtonVariant.standard,
+                size: M3EIconButtonSize.xs,
+                inflateHitTarget: false,
+                onPressed: () => _showBusOnMap(index),
+              ),
+              const SizedBox(width: 4),
+            ],
             M3EIconButton(
               tooltip: settings.text('收藏此站', 'Favourite this stop'),
               icon: const Icon(Icons.star_border),

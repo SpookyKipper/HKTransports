@@ -421,10 +421,12 @@ stop above and the dot is drawn there as at-stop.
   into view, and the camera does not refit once the user moves the map.
 - The bus button beside the favourite star fits the expanded stop and the bus
   together, including every waypoint between them, so the reader sees how far
-  the bus still has to come.
-- With no bus placed it fits the stop alone, which is where the camera already
-  is, and the page says `沒有可顯示的巴士位置` / `No bus position to show`
-  rather than leaving a press that appears to do nothing. This is the case with
+  the bus still has to come. The button is hidden while the map has no dot to
+  fit, which the map itself reports: it is the only place that knows whether a
+  distance lands on this route's road. Pressing it can then only refit the stop
+  that is already centred, so nothing offers that press.
+- The page still answers `沒有可顯示的巴士位置` / `No bus position to show` if the
+  dot goes missing between the press and the camera move. This is the case with
   no row to place: no waypoints for the route, an operator whose rows carry no
   distance, a row the app cannot use as a departure, or a bus on another service
   type, whose distance this route cannot hold.
