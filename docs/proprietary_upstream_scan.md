@@ -440,6 +440,11 @@ stop above and the dot is drawn there as at-stop.
 - The trail is animated unless the bus is at the terminus, and is drawn over a
   halo in the theme's surface colour so it reads as a raised band against the
   route line.
+- The trail is dropped while the camera moves, whether the reader drags, zooms
+  or the page fits the map itself, and comes back when the camera reports itself
+  idle. Its segments are laid along the route for one camera, so a pan or a zoom
+  under them slides the band over the map. The dot stays: a point needs no fixed
+  camera to sit still.
 - Dot and trail colours come from `bus_brand_colors.dart`:
 
   | Brand | Colour |

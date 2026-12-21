@@ -140,6 +140,7 @@ class RouteMapState extends State<RouteMap>
   bool _pendingLocate = false;
   bool _userMovedMap = false;
   bool _cameraMoveInProgress = false;
+  bool _cameraMoving = false;
   StreamSubscription<CompassEvent>? _compassSubscription;
   double? _compassHeading;
   double? _compassAccuracy;
@@ -763,12 +764,38 @@ class RouteMapState extends State<RouteMap>
   }
 
   void _onMapEvent(MapEvent event) {
+    // A pan, a zoom or a fit moves the camera under a trail that was laid out
+    // for the old one, so the band is dropped until the camera settles. The dot
+    // stays: a point does not need the camera to stay still.
+    if (event is MapEventStartMoveCamera) {
+      _setCameraMoving(true);
+      return;
+    }
+    if (event is MapEventCameraIdle) {
+      _setCameraMoving(false);
+      return;
+    }
     if (event is MapEventMoveCamera) {
       if (!_cameraMoveInProgress) _userMovedMap = true;
       return;
     }
     if (event is! MapEventClick) return;
     _onMapClick(event.screenPoint);
+  }
+
+  void _setCameraMoving(bool moving) {
+    if (_cameraMoving == moving) return;
+    _cameraMoving = moving;
+    if (!_layersReady) return;
+    if (moving) {
+      // Stop the animation as well: its ticks would only rewrite the empty
+      // trail forty times a second while the camera moves.
+      _busTrailController.stop();
+      unawaited(_updateBusTrailSource());
+      return;
+    }
+    _syncBusTrailAnimation();
+    unawaited(_updateBusTrailSource());
   }
 
   void _onMapClick(Offset tap) {
@@ -1180,6 +1207,9 @@ class RouteMapState extends State<RouteMap>
   }
 
   void _syncBusTrailAnimation() {
+    // The camera starting to move stops the animation and drops the trail; it
+    // is put back when the camera reports itself idle.
+    if (_cameraMoving) return;
     final ({RoutePath path, double start, double end, BusEta bus})? range =
         _busTrailRange();
     if (range != null) {
@@ -1259,6 +1289,7 @@ class RouteMapState extends State<RouteMap>
   }
 
   Map<String, dynamic> _busTrailGeoJson() {
+    if (_cameraMoving) return _emptyGeoJson();
     final ({RoutePath path, double start, double end, BusEta bus})? range =
         _busTrailRange();
     if (range == null) return _emptyGeoJson();
