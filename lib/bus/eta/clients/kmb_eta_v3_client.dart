@@ -237,6 +237,7 @@ class KmbEtaV3Client {
           doubleWheelchair: value['wifi']?.toString() == 'Y',
           kmbProprietary: true,
           otherServiceBus: otherServiceBus,
+          busServiceType: busServiceType,
         ),
       );
     }

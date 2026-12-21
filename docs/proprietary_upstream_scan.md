@@ -191,6 +191,25 @@ and its distance says nothing about this route: it neither places the marker nor
 confirms a stop reached in the column. The times are still shown, because those
 buses do arrive at these stops.
 
+### The trip type on every row
+
+A line that runs both kinds says which trip each row belongs to: `常規班` /
+`Regular` or `特別班` / `Special`, on every row, on the regular page and on the
+special one alike. The number is kept on the row (`busServiceType`) rather than
+only turned into [another trip](#another-trips-bus), because the reader needs to
+see which trip an arrival is.
+
+The labels are shown only where the line actually has a variant in the direction
+being read. A special trip either starts later or ends early, so it shares one of
+the line's two ends, and `BusDatabase.hasServiceVariant` looks for another entry
+of the same number and bound, of a different service type, that shares the first
+stop, the last stop, or a terminal name when the terminus answers with another
+stop id. `290A` outbound qualifies (`彩明` to `荃灣西站` and `上秀茂坪` to the same
+`荃灣西站`); `290A` inbound has no special trip, so its rows say nothing.
+
+Rows from the open-data feed and from Citybus carry no service type, so they show
+no label rather than claiming to be regular.
+
 ### A stop still waiting for its bus
 
 The column can also describe a different bus than the row the app is announcing

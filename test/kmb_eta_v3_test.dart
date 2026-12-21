@@ -194,7 +194,9 @@ void main() {
 
     expect(result, isNotNull);
     expect(result![0]!.single.otherServiceBus, isFalse);
+    expect(result[0]!.single.busServiceType, 2);
     expect(result[1]!.first.otherServiceBus, isTrue);
+    expect(result[1]!.first.busServiceType, 1);
     // A row that says nothing about its trip is taken as this route's own.
     expect(result[1]!.last.otherServiceBus, isFalse);
   });

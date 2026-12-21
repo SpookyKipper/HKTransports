@@ -409,6 +409,36 @@ class BusDatabase {
     return routesByNumber[number.toUpperCase()] ?? const [];
   }
 
+  /// Whether [route]'s line runs a special trip in the same direction.
+  ///
+  /// A special trip either starts later or ends early, so it shares one of the
+  /// line's two ends: KMB 290A runs 彩明 to 荃灣西站 and its 特別班 runs
+  /// 上秀茂坪 to the same 荃灣西站. Any other entry of the same number and bound
+  /// with a different service type that shares the first stop, the last stop or
+  /// a terminal name is therefore a variant of the same line.
+  ///
+  /// The stops decide it, and the terminal names catch the trips whose terminus
+  /// answers with another stop id, such as a different platform.
+  bool hasServiceVariant(RouteEntry route) {
+    final List<String> stops = route.primaryStops;
+    final BusCompany? company = route.primaryCompany;
+    if (stops.isEmpty || company == null) return false;
+    final String? bound = route.boundFor(company);
+    for (final RouteEntry other in routesForNumber(route.route)) {
+      if (other.key == route.key) continue;
+      if (other.serviceType == route.serviceType) continue;
+      if (other.primaryCompany != company) continue;
+      if (other.boundFor(company) != bound) continue;
+      final List<String> otherStops = other.primaryStops;
+      if (otherStops.isEmpty) continue;
+      if (otherStops.first == stops.first) return true;
+      if (otherStops.last == stops.last) return true;
+      if (other.orig.en == route.orig.en) return true;
+      if (other.dest.en == route.dest.en) return true;
+    }
+    return false;
+  }
+
   factory BusDatabase.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic> routeJson =
         (json['routeList'] as Map<String, dynamic>?) ?? const {};

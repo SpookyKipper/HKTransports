@@ -126,6 +126,21 @@ void main() {
     expect(eta.remark('en'), 'Scheduled');
   });
 
+  test('a row says which trip it belongs to when KMB reports one', () {
+    final BusEta regular = busEta(now).copyWith(busServiceType: 1);
+    final BusEta special = busEta(now).copyWith(busServiceType: 2);
+    final BusEta unknown = busEta(now);
+
+    expect(regular.tripTypeLabel('zh'), '常規班');
+    expect(regular.tripTypeLabel('en'), 'Regular');
+    expect(special.tripTypeLabel('zh'), '特別班');
+    expect(special.tripTypeLabel('en'), 'Special');
+    // The open-data and Citybus rows carry no service type, so they say nothing
+    // rather than claiming to be a regular trip.
+    expect(unknown.isSpecialTrip, isNull);
+    expect(unknown.tripTypeLabel('zh'), isNull);
+  });
+
   test('live status does not change the base ETA animation key', () {
     final BusEta base = busEta(now);
     final BusEta enriched = base.copyWith(

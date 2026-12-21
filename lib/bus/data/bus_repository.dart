@@ -234,6 +234,11 @@ class BusRepository extends ChangeNotifier {
 
   RouteEntry? routeBySlug(String slug) => _database?.routeBySlug(slug);
 
+  /// Whether [route]'s line runs a special trip in the same direction, so the
+  /// page can say which trip each arrival belongs to.
+  bool hasServiceVariant(RouteEntry route) =>
+      _database?.hasServiceVariant(route) ?? false;
+
   StopEntry? stopById(String id) => _database?.stops[id];
 
   String stopIdFor(RouteEntry route, BusCompany company, int seq) {

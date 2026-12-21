@@ -49,6 +49,7 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 - A pair of neighbouring stops is the same bus only when its times move forward and the first and second rows move by the same amount within **10 seconds**.
 - A row is not a departure when it is a service notice (`只於…提供服務`, `沒有預定班次`, `尾班車已過本站`) or the KMB proprietary `23:59:59` placeholder. The placeholder is only the placeholder when the same clock repeats on neighbouring stops; a lone 23:59:59 is a real last departure.
 - Rows can be stale. When the first row is 15 s or more past and the bus is at the stop, the next row is the bus still coming.
+- A line that runs special trips labels every row `常規班` / `特別班`, on the regular page and the special one alike. The trip comes from the KMB proprietary `bus_service_type`; open-data and Citybus rows carry none and show no label. Show the labels only where the line has a variant in that direction: another entry of the same number and bound, of a different service type, sharing the first stop, the last stop or a terminal name (`BusDatabase.hasServiceVariant`).
 
 ### Bus position
 

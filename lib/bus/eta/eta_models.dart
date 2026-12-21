@@ -25,6 +25,7 @@ class BusEta {
     this.wheelchair = false,
     this.placeholderEta = false,
     this.otherServiceBus = false,
+    this.busServiceType,
   });
 
   final BusCompany company;
@@ -84,6 +85,30 @@ class BusEta {
   /// stop and cannot be placed along this route's line.
   final bool otherServiceBus;
 
+  /// The service type of the bus serving this row, as the KMB proprietary feed
+  /// reports it: 1 for the regular trip, 2 and up for a special one.
+  ///
+  /// Unlike [otherServiceBus] this keeps the number, because the page shows the
+  /// trip type on every row of a line that runs both kinds.
+  final int? busServiceType;
+
+  /// Whether the row's bus runs a special trip, or null when the feed did not
+  /// say. A line with no special trip has nothing to tell apart, so callers show
+  /// this only where the line has variants.
+  bool? get isSpecialTrip {
+    final int? type = busServiceType;
+    if (type == null) return null;
+    return type >= 2;
+  }
+
+  /// The trip type for a row that reports one, e.g. `特別班`.
+  String? tripTypeLabel(String language) {
+    final bool? special = isSpecialTrip;
+    if (special == null) return null;
+    if (language == 'en') return special ? 'Special' : 'Regular';
+    return special ? '特別班' : '常規班';
+  }
+
   String remark(String language) =>
       normalizeEtaStatusText(language == 'en' ? remarkEn : remarkZh, language);
 
@@ -131,6 +156,8 @@ class BusEta {
     bool? kmbProprietary,
     bool? wheelchair,
     bool? placeholderEta,
+    bool? otherServiceBus,
+    int? busServiceType,
   }) {
     return BusEta(
       company: company,
@@ -155,6 +182,8 @@ class BusEta {
       kmbProprietary: kmbProprietary ?? this.kmbProprietary,
       wheelchair: wheelchair ?? this.wheelchair,
       placeholderEta: placeholderEta ?? this.placeholderEta,
+      otherServiceBus: otherServiceBus ?? this.otherServiceBus,
+      busServiceType: busServiceType ?? this.busServiceType,
     );
   }
 

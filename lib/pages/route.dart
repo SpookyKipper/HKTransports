@@ -1411,6 +1411,8 @@ class _RoutePageState extends State<_RoutePage> {
   ) {
     final AppSettings settings = context.watch<AppSettings>();
     final BusRepository repository = context.watch<BusRepository>();
+    // A line that runs special trips says which one every arrival belongs to.
+    final bool showTripType = repository.hasServiceVariant(route);
     final bool isPinned = pinned.contains(route.key, index);
     final Color secondaryColor = Theme.of(context).colorScheme.onSurfaceVariant;
     final Map<String, int> stopIndexByCode = {};
@@ -1477,6 +1479,7 @@ class _RoutePageState extends State<_RoutePage> {
           failed: _etaFailed.contains(index),
           etas: _etasWithoutPlaceholder(index),
           showCompany: route.companies.length > 1,
+          showTripType: showTripType,
           atOrigin: index == 0,
           stopIndex: index,
           stopIndexByCode: stopIndexByCode,
@@ -1755,6 +1758,7 @@ class _EtaList extends StatelessWidget {
     required this.failed,
     required this.etas,
     required this.showCompany,
+    required this.showTripType,
     required this.atOrigin,
     required this.stopIndex,
     required this.stopIndexByCode,
@@ -1765,6 +1769,9 @@ class _EtaList extends StatelessWidget {
   final bool failed;
   final List<BusEta>? etas;
   final bool showCompany;
+
+  /// Whether the line runs special trips, so each row names its own.
+  final bool showTripType;
   final bool atOrigin;
   final int stopIndex;
   final Map<String, int> stopIndexByCode;
@@ -1819,6 +1826,7 @@ class _EtaList extends StatelessWidget {
               eta: visible[index],
               first: index == 0,
               showCompany: showCompany,
+              showTripType: showTripType,
               atOrigin: atOrigin,
               stopIndex: stopIndex,
               stopIndexByCode: stopIndexByCode,
@@ -1835,6 +1843,7 @@ class _EtaLine extends StatelessWidget {
     required this.eta,
     required this.first,
     required this.showCompany,
+    required this.showTripType,
     required this.atOrigin,
     required this.stopIndex,
     required this.stopIndexByCode,
@@ -1844,6 +1853,7 @@ class _EtaLine extends StatelessWidget {
   final BusEta eta;
   final bool first;
   final bool showCompany;
+  final bool showTripType;
   final bool atOrigin;
   final int stopIndex;
   final Map<String, int> stopIndexByCode;
@@ -1857,10 +1867,16 @@ class _EtaLine extends StatelessWidget {
     final DateTime? time = eta.eta;
     final String remark = eta.remark(settings.language);
     final String company = route.companyLabel(eta.company, settings.language);
+    // Only a line with special trips needs to say which one a row belongs to,
+    // and only a KMB proprietary row knows.
+    final String? tripType = showTripType
+        ? eta.tripTypeLabel(settings.language)
+        : null;
 
     if (time == null) {
       final String? proprietary = _proprietaryOnlyLabel(eta, settings);
       final String message = <String>[
+        ?tripType,
         if (showCompany && eta.isDelayedJourney) company,
         if (proprietary != null) proprietary,
         if (remark.isNotEmpty) remark,
@@ -1900,9 +1916,14 @@ class _EtaLine extends StatelessWidget {
       minutes: minutes,
     );
     if (!showDelayedEta) {
-      final String message = remark.isEmpty
+      final String rawMessage = remark.isEmpty
           ? settings.text('延誤', 'Delayed')
           : remark;
+      final String message = <String>[
+        ?tripType,
+        if (showCompany) company,
+        rawMessage,
+      ].join(' · ');
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -1927,7 +1948,7 @@ class _EtaLine extends StatelessWidget {
             const SizedBox(width: 4),
             Expanded(
               child: Text(
-                showCompany ? '$company · $message' : message,
+                message,
                 style: Theme.of(
                   context,
                 ).textTheme.bodyMedium?.copyWith(color: color),
@@ -1945,6 +1966,7 @@ class _EtaLine extends StatelessWidget {
     final String? platform = eta.platform;
     final List<String> segments = [
       parts,
+      ?tripType,
       if (showCompany) company,
       if (remark.isNotEmpty) remark,
       if (platform != null && platform.isNotEmpty)
