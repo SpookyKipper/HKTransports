@@ -445,6 +445,10 @@ stop above and the dot is drawn there as at-stop.
   idle. Its segments are laid along the route for one camera, so a pan or a zoom
   under them slides the band over the map. The dot stays: a point needs no fixed
   camera to sit still.
+- Idle is not the only way back. A gesture can end on the frame the page starts
+  a fit, and the idle that follows belongs to neither move, so 400 ms without a
+  camera event counts as stopped too; without that, the band stayed off until
+  the next pan.
 - Dot and trail colours come from `bus_brand_colors.dart`:
 
   | Brand | Colour |

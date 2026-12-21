@@ -101,6 +101,7 @@ class RouteMapState extends State<RouteMap>
   static const double _busTrailScreenPixelsPerSecond = 110;
   static const double _busTrailFraction = 0.42;
   static const double _busTrailCameraMoveThresholdKm = 0.2;
+  static const Duration _cameraQuietDelay = Duration(milliseconds: 400);
   static const String _mapBackgroundColor = '#F5F2EA';
   static const String _userLocationSourceId = 'user-location';
   static const String _userLocationLayerId = 'user-location-layer';
@@ -132,6 +133,7 @@ class RouteMapState extends State<RouteMap>
   bool _busTrailSourceDirty = false;
   DateTime _lastBusTrailUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _busTrailRestartTimer;
+  Timer? _cameraQuietTimer;
   late final Future<void> _minimumLoadingTime;
   LocationController? _locationController;
   geo.Position? _userPosition;
@@ -295,6 +297,7 @@ class RouteMapState extends State<RouteMap>
     _stopCompass();
     _pulseController.dispose();
     _busTrailRestartTimer?.cancel();
+    _cameraQuietTimer?.cancel();
     _busTrailController.dispose();
     _styleController = null;
     _mapController = null;
@@ -767,20 +770,37 @@ class RouteMapState extends State<RouteMap>
     // A pan, a zoom or a fit moves the camera under a trail that was laid out
     // for the old one, so the band is dropped until the camera settles. The dot
     // stays: a point does not need the camera to stay still.
-    if (event is MapEventStartMoveCamera) {
-      _setCameraMoving(true);
+    if (event is MapEventStartMoveCamera || event is MapEventMoveCamera) {
+      if (event is MapEventMoveCamera && !_cameraMoveInProgress) {
+        _userMovedMap = true;
+      }
+      _cameraMoved();
       return;
     }
-    if (event is MapEventCameraIdle) {
-      _setCameraMoving(false);
-      return;
-    }
-    if (event is MapEventMoveCamera) {
-      if (!_cameraMoveInProgress) _userMovedMap = true;
+    if (event is MapEventCameraIdle || event is MapEventIdle) {
+      _cameraSettled();
       return;
     }
     if (event is! MapEventClick) return;
     _onMapClick(event.screenPoint);
+  }
+
+  /// Keeps the trail off while camera events keep arriving.
+  ///
+  /// A camera does stop without reporting itself idle: a gesture can end on the
+  /// same frame as the page fits the map, and the idle that arrives then belongs
+  /// to neither move. Waiting for quiet instead of for the event is what puts
+  /// the trail back in that case.
+  void _cameraMoved() {
+    _setCameraMoving(true);
+    _cameraQuietTimer?.cancel();
+    _cameraQuietTimer = Timer(_cameraQuietDelay, _cameraSettled);
+  }
+
+  void _cameraSettled() {
+    _cameraQuietTimer?.cancel();
+    _cameraQuietTimer = null;
+    _setCameraMoving(false);
   }
 
   void _setCameraMoving(bool moving) {
