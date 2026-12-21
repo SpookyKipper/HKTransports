@@ -144,7 +144,6 @@ class RouteMapState extends State<RouteMap>
   bool _userMovedMap = false;
   bool _cameraMoveInProgress = false;
   bool _cameraMoving = false;
-  double? _overviewZoom;
   StreamSubscription<CompassEvent>? _compassSubscription;
   double? _compassHeading;
   double? _compassAccuracy;
@@ -361,69 +360,32 @@ class RouteMapState extends State<RouteMap>
     _compassSubscription = null;
   }
 
-  /// Fits [bounds] into the map over [duration].
+  /// Fits [bounds] into the map with [animation].
   ///
-  /// The camera flies rather than eases on purpose: maplibre 0.3 fitted bounds
-  /// through the native bounds update, which zooms out, travels and zooms back
-  /// in, so a jump to a faraway stop read as one movement. A plain ease pans at
-  /// the current zoom, which loses that when the two stops are streets apart.
+  /// The animation is a flight rather than an ease on purpose: maplibre 0.3
+  /// fitted bounds through the native bounds update, which zooms out, travels
+  /// and zooms back in, so a jump to a faraway stop read as one movement. A
+  /// plain ease pans at the current zoom, which loses that when the two stops
+  /// are streets apart.
   Future<void> _fitCameraTo(
     GeoBox bounds, {
     required EdgeInsets padding,
-    required Duration duration,
+    required CameraAnimation animation,
   }) async {
     final MapController? controller = _mapController;
     if (controller == null) return;
     _cameraMoveInProgress = true;
     try {
-      final CameraPosition camera = controller.getCamera();
       await controller.animateCamera(
-        CameraUpdate.bounds(bounds, padding: padding, bearing: camera.bearing),
-        animation: CameraAnimation.fly(
-          duration: duration,
-          peakZoom: await _flightPeakZoom(camera, bounds, padding),
+        CameraUpdate.bounds(
+          bounds,
+          padding: padding,
+          bearing: controller.getCamera().bearing,
         ),
+        animation: animation,
       );
     } finally {
       _cameraMoveInProgress = false;
-    }
-  }
-
-  /// The zoom the flight from [camera] to [bounds] may rise to.
-  ///
-  /// Without it the map picks the zoom that holds both ends of the journey in
-  /// view, which for a jump across the territory is below anything the page has
-  /// shown. The renderer draws only the tiles it holds for the zoom it is at, so
-  /// a flight through a level this map never showed draws the plain style
-  /// background until those tiles arrive. Capping the flight at the whole-route
-  /// view, the widest view the page opened with, keeps it on the levels whose
-  /// tiles the page has already fetched and shortens that blank. It does not
-  /// remove it: a change of zoom swaps the whole tile pyramid, whatever the
-  /// cache holds.
-  Future<double?> _flightPeakZoom(
-    CameraPosition camera,
-    GeoBox bounds,
-    EdgeInsets padding,
-  ) async {
-    final MapController? controller = _mapController;
-    final double? overviewZoom = _overviewZoom;
-    if (controller == null) return overviewZoom;
-    final GeoBox journey = _boxForPoints(<Geographic>[
-      camera.center,
-      Geographic(
-        lat: bounds.south + (bounds.north - bounds.south) / 2,
-        lon: bounds.west + (bounds.east - bounds.west) / 2,
-      ),
-    ]);
-    try {
-      final CameraPosition fit = await controller.cameraFor(
-        CameraUpdate.bounds(journey, padding: padding, bearing: camera.bearing),
-      );
-      if (overviewZoom == null) return fit.zoom;
-      return math.max(fit.zoom, overviewZoom);
-    } catch (error) {
-      debugPrint('Unable to measure the camera flight: $error');
-      return overviewZoom;
     }
   }
 
@@ -542,7 +504,9 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       bounds,
       padding: const EdgeInsets.all(32),
-      duration: const Duration(milliseconds: 600),
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 600),
+      ),
     );
   }
 
@@ -748,7 +712,9 @@ class RouteMapState extends State<RouteMap>
               _stationFocusSpan,
             ),
       padding: const EdgeInsets.all(32),
-      duration: const Duration(milliseconds: 900),
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 900),
+      ),
     );
     _restartBusTrailForCamera();
     return withBus && bus != null;
@@ -1577,20 +1543,15 @@ class RouteMapState extends State<RouteMap>
     };
   }
 
-  /// Fits the whole route, the widest view the page shows, and remembers its
-  /// zoom as the floor of every later flight.
   Future<void> _fitCamera(List<Geographic> points) async {
     if (points.isEmpty) return;
     await _fitCameraTo(
       _boundsForPoints(points),
       padding: const EdgeInsets.all(44),
-      duration: const Duration(milliseconds: 500),
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 500),
+      ),
     );
-    final MapController? controller = _mapController;
-    if (controller == null) return;
-    // The exact zoom, not a rounded one: a flight that asks for this zoom lands
-    // on the same tile pyramid this view was drawn with.
-    _overviewZoom = controller.getCamera().zoom;
   }
 
   GeoBox _boundsForPoints(List<Geographic> points) {
