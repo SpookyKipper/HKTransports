@@ -10,12 +10,16 @@ import 'package:http/testing.dart';
 
 const String _testSeed = '000102030405060708090A0B0C0D0E0F';
 
-RouteEntry _route({int stops = 3}) {
+RouteEntry _route({
+  int stops = 3,
+  String serviceType = '1',
+  String route = '690',
+}) {
   return RouteEntry(
     key: '690+1+CENTRAL+HONG SING GARDEN',
     slug: '690-1-CENTRAL-HONG-SING-GARDEN',
-    route: '690',
-    serviceType: '1',
+    route: route,
+    serviceType: serviceType,
     companies: const <BusCompany>[BusCompany.kmb, BusCompany.ctb],
     orig: const Terminal(en: 'CENTRAL', zh: '中環'),
     dest: const Terminal(en: 'HONG SING GARDEN', zh: '康盛花園'),
@@ -138,6 +142,61 @@ void main() {
     expect(result[1]!.single.remarkZh, isEmpty);
     expect(result[2]!.single.remarkZh, contains('尾班車'));
     expect(result[2]!.single.solarPowered, isTrue);
+  });
+
+  test('marks a row whose bus runs another service type', () async {
+    // KMB 290A 特別班: the page is service type 2, its first stop answers with a
+    // bus on the special trip, and every stop below it is served by a regular
+    // 彩明 trip whose distances are measured on that longer road.
+    final MockClient mock = MockClient((http.Request request) async {
+      return _json(<Object>[
+        <String, Object>{
+          'routeNo': '290A',
+          'bound': 1,
+          'service_type': 2,
+          'seq': 0,
+          'responsecode': 0,
+          'eta': <Object>[
+            <String, Object>{
+              't': '16:20 尾班車',
+              'ex': '2026-11-16 16:20:00',
+              'bus_service_type': 2,
+              'dis': 0,
+            },
+          ],
+        },
+        <String, Object>{
+          'routeNo': '290A',
+          'bound': 1,
+          'service_type': 2,
+          'seq': 1,
+          'responsecode': 0,
+          'eta': <Object>[
+            <String, Object>{
+              't': '15:32',
+              'ex': '2026-11-16 15:32:10',
+              'bus_service_type': 1,
+              'dis': 1306,
+            },
+            <String, Object>{
+              't': '15:56',
+              'ex': '2026-11-16 15:56:00',
+              'dis': 8545,
+            },
+          ],
+        },
+      ]);
+    });
+
+    final Map<int, List<BusEta>>? result = await _client(
+      mock,
+    ).fetchRouteEtas(_route(stops: 2, serviceType: '2'), language: 'zh');
+
+    expect(result, isNotNull);
+    expect(result![0]!.single.otherServiceBus, isFalse);
+    expect(result[1]!.first.otherServiceBus, isTrue);
+    // A row that says nothing about its trip is taken as this route's own.
+    expect(result[1]!.last.otherServiceBus, isFalse);
   });
 
   test('keeps no-service placeholder as an empty-state row', () async {

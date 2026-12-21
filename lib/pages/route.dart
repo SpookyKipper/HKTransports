@@ -632,9 +632,12 @@ class _RoutePageState extends State<_RoutePage> {
     AppSettings settings, {
     bool forceAtStop = false,
   }) {
-    // The marker needs something to place it: a proprietary distance, or a
-    // stop pin. Open-data-only bus types have neither and draw no marker.
-    final bool hasDistance = _effectiveDistance(eta) != null;
+    // The marker needs something to place it: a proprietary distance measured
+    // on this route's own road, or a stop pin. A bus on another service type
+    // reports a distance from its own trip's first stop, which lands anywhere on
+    // this line, so it cannot place the dot.
+    final bool hasDistance =
+        !eta.otherServiceBus && _effectiveDistance(eta) != null;
     final bool supportsMarkers = switch (eta.company) {
       BusCompany.kmb => true,
       BusCompany.ctb => true,
@@ -944,11 +947,10 @@ class _RoutePageState extends State<_RoutePage> {
   /// is better than a button that appears to do nothing.
   Future<void> _showBusOnMap(int index) async {
     final RouteMapState? map = _mapKey.currentState;
-    final bool shown = map == null
-        ? false
-        : await map.focusBusAndStation(index);
-    if (shown) return;
+    if (map == null) return;
+    final bool shown = await map.focusBusAndStation(index);
     if (!mounted) return;
+    if (shown) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(_settings.text('沒有可顯示的巴士位置', 'No bus position to show')),

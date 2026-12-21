@@ -102,27 +102,29 @@ BusEta? firstDepartureRow(List<BusEta>? etas) {
 double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
     etaDistanceKm(firstRowWithTime(stopRows[index]));
 
-/// The distance that may prove a stop reached, or null when that stop's own row
-/// is still to come.
+/// The distance that may prove a stop reached, or null when that stop's distance
+/// says nothing about this route.
 ///
-/// The column cannot put the bus past a stop that is still waiting for it. A
-/// stop whose row reads a time ahead of the clock has not been served, whatever
-/// its distance says, so the walk stops there and nothing above it counts as
-/// reached.
+/// Two facts take a distance out of the column:
+///
+/// - the bus serving the row runs another service type than the page, so the
+///   distance was measured on that trip's road rather than this one;
+/// - the stop's own row is still to come, so the stop has not been served.
 ///
 /// KMB 290A 特別班 at 秀茂坪商場: the expanded stop read 7.0 km while its own
-/// row was 26 minutes away, and the stops above read 6.7, 6.5 and 6.3 km, which
-/// is the shape of a bus that has passed them. The bus was at 利恒樓, eight
-/// stops on, and the 15:16 departure the ladder still had to reach 秀明樓 was
-/// the trip being announced. Without this the reached bound pulled the banner
-/// one stop past 秀明樓.
+/// row was 26 minutes away, and the stops above read 6.7, 6.5 and 6.3 km, the
+/// shape of a ladder the bus had already passed. Every one of those rows was
+/// `bus_service_type` 1: a bus on the regular 彩明 trip, 6 km of whose road runs
+/// before this page's first stop. Read as this route's own column it pulled the
+/// banner one stop past 秀明樓, the stop the 15:16 departure still had to reach.
 double? _reachedDistanceKm(
   Map<int, List<BusEta>> stopRows,
   int index,
   DateTime now,
 ) {
   final BusEta? row = firstRowWithTime(stopRows[index]);
-  final DateTime? time = row?.usableEta;
+  if (row == null || row.otherServiceBus) return null;
+  final DateTime? time = row.usableEta;
   if (time != null && time.isAfter(now)) return null;
   return etaDistanceKm(row);
 }

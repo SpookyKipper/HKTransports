@@ -8,7 +8,7 @@ DateTime at(int hour, int minute, [int second = 0]) =>
     DateTime.utc(2026, 11, 29, hour - 8, minute, second);
 
 /// One departure row, with a distance when the proprietary feed reports one.
-BusEta row(DateTime? eta, {double? distanceKm}) {
+BusEta row(DateTime? eta, {double? distanceKm, bool otherServiceBus = false}) {
   return BusEta(
     company: BusCompany.kmb,
     eta: eta,
@@ -18,6 +18,7 @@ BusEta row(DateTime? eta, {double? distanceKm}) {
     destEn: '',
     etaSeq: 1,
     distanceKm: distanceKm,
+    otherServiceBus: otherServiceBus,
   );
 }
 
@@ -200,6 +201,37 @@ void main() {
       );
       expect(held!.target.stopIndex, 1);
       expect(held.target.pinnedAtPrevious, isTrue);
+    });
+
+    test('a distance from another trip proves nothing here', () {
+      // Every row below the expanded stop came from a bus on the regular 彩明
+      // trip (bus_service_type 1 on a service type 2 page), whose road runs six
+      // kilometres before this page's first stop. Read as this route's own
+      // column the distances fall towards the origin and claim the stops above
+      // reached, which pulled the banner past the stop the ladder names.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: <BusEta>[row(null)],
+          1: rows(<DateTime?>[at(15, 16, 44)]),
+          2: rows(<DateTime?>[at(15, 17, 51)]),
+          3: rows(<DateTime?>[at(15, 19, 7)]),
+        },
+        expanded: 3,
+        now: at(15, 30),
+        proprietary: <int, List<BusEta>>{
+          1: <BusEta>[
+            row(at(15, 17, 18), distanceKm: 6.253, otherServiceBus: true),
+          ],
+          2: <BusEta>[
+            row(at(15, 18, 25), distanceKm: 6.482, otherServiceBus: true),
+          ],
+          3: <BusEta>[
+            row(at(15, 19, 42), distanceKm: 6.734, otherServiceBus: true),
+          ],
+        },
+      );
+      expect(result!.target.reachedBound, -1);
+      expect(result.target.stopIndex, 1);
     });
 
     test('a stop still waiting for its bus has not been reached', () {

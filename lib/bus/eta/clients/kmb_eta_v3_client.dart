@@ -143,6 +143,9 @@ class KmbEtaV3Client {
   List<BusEta> _parseEtaRows(RouteEntry route, dynamic raw) {
     if (raw is! List<dynamic>) return const <BusEta>[];
     final List<BusEta> result = <BusEta>[];
+    // The service type this page is for, so a row served by another trip can be
+    // told apart from this route's own buses.
+    final int? pageServiceType = int.tryParse(route.serviceType.trim());
     for (int index = 0; index < raw.length; index++) {
       final dynamic value = raw[index];
       if (value is! Map<String, dynamic>) continue;
@@ -210,6 +213,11 @@ class KmbEtaV3Client {
       final num? distance = value['dis'] is num
           ? value['dis'] as num
           : num.tryParse((value['dis'] ?? '').toString());
+      final int? busServiceType = (value['bus_service_type'] as num?)?.toInt();
+      final bool otherServiceBus =
+          busServiceType != null &&
+          pageServiceType != null &&
+          busServiceType != pageServiceType;
       final _OccupancyRange? occupancy = _occupancy(value['ol']);
       result.add(
         BusEta(
@@ -228,6 +236,7 @@ class KmbEtaV3Client {
           occupancyMaxPercent: occupancy?.max,
           doubleWheelchair: value['wifi']?.toString() == 'Y',
           kmbProprietary: true,
+          otherServiceBus: otherServiceBus,
         ),
       );
     }

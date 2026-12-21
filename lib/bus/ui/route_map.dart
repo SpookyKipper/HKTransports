@@ -1132,6 +1132,8 @@ class RouteMapState extends State<RouteMap>
       return (distance: projection?.pathDistance ?? 0, point: stopPoint);
     }
     if (projection == null) return null;
+    // A distance that runs past the start of the line does not place the bus:
+    // the road it was measured on is not this route's, so no dot is drawn.
     final double busDistance =
         projection.pathDistance - effectiveDistanceKm * 1000;
     if (busDistance < 0 || busDistance > path.length) return null;

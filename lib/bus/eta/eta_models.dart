@@ -24,6 +24,7 @@ class BusEta {
     this.kmbProprietary = false,
     this.wheelchair = false,
     this.placeholderEta = false,
+    this.otherServiceBus = false,
   });
 
   final BusCompany company;
@@ -72,6 +73,16 @@ class BusEta {
   /// is the feed's "no departure" placeholder. A lone 23:59:59 that is not
   /// flagged stays a real arrival.
   final bool placeholderEta;
+
+  /// Whether the bus serving this row runs another service type than the route
+  /// being read, such as a regular trip answering a special trip's stops.
+  ///
+  /// KMB reports the type for every row (`bus_service_type`), and it can differ
+  /// from the page: `290A` 特別班 from 上秀茂坪 is served at its early stops by
+  /// buses running the regular 彩明 trip. A bus on another trip is on another
+  /// trip's road, so the distance it reports was measured from that trip's first
+  /// stop and cannot be placed along this route's line.
+  final bool otherServiceBus;
 
   String remark(String language) =>
       normalizeEtaStatusText(language == 'en' ? remarkEn : remarkZh, language);

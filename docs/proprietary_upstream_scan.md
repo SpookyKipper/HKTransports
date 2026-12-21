@@ -168,6 +168,29 @@ how far the bus still has to go, and the same `furthestReachedStop` turns that
 column into the stops it has certainly passed. Without the proprietary feed
 there is no distance at all, so the walk is times only.
 
+### Another trip's bus
+
+KMB marks every proprietary row with the service type of the bus serving it
+(`bus_service_type`), and on a special trip that is usually not the page's own.
+Live `290A` from `上秀茂坪`, the service type 2 page, at 15:30:
+
+| Stop | `bus_service_type` | Rows |
+|---|---|---|
+| 1 `上秀茂坪總站` | 2 | `16:20 尾班車`, no distance |
+| 2 `秀茂坪邨秀明樓` | 1 | 15:32 at 0.6 km, 15:56 at 7.8 km |
+| 3 `秀茂坪邨秀富樓` | 1 | 15:33 at 0.9 km, 15:58 at 8.1 km |
+| 4 `秀茂坪商場` | 1 | 15:36 at 1.1 km, 16:00 at 8.3 km |
+
+Only the trip's own first stop answers with a type 2 bus. Everything below it is
+a regular `彩明` trip passing through, and that trip's road begins about six
+kilometres before this page does, which is why those rows carry 0.6 to 8.3 km to
+a stop that is under a kilometre from the first one.
+
+So a row from another service type is a bus on another trip (`otherServiceBus`),
+and its distance says nothing about this route: it neither places the marker nor
+confirms a stop reached in the column. The times are still shown, because those
+buses do arrive at these stops.
+
 ### A stop still waiting for its bus
 
 The column can also describe a different bus than the row the app is announcing
@@ -332,8 +355,10 @@ stop above and the dot is drawn there as at-stop.
 ## What the map draws
 
 - The estimated bus sits at the distance the resolved row reports, projected
-  along the route waypoints. A distance longer than the road from the first stop
-  does not place it, and the dot is left off.
+  along the route waypoints. A row whose bus runs another service type is not
+  drawn at all (see [Another trip's bus](#another-trips-bus)): its distance was
+  measured on that trip's road, which can begin before this route does, so no
+  point on this line stands for the bus and the dot is left off.
 - Expanding a stop centres the camera on that stop alone; the bus is not pulled
   into view, and the camera does not refit once the user moves the map.
 - The bus button beside the favourite star fits the expanded stop and the bus
@@ -343,7 +368,8 @@ stop above and the dot is drawn there as at-stop.
   is, and the page says `沒有可顯示的巴士位置` / `No bus position to show`
   rather than leaving a press that appears to do nothing. This is the case with
   no row to place: no waypoints for the route, an operator whose rows carry no
-  distance, or a row the app cannot use as a departure.
+  distance, a row the app cannot use as a departure, or a bus on another service
+  type, whose distance this route cannot hold.
 - The trail runs from the bus to the expanded stop and needs at least 5 m of
   road ahead; anything shorter is the stop itself and draws no trail.
 - The trail is animated unless the bus is at the terminus, and is drawn over a
