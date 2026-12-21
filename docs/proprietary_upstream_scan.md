@@ -430,6 +430,11 @@ stop above and the dot is drawn there as at-stop.
   no row to place: no waypoints for the route, an operator whose rows carry no
   distance, a row the app cannot use as a departure, or a bus on another service
   type, whose distance this route cannot hold.
+- The estimated bus is only drawn when the reader turns the setting on: it is
+  off by default, and turning it on warns that bus distance information may be
+  delayed, so the position is for reference and the reader should reach the stop
+  early. The dot is placed from a distance the feed publishes in steps, so it
+  can sit behind a bus that has left or ahead of one still coming.
 - The trail runs from the bus to the expanded stop and needs at least 5 m of
   road ahead; anything shorter is the stop itself and draws no trail.
 - The trail is animated unless the bus is at the terminus, and is drawn over a

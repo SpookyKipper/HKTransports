@@ -87,6 +87,26 @@ Future<void> showFeatureAvailabilityDialog(
   );
 }
 
+/// Warns that the marker is an estimate when the reader turns it on.
+///
+/// The dot is placed from a proprietary distance that the feeds publish in
+/// steps, so it can sit behind a bus that has already left or ahead of one
+/// still coming. Saying so here is the one moment the reader sees it before
+/// trusting the map.
+Future<void> showBusPositionNoticeDialog(BuildContext context) {
+  final AppSettings settings = context.read<AppSettings>();
+  return _showPrimaryDialog(
+    context,
+    title: settings.text('巴士位置僅供參考', 'Bus position for reference only'),
+    content: Text(
+      settings.text(
+        '巴士距離資訊或有延遲，巴士位置僅供參考，請提早到站候車',
+        'Bus distance information may be delayed. The bus position is for reference only; please arrive at the stop early.',
+      ),
+    ),
+  );
+}
+
 Future<void> showProprietaryAvailabilityDialog(
   BuildContext context,
   ProprietaryEndpoint endpoint,

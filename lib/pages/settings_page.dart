@@ -155,7 +155,10 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
             value: settings.showBusPosition,
-            onChanged: settings.setShowBusPosition,
+            onChanged: (bool value) {
+              settings.setShowBusPosition(value);
+              if (value) showBusPositionNoticeDialog(context);
+            },
           ),
           SwitchListTile(
             secondary: const Icon(Icons.credit_card_outlined),
