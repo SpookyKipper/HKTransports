@@ -493,8 +493,10 @@ Citybus row is not a stop with no bus. `shouldRetryCitybusShortly` asks again
 stop to the user's interval: a stop that stays empty is a stop with no bus, and
 a second is what catches the next publication. The count belongs to the visit
 and starts again when the page or the stop on it changes, so every newly opened
-stop gets its two tries. The route page and the home tiles call the same
-function, so a stop is never treated differently because of where it is shown.
+stop gets its two tries. The route page, the home tiles and the pinned stops
+bar call the same function, so a stop is never treated differently because of
+where it is shown; the bar keeps one count per pin, because one pinned stop can
+be publishing while another is not.
 
 ## Not implemented
 

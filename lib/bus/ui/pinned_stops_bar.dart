@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
+import 'package:hktransports/bus/eta/citybus_retry.dart';
 import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/eta/eta_service.dart';
@@ -53,6 +54,8 @@ class _PinnedStopsBarState extends State<PinnedStopsBar> {
   EtaService? _subscribedService;
   StreamSubscription<EtaStatusUpdate>? _statusSubscription;
   Timer? _timer;
+  Timer? _shortRetry;
+  Map<String, int> _shortRetries = <String, int>{};
   Map<String, List<BusEta>> _etas = const {};
   int _generation = 0;
   String _language = '';
@@ -88,6 +91,11 @@ class _PinnedStopsBarState extends State<PinnedStopsBar> {
   void _restart() {
     _timer?.cancel();
     _timer = null;
+    _shortRetry?.cancel();
+    _shortRetry = null;
+    // The retry allowance belongs to the visit, so a different set of pins
+    // starts it again instead of inheriting a spent one.
+    _shortRetries = <String, int>{};
     _generation++;
     final PinnedStopsController? controller = _controller;
     if (controller == null || controller.stations.isEmpty) {
@@ -104,10 +112,13 @@ class _PinnedStopsBarState extends State<PinnedStopsBar> {
   }
 
   Future<void> _fetchAll(int generation) async {
+    _shortRetry?.cancel();
+    _shortRetry = null;
     final PinnedStopsController? controller = _controller;
     if (controller == null || controller.stations.isEmpty) return;
     final BusRepository repository = context.read<BusRepository>();
     final Map<String, List<BusEta>> results = {};
+    final Set<String> failed = <String>{};
     await Future.wait(
       controller.stations.map((PinnedStation pin) async {
         final RouteEntry? route = repository.routeByKey(pin.routeKey);
@@ -120,11 +131,57 @@ class _PinnedStopsBarState extends State<PinnedStopsBar> {
           results[pin.id] = await _etaService.fetchRouteStop(route, pin.seq);
         } catch (_) {
           results[pin.id] = const [];
+          failed.add(pin.id);
         }
       }),
     );
     if (!mounted || generation != _generation) return;
     setState(() => _etas = results);
+    _maybeRetryCitybusShortly(controller, repository, results, failed);
+  }
+
+  /// Asks Citybus again shortly when a pinned stop answered without a row.
+  ///
+  /// The route page, the home tiles and this bar all show stops the same way,
+  /// so the decision lives in [shouldRetryCitybusShortly] and only the timer is
+  /// owned here. Every pin counts its own answers, because one stop can be
+  /// publishing while another is not.
+  void _maybeRetryCitybusShortly(
+    PinnedStopsController controller,
+    BusRepository repository,
+    Map<String, List<BusEta>> results,
+    Set<String> failed,
+  ) {
+    final int refreshSeconds = context.read<AppSettings>().refreshSeconds;
+    bool retry = false;
+    for (final PinnedStation pin in controller.stations) {
+      final List<BusEta>? etas = results[pin.id];
+      if (etas == null || failed.contains(pin.id)) continue;
+      final RouteEntry? route = repository.routeByKey(pin.routeKey);
+      if (route == null) continue;
+      if (etas.any((BusEta eta) => eta.company == BusCompany.ctb)) {
+        // The feed is publishing this stop again, so its next empty answer is
+        // allowed its own retry.
+        _shortRetries.remove(pin.id);
+        continue;
+      }
+      final int used = _shortRetries[pin.id] ?? 0;
+      if (!shouldRetryCitybusShortly(
+        routeHasCitybus: routeServesCitybus(route.companies),
+        etas: etas,
+        refreshSeconds: refreshSeconds,
+        shortRetriesUsed: used,
+      )) {
+        continue;
+      }
+      _shortRetries[pin.id] = used + 1;
+      retry = true;
+    }
+    if (!retry) return;
+    _shortRetry = Timer(citybusShortRetry, () {
+      _shortRetry = null;
+      if (mounted) _fetchAll(_generation);
+    });
   }
 
   void _onStatusUpdate(EtaStatusUpdate update) {
@@ -156,6 +213,7 @@ class _PinnedStopsBarState extends State<PinnedStopsBar> {
   void dispose() {
     _controller?.removeListener(_handlePinsChanged);
     _timer?.cancel();
+    _shortRetry?.cancel();
     _statusSubscription?.cancel();
     super.dispose();
   }
