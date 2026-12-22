@@ -11,7 +11,6 @@ import 'package:hktransports/bus/ui/favorite_group_dialogs.dart';
 import 'package:hktransports/bus/ui/nlb_route_special_tag.dart';
 import 'package:hktransports/bus/ui/route_name_subtitle.dart';
 import 'package:hktransports/bus/ui/app_update_banner.dart';
-import 'package:hktransports/bus/ui/notice_banner.dart';
 import 'package:hktransports/bus/ui/route_eta_view.dart';
 import 'package:hktransports/bus/ui/route_special_tag.dart';
 import 'package:hktransports/pages/homeIndexPage/nearby_routes.dart';
@@ -180,11 +179,6 @@ class _HomeContentState extends State<HomeContent>
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: AppUpdateBanner(),
-          ),
-        if (settings.useProprietaryNotice)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: NoticeBanner(),
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),

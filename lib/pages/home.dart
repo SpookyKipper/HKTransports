@@ -39,6 +39,7 @@ class _HomeShellState extends State<HomeShell> {
       settings.text('主頁', 'Home'),
       settings.text('路線搜尋', 'Search routes'),
       settings.text('交通快訊', 'Traffic news'),
+      settings.text('通告', 'Notices'),
     ];
 
     return Scaffold(
@@ -95,6 +96,16 @@ class _HomeShellState extends State<HomeShell> {
                           selected: _index == 2,
                           onTap: () => _selectPage(2),
                         ),
+                        // The notice feed is the only reason this page exists,
+                        // so its destination appears only while that feed is on.
+                        if (settings.useProprietaryNotice)
+                          _ToolbarDestination(
+                            icon: Icons.notifications_outlined,
+                            selectedIcon: Icons.notifications,
+                            label: settings.text('通告', 'Notices'),
+                            selected: _index == 3,
+                            onTap: () => _selectPage(3),
+                          ),
                       ],
                     ),
                   ),

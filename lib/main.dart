@@ -32,6 +32,7 @@ import 'package:hktransports/pages/homeIndexPage/traffic_news.dart';
 import 'package:hktransports/pages/search_page.dart';
 import 'package:hktransports/pages/licenses_page.dart';
 import 'package:hktransports/pages/notice_viewer_page.dart';
+import 'package:hktransports/pages/notices_page.dart';
 import 'package:hktransports/pages/proprietary_data_page.dart';
 import 'package:hktransports/pages/route.dart';
 import 'package:hktransports/pages/settings_page.dart';
@@ -86,6 +87,14 @@ final GoRouter _router = GoRouter(
             GoRoute(
               path: '/news',
               builder: (context, state) => const TrafficNews(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/notices',
+              builder: (context, state) => const NoticesPage(),
             ),
           ],
         ),

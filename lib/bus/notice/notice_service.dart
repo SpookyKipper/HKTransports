@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:hktransports/dataStore/objectbox.dart';
 import 'package:http/http.dart' as http;
 
 class AppNotice {
@@ -62,6 +61,13 @@ class AppNotice {
   }
 }
 
+/// The notices HK Bus ETA publishes, read as the feed sends them.
+///
+/// Nothing is hidden and nothing is remembered across reads: the page that shows
+/// them has no dismiss, so a notice the feed lists is a notice the reader can
+/// find again. The only notices left out are the ones the feed itself withdraws
+/// (`isShown` false, a date range that has not started or has ended) and the ones
+/// its own `probability` keeps for another launch.
 class NoticeService {
   static final Random _random = Random();
   static final Map<String, bool> _rolled = {};
@@ -74,13 +80,11 @@ class NoticeService {
     final dynamic decoded = jsonDecode(response.body);
     if (decoded is! List) return const [];
     final DateTime now = DateTime.now();
-    final Set<String> dismissed = _dismissedIds();
     final List<AppNotice> result = [];
     for (final dynamic value in decoded) {
       if (value is! Map<String, dynamic>) continue;
       final AppNotice notice = AppNotice.fromJson(value);
       if (!notice.isShown) continue;
-      if (dismissed.contains(notice.id)) continue;
       if (notice.startDate != null && notice.startDate!.isAfter(now)) continue;
       if (notice.endDate != null && notice.endDate!.isBefore(now)) continue;
       if (notice.probability < 1) {
@@ -93,22 +97,5 @@ class NoticeService {
       result.add(notice);
     }
     return result;
-  }
-
-  void dismiss(String id) {
-    final Set<String> ids = _dismissedIds()..add(id);
-    sp.setString('dismissedNotices', jsonEncode(ids.toList()));
-  }
-
-  Set<String> _dismissedIds() {
-    final String? raw = sp.getString('dismissedNotices');
-    if (raw == null || raw.isEmpty) return {};
-    try {
-      final dynamic decoded = jsonDecode(raw);
-      if (decoded is List) {
-        return decoded.map((dynamic value) => value.toString()).toSet();
-      }
-    } catch (_) {}
-    return {};
   }
 }
