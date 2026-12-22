@@ -16,8 +16,7 @@ const String defaultKmbRouteDataCheckUrl =
 const String _fallbackBaseLastUpdate = '20250509022620';
 const String _lastUpdateKey = 'kmb.routeData.lastUpdate';
 const String _updatedAtKey = 'kmb.routeData.updatedAt';
-const String _schemaKey = 'kmb.routeData.schema';
-const String _schemaVersion = '1';
+const String _downloadedSchemaKey = 'kmb.routeData.downloadedSchema';
 
 const String _fullStopSchema = '''
 CREATE TABLE IF NOT EXISTS kmb_routestopfile_ST (
@@ -75,6 +74,23 @@ CREATE TABLE IF NOT EXISTS slim.kmb_bound (
   PRIMARY KEY (route_no, bound_no, service_type)
 )''';
 
+/// Whether the installed KMB database has to be downloaded again as a whole.
+///
+/// The slim file carries the app version code its schema belongs to in SQLite's
+/// `user_version`, and appconfig's `schema` names the version the download url
+/// is compatible with. A device holding a file from another version does not
+/// take a delta onto a schema it does not know; it reads the url instead. Every
+/// device that updated from 0.1.4 holds an unstamped file, so `0` against the
+/// `8` of 0.2.0 downloads once.
+///
+/// [downloaded] is the schema this device last downloaded, which keeps a url
+/// that arrives without a stamp from downloading on every check.
+bool kmbDatabaseNeedsDownload({
+  required int stored,
+  required int schema,
+  required int downloaded,
+}) => schema > 0 && stored != schema && downloaded != schema;
+
 class KmbRouteDataException implements Exception {
   const KmbRouteDataException(this.message);
 
@@ -106,6 +122,25 @@ class KmbRouteDataService {
     return seconds == null || seconds <= 0
         ? null
         : DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  }
+
+  /// The app version code the installed database's schema belongs to.
+  ///
+  /// 0 when there is no database, or one written before the stamp existed, which
+  /// is every device that came up from 0.1.4.
+  Future<int> storedSchema() async {
+    final File file = await _databaseFile();
+    if (!await file.exists() || await file.length() == 0) return 0;
+    try {
+      final Database db = sqlite3.open(file.path, mode: OpenMode.readOnly);
+      try {
+        return db.userVersion;
+      } finally {
+        db.close();
+      }
+    } catch (_) {
+      return 0;
+    }
   }
 
   Future<int> storedBytes() async {
@@ -183,7 +218,7 @@ class KmbRouteDataService {
     }
     sp.removeString(_lastUpdateKey);
     sp.removeInt(_updatedAtKey);
-    sp.removeString(_schemaKey);
+    sp.removeInt(_downloadedSchemaKey);
   }
 
   Future<void> _ensureDownloaded({
@@ -191,12 +226,24 @@ class KmbRouteDataService {
     required bool force,
     required void Function(double? progress)? onProgress,
   }) async {
-    if (force) await delete();
+    final bool staleSchema = !force && await _schemaIsStale(remote);
+    if (force || staleSchema) await delete();
 
     if (!await isDownloaded() || storedLastUpdate == null) {
       await _bootstrap(remote, onProgress);
     }
     await _checkAndUpdate(remote, onProgress);
+  }
+
+  /// Whether the file on disk was built for another app version.
+  Future<bool> _schemaIsStale(KmbRouteDataConfig? remote) async {
+    final int schema = remote?.schema ?? 0;
+    if (schema <= 0 || !await isDownloaded()) return false;
+    return kmbDatabaseNeedsDownload(
+      stored: await storedSchema(),
+      schema: schema,
+      downloaded: sp.getInt(_downloadedSchemaKey) ?? 0,
+    );
   }
 
   Future<void> _bootstrap(
@@ -222,13 +269,18 @@ class KmbRouteDataService {
       if (_isSlimDatabase(base.path)) {
         await base.copy(newSlim.path);
       } else {
-        await _buildSlimFromBaseInIsolate(base.path, newSlim.path);
+        await _buildSlimFromBaseInIsolate(
+          base.path,
+          newSlim.path,
+          schema: remote.schema,
+        );
       }
       await _replaceDatabase(newSlim);
       final String baseline = remote.lastUpdate.isNotEmpty
           ? remote.lastUpdate
           : _fallbackBaseLastUpdate;
       _storeMetadata(baseline);
+      _storeDownloadedSchema(remote.schema);
       onProgress?.call(0.78);
     } finally {
       if (await base.exists()) await base.delete();
@@ -277,6 +329,7 @@ class KmbRouteDataService {
         fullPath: full.path,
         newSlimPath: newSlim.path,
         deltaPath: delta.path,
+        schema: remote?.schema ?? 0,
       );
       await _replaceDatabase(newSlim);
       _storeMetadata(serverLast);
@@ -384,7 +437,13 @@ class KmbRouteDataService {
     final int now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     sp.setString(_lastUpdateKey, lastUpdate);
     sp.setInt(_updatedAtKey, now);
-    sp.setString(_schemaKey, _schemaVersion);
+  }
+
+  /// Remembers the schema this device downloaded, so a url that arrives without
+  /// a stamp is not downloaded again on every check.
+  void _storeDownloadedSchema(int schema) {
+    if (schema <= 0) return;
+    sp.setInt(_downloadedSchemaKey, schema);
   }
 
   Future<KmbRouteDataReader?> _reader() async {
@@ -648,8 +707,14 @@ Set<String> _columns(Database db, String table) {
       .toSet();
 }
 
-Future<void> _buildSlimFromBaseInIsolate(String basePath, String slimPath) {
-  return Isolate.run(() => _buildSlimFromBase(basePath, slimPath));
+Future<void> _buildSlimFromBaseInIsolate(
+  String basePath,
+  String slimPath, {
+  required int schema,
+}) {
+  return Isolate.run(
+    () => _buildSlimFromBase(basePath, slimPath, schema: schema),
+  );
 }
 
 Future<void> _buildIncrementalSlimInIsolate({
@@ -657,6 +722,7 @@ Future<void> _buildIncrementalSlimInIsolate({
   required String fullPath,
   required String newSlimPath,
   required String deltaPath,
+  required int schema,
 }) {
   return Isolate.run(
     () => _buildIncrementalSlim(
@@ -664,11 +730,16 @@ Future<void> _buildIncrementalSlimInIsolate({
       fullPath: fullPath,
       newSlimPath: newSlimPath,
       deltaPath: deltaPath,
+      schema: schema,
     ),
   );
 }
 
-Future<void> _buildSlimFromBase(String basePath, String slimPath) async {
+Future<void> _buildSlimFromBase(
+  String basePath,
+  String slimPath, {
+  required int schema,
+}) async {
   final Database base = sqlite3.open(basePath);
   try {
     final bool valid = base
@@ -679,7 +750,7 @@ Future<void> _buildSlimFromBase(String basePath, String slimPath) async {
     if (!valid) {
       throw const KmbRouteDataException('KMB base database has no route table');
     }
-    _createSlimDatabase(base, slimPath);
+    _createSlimDatabase(base, slimPath, schema);
   } finally {
     base.close();
   }
@@ -690,6 +761,7 @@ Future<void> _buildIncrementalSlim({
   required String fullPath,
   required String newSlimPath,
   required String deltaPath,
+  required int schema,
 }) async {
   final Database full = sqlite3.open(fullPath);
   try {
@@ -725,13 +797,19 @@ Future<void> _buildIncrementalSlim({
     full.execute('DETACH DATABASE old');
     full.execute(_fullStopIndexes);
     await _applyDelta(full, deltaPath);
-    _createSlimDatabase(full, newSlimPath);
+    _createSlimDatabase(full, newSlimPath, schema);
   } finally {
     full.close();
   }
 }
 
-void _createSlimDatabase(Database source, String slimPath) {
+/// Writes the slim database, stamped with the app version code its schema
+/// belongs to.
+///
+/// The stamp travels with the file so a device can tell an older one from a
+/// newer one without a second source of truth, and a file rebuilt here from a
+/// delta keeps the stamp of the version that defines its shape.
+void _createSlimDatabase(Database source, String slimPath, int schema) {
   final File slimFile = File(slimPath);
   if (slimFile.existsSync()) slimFile.deleteSync();
   source.execute('ATTACH DATABASE ? AS slim', <Object?>[slimPath]);
@@ -757,6 +835,7 @@ void _createSlimDatabase(Database source, String slimPath) {
       FROM main.kmb_routeboundmaster_ST
       ''');
   } finally {
+    if (schema > 0) source.execute('PRAGMA slim.user_version = $schema');
     source.execute('DETACH DATABASE slim');
   }
   final Database slim = sqlite3.open(slimPath);

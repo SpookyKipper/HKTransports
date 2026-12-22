@@ -20,6 +20,7 @@ class KmbRouteDataConfig {
     required this.lastUpdate,
     required this.downloadUrl,
     this.checkUpdateUrl = '',
+    this.schema = 0,
   });
 
   factory KmbRouteDataConfig.fromJson(Map<String, dynamic> json) {
@@ -27,12 +28,21 @@ class KmbRouteDataConfig {
       lastUpdate: json['lastUpdate']?.toString().trim() ?? '',
       checkUpdateUrl: json['checkUpdateUrl']?.toString().trim() ?? '',
       downloadUrl: json['downloadUrl']?.toString().trim() ?? '',
+      schema: _asInt(json['schema']) ?? 0,
     );
   }
 
   final String lastUpdate;
   final String checkUpdateUrl;
   final String downloadUrl;
+
+  /// The app version code the download url's slim database schema belongs to.
+  ///
+  /// It names the first version that reads the file, so `0.2.0+8` and a later
+  /// release that leaves the slim schema alone both carry `8`; it only moves
+  /// when the file's shape does. 0 means the config says nothing, and nothing
+  /// is checked.
+  final int schema;
 
   bool get isDownloadable => downloadUrl.isNotEmpty;
 }

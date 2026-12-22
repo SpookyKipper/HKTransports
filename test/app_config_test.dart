@@ -24,6 +24,22 @@ AppConfig _config({
 }
 
 void main() {
+  test('reads the schema the KMB download url is built for', () {
+    final KmbRouteDataConfig config =
+        KmbRouteDataConfig.fromJson(<String, dynamic>{
+          'lastUpdate': '20261222022617',
+          'downloadUrl': 'https://example.test/kmb.db',
+          'schema': 8,
+        });
+    expect(config.schema, 8);
+    expect(config.isDownloadable, isTrue);
+
+    final KmbRouteDataConfig unstated = KmbRouteDataConfig.fromJson(
+      <String, dynamic>{'downloadUrl': 'https://example.test/kmb.db'},
+    );
+    expect(unstated.schema, 0);
+  });
+
   test('parses version codes and proprietary API minima', () {
     final AppConfig config = AppConfig.fromJson(<String, dynamic>{
       'app': 'com.spookysrv.hktransports',
