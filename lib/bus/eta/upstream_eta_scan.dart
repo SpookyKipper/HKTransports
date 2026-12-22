@@ -83,7 +83,9 @@ class UpstreamEtaNotice {
 /// above and this one, the distance column puts it nearer this stop, or it is
 /// rolling up to it. The banner has a wording for that (`準備揚手啦`), so it is
 /// made whenever the viewed stop's own row still waits for its bus
-/// ([etaWaitsForItsBus]). A row with no distance, or one the feed has left
+/// ([etaWaitsForItsBus]), or whenever the bus is standing at the stop above
+/// ([busAtPrevious]), which makes this stop the next one it calls at whatever
+/// this stop's own row says. A row with no distance, or one the feed has left
 /// behind, is refused: the banner could only repeat a bus that is not coming.
 UpstreamEtaNotice? upstreamEtaNoticeFrom({
   required int currentIndex,
@@ -94,11 +96,17 @@ UpstreamEtaNotice? upstreamEtaNoticeFrom({
   /// Whether the viewed stop's own row still waits for its bus, which is what
   /// the banner's `準備揚手啦` says.
   bool viewedStopWaits = false,
+
+  /// Whether the bus holds the stop above this one, so this stop is where it
+  /// calls next even though nothing here says a bus is coming.
+  bool busAtPrevious = false,
 }) {
   final int stopIndex = target.stopIndex;
   final DateTime? eta = etaAtStop;
   if (stopIndex > currentIndex || eta == null) return null;
-  if (stopIndex == currentIndex && !viewedStopWaits) return null;
+  if (stopIndex == currentIndex && !viewedStopWaits && !busAtPrevious) {
+    return null;
+  }
   return UpstreamEtaNotice(
     currentIndex: currentIndex,
     stopIndex: stopIndex,
@@ -162,5 +170,8 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
     etaAtStop: rows[target.stopIndex]?.first,
     scheduled: scheduled,
     viewedStopWaits: viewedStopWaits,
+    // The stop above reporting the bus there makes this stop the next one that
+    // bus calls at, whether or not this stop's own row says a bus is coming.
+    busAtPrevious: byIndex[currentIndex - 1]?.arrived ?? false,
   );
 }

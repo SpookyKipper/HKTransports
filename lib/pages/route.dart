@@ -543,7 +543,7 @@ class _RoutePageState extends State<_RoutePage> {
     if (time == null) return first;
     final bool stale =
         DateTime.now().toUtc().difference(time.toUtc()) >= _staleEta;
-    if (!stale || !_isAtStop(first) || etas.length < 2) return first;
+    if (!stale || !etaBusAtStop(first) || etas.length < 2) return first;
     return etas[1];
   }
 
@@ -701,27 +701,11 @@ class _RoutePageState extends State<_RoutePage> {
       _ => false,
     };
     if (!supportsMarkers) return null;
-    final bool atStop = forceAtStop || _isAtStop(eta);
+    final bool atStop = forceAtStop || etaBusAtStop(eta);
     if (!atStop) {
       if (!hasDistance || eta.isScheduledLike) return null;
     }
     return (eta: eta, stopIndex: stopIndex, atStop: atStop);
-  }
-
-  bool _isAtStop(BusEta eta) {
-    if (etaArrivedAtStop(eta)) return true;
-    final String status = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
-        .toLowerCase();
-    if (status.contains('已到達') ||
-        status.contains('已到站') ||
-        status.contains('arrived') ||
-        status.contains('正在離') ||
-        status.contains('leaving') ||
-        status.contains('departing')) {
-      return true;
-    }
-    final double? distance = _effectiveDistance(eta);
-    return distance != null && distance <= 0;
   }
 
   /// The proprietary distance, used as reported.
@@ -887,7 +871,7 @@ class _RoutePageState extends State<_RoutePage> {
   /// Whether the row the app follows at a stop reports the bus at that stop.
   bool _rowReportsAtStop(List<BusEta>? rows) {
     final BusEta? row = _firstEta(rows);
-    return row != null && _isAtStop(row);
+    return row != null && etaBusAtStop(row);
   }
 
   /// Walks upstream for the expanded stop and sets the banner and the marker
@@ -897,10 +881,7 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
     final int requestId = ++_upstreamEtaRequestId;
-    final UpstreamWalk? walk = await _resolveUpstream(
-      index,
-      useCache: useCache,
-    );
+    final UpstreamWalk? walk = await _resolveUpstream(index);
     if (!mounted ||
         requestId != _upstreamEtaRequestId ||
         _expandedIndex != index) {
@@ -913,6 +894,11 @@ class _RoutePageState extends State<_RoutePage> {
     }
     _setMapTargetFromWalk(index, walk);
     final BusEta? current = _firstEta(_etasWithoutPlaceholder(index));
+    // A bus standing at the stop above makes this stop the next one it calls
+    // at, so the banner has the wording for this stop even when its own row
+    // cannot say a bus is coming.
+    final bool busAtPreviousStop =
+        index > 0 && _rowReportsAtStop(walk.stopRows[index - 1]);
     _setUpstreamEtaNotice(
       upstreamEtaNoticeFrom(
         currentIndex: index,
@@ -922,6 +908,7 @@ class _RoutePageState extends State<_RoutePage> {
         // A row that still reports a distance at this stop is a bus on its way
         // here, so the banner has the wording for it.
         viewedStopWaits: etaWaitsForItsBus(current, DateTime.now().toUtc()),
+        busAtPrevious: busAtPreviousStop,
       ),
     );
   }
@@ -937,11 +924,17 @@ class _RoutePageState extends State<_RoutePage> {
   }
 
   /// The marker for a resolved walk, or null when the row cannot place it.
+  ///
+  /// The pin holds the dot on the stop above the answer, because that is the
+  /// stop the bus is standing on; the answer itself is where it calls next.
   ({BusEta eta, int stopIndex, bool atStop})? _mapTargetForWalk(
     UpstreamWalk walk,
     AppSettings settings,
   ) {
-    final int stopIndex = walk.target.stopIndex;
+    final int stopIndex = walk.target.pinnedAtPrevious
+        ? walk.target.stopIndex - 1
+        : walk.target.stopIndex;
+    if (stopIndex < 0) return null;
     final BusEta? row = firstRowWithTime(walk.stopRows[stopIndex]);
     if (row == null) return null;
     return _mapTargetFor(

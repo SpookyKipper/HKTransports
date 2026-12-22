@@ -130,10 +130,10 @@ void main() {
         ),
         sample(6, 12, 32),
       ],
-      viewedStopWaits: true,
     );
     // The bus has reached 7, so 7 cannot be its next stop: the viewed stop is,
-    // and the banner says to get ready there rather than pointing at 7.
+    // and the banner says to get ready there rather than pointing at 7. The bus
+    // standing at 7 is what says so, with or without a row here waiting.
     expect(notice, isNotNull);
     expect(notice!.stopIndex, current);
     expect(notice.remainingStops, 0);

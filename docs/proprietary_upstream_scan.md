@@ -299,7 +299,7 @@ still report the stop the times named.
 
 ## At stop
 
-`_isAtStop` accepts any of:
+`etaBusAtStop` accepts any of:
 
 - a KMB proprietary distance below `0.05 km` (`etaArrivedAtStop`);
 - a status text saying so: `已到達`, `已到站`, `arrived`, `正在離`, `leaving`,
@@ -371,6 +371,12 @@ distance, but it is shorter than the road between the two stops, which the bus
 cannot cover instantly. The expanded stop's own distance is ignored in every
 other case because, again, a positive distance proves nothing.
 
+The hold is the marker's: it says where the bus is, so the dot goes to `N-1` and
+is drawn marked at-stop. The answer is still `N`, because `N` is the stop that
+bus calls at next, and the banner reads it as `準備揚手啦`. Naming `N-1` would
+put the bus behind the stop it has already left, and for an arrival it would
+announce a stop whose own row reads `已到達`.
+
 Neither case applies while the expanded stop is the nearer of the two:
 
 ```text
@@ -392,6 +398,20 @@ either side leaves the comparison undecided.
 The pin needs `g`, so a route without waypoints can only pin on an arrival. It
 reads the stop above, so it only exists while upstream scanning is on.
 
+### A stop shown as arrived
+
+A row whose stop is already reached cannot be the next stop, and the page draws
+that row as `已到達`. So the answer walks past every stop whose own row says the
+bus is there, up to the expanded stop, whichever rule above put it there
+(`_pastArrivedStops`). The same predicate backs the label, the stale-row switch
+and the pin: `etaBusAtStop` reads a KMB distance under `0.05 km`, the Citybus
+popup's `已到達` / `正在離開` / `departing`, and a distance of `0 km` or less.
+
+Only a proprietary feed can say a bus is at a stop at all, because it is the
+distance that marks the arrival. Open data carries neither a distance nor a
+status, so a times-only walk has nothing to move past, and a stop reading
+`0.04 km` still ends the walk where the ordinary rules put it.
+
 ## The banner at the viewed stop
 
 `N` can be the answer itself: the rows disagree on the leg between `N-1` and
@@ -404,6 +424,11 @@ reached `N-1`. The banner has something to say there as well, and
 time has already passed is refused too, because the banner could only repeat a
 bus that is gone; a row still to come keeps its banner, including one that
 reports the bus standing at the stop, where `準備揚手啦` is exactly right.
+
+The one other way to be told `N` is the answer is the stop above holding the bus
+(`busAtPrevious`). A bus standing at `N-1` calls at `N` next whatever `N`'s own
+row says, so the banner says to wave even when that row is a minute behind the
+clock or carries no distance at all.
 
 Making this a `>=` comparison is what removed the banner on live data: KMB 290A
 at 將軍澳廣場 with a bus six minutes out resolved to the viewed stop, the notice

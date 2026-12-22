@@ -7,6 +7,7 @@
 library;
 
 import 'package:hktransports/bus/eta/bus_position_resolver.dart';
+import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 
 /// How many stops above the expanded one a per-stop walk may read.
@@ -208,6 +209,41 @@ bool _stopWaitsForItsBus(
   return etaWaitsForItsBus(firstRowWithTime(stopRows[index]), now);
 }
 
+/// Whether a stop's own row puts its bus there.
+///
+/// The row is read the way the list reads it, so the two cannot disagree about
+/// a stop shown as `已到達`.
+bool _stopReportsArrived(Map<int, List<BusEta>> stopRows, int index) {
+  final BusEta? row = firstRowWithTime(stopRows[index]);
+  return row != null && etaBusAtStop(row);
+}
+
+/// The answer, moved past the stops whose own rows put the bus there.
+///
+/// A stop the bus has reached cannot be the stop it is heading for: the list
+/// underneath the banner draws that row as `已到達`, so naming it would
+/// contradict the row and be wrong about the bus. Its next stop is the one after
+/// it, and within one column that is where the answer goes. The walk only reads
+/// towards the origin, so it never moves past the expanded stop, and only a
+/// proprietary feed can say a bus is at a stop at all (see [etaBusAtStop]).
+UpstreamTarget _pastArrivedStops({
+  required UpstreamTarget target,
+  required int expandedIndex,
+  required Map<int, List<BusEta>> stopRows,
+}) {
+  int stopIndex = target.stopIndex;
+  while (stopIndex < expandedIndex &&
+      _stopReportsArrived(stopRows, stopIndex)) {
+    stopIndex++;
+  }
+  if (stopIndex == target.stopIndex) return target;
+  return UpstreamTarget(
+    stopIndex: stopIndex,
+    reachedBound: target.reachedBound,
+    pinnedAtPrevious: target.pinnedAtPrevious,
+  );
+}
+
 /// How soon the expanded stop's own row has to arrive for that stop to be the
 /// one the bus is heading for, whatever the rows above it agree on.
 ///
@@ -269,7 +305,9 @@ bool ladderReachesTheOrigin({
 /// - a shorter distance at the expanded stop than at the stop above makes this
 ///   stop the one it is heading for, because the column puts the bus nearer it;
 /// - otherwise the stop above holds the bus when it reports arrived, or when
-///   the road to the expanded stop is longer than the distance left to it.
+///   the road to the expanded stop is longer than the distance left to it, and
+///   this stop is the one that bus calls at next ([pinnedAtPrevious] then says
+///   where the bus stands).
 ///
 /// [expandedStopWaits] is the expanded stop's own row saying a bus is coming;
 /// it keeps the stop above from moving the answer back.
@@ -328,7 +366,7 @@ UpstreamTarget _settleTarget({
   );
   if (!pinned) return target;
   return UpstreamTarget(
-    stopIndex: expandedIndex - 1,
+    stopIndex: expandedIndex,
     reachedBound: target.reachedBound,
     pinnedAtPrevious: true,
   );
@@ -424,16 +462,20 @@ UpstreamWalk? walkKmbRoute({
     ladder: ladder,
   );
   return UpstreamWalk(
-    target: _settleTarget(
-      target: resolved,
+    target: _pastArrivedStops(
+      target: _settleTarget(
+        target: resolved,
+        expandedIndex: expandedIndex,
+        atOrigin: atOrigin,
+        previousArrived: previousArrived,
+        previousGapMeters: previousGapMeters,
+        expandedDistanceKm: expandedDistanceKm,
+        previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
+        expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
+        expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
+      ),
       expandedIndex: expandedIndex,
-      atOrigin: atOrigin,
-      previousArrived: previousArrived,
-      previousGapMeters: previousGapMeters,
-      expandedDistanceKm: expandedDistanceKm,
-      previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
-      expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
-      expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
+      stopRows: stopRows,
     ),
     rows: rows,
     stopRows: stopRows,
@@ -544,16 +586,20 @@ Future<UpstreamWalk?> walkStopByStop({
     ladder: ladder,
   );
   return UpstreamWalk(
-    target: _settleTarget(
-      target: resolved,
+    target: _pastArrivedStops(
+      target: _settleTarget(
+        target: resolved,
+        expandedIndex: expandedIndex,
+        atOrigin: atOrigin,
+        previousArrived: previousArrived,
+        previousGapMeters: previousGapMeters,
+        expandedDistanceKm: expandedDistanceKm,
+        previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
+        expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
+        expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
+      ),
       expandedIndex: expandedIndex,
-      atOrigin: atOrigin,
-      previousArrived: previousArrived,
-      previousGapMeters: previousGapMeters,
-      expandedDistanceKm: expandedDistanceKm,
-      previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
-      expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
-      expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
+      stopRows: stopRows,
     ),
     rows: rows,
     stopRows: stopRows,

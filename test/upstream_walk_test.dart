@@ -8,7 +8,13 @@ DateTime at(int hour, int minute, [int second = 0]) =>
     DateTime.utc(2026, 11, 29, hour - 8, minute, second);
 
 /// One departure row, with a distance when the proprietary feed reports one.
-BusEta row(DateTime? eta, {double? distanceKm, bool otherServiceBus = false}) {
+BusEta row(
+  DateTime? eta, {
+  double? distanceKm,
+  bool otherServiceBus = false,
+  String? statusZh,
+  bool kmbProprietary = false,
+}) {
   return BusEta(
     company: BusCompany.kmb,
     eta: eta,
@@ -19,6 +25,8 @@ BusEta row(DateTime? eta, {double? distanceKm, bool otherServiceBus = false}) {
     etaSeq: 1,
     distanceKm: distanceKm,
     otherServiceBus: otherServiceBus,
+    statusZh: statusZh,
+    kmbProprietary: kmbProprietary,
   );
 }
 
@@ -211,7 +219,9 @@ void main() {
       expect(nearer.target.pinnedAtPrevious, isFalse);
 
       // The same short distance, but the stop above reads shorter still, so the
-      // gap rule stands and the bus is held there.
+      // gap rule stands and the bus is held there. Stop 1 is where the bus is,
+      // not where it is going: the answer is stop 2, the stop it calls at next,
+      // and the pin is what keeps the dot on stop 1.
       final UpstreamWalk? held = walk(
         times,
         expanded: 2,
@@ -220,7 +230,7 @@ void main() {
           2: measured(at(12, 0), 0.05),
         },
       );
-      expect(held!.target.stopIndex, 1);
+      expect(held!.target.stopIndex, 2);
       expect(held.target.pinnedAtPrevious, isTrue);
     });
 
@@ -302,6 +312,9 @@ void main() {
     });
 
     test('the stop above holds the bus when it reports an arrival', () {
+      // Stop 1 reports the bus arrived, which the list draws as `已到達`, so it
+      // cannot be the stop the bus is heading for: this stop is, and the pin
+      // puts the dot on stop 1.
       final UpstreamWalk? result = walk(
         <int, List<BusEta>>{
           1: rows(<DateTime?>[at(12, 1)]),
@@ -310,8 +323,24 @@ void main() {
         expanded: 2,
         previousArrived: true,
       );
-      expect(result!.target.stopIndex, 1);
+      expect(result!.target.stopIndex, 2);
       expect(result.target.pinnedAtPrevious, isTrue);
+    });
+
+    test('a stop whose row says the bus is there is not the next stop', () {
+      // The bus is 20 m from stop 1 and its clock there is still ahead, which
+      // the list shows as `已到達` with no distance at all. Reading the times
+      // alone names stop 1, and stop 1 is where the bus already is.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          1: <BusEta>[row(at(12, 2), distanceKm: 0.02, kmbProprietary: true)],
+          2: rows(<DateTime?>[at(12, 4)]),
+          3: rows(<DateTime?>[at(12, 6)]),
+        },
+        expanded: 3,
+        now: at(12, 1, 30),
+      );
+      expect(result!.target.stopIndex, 2);
     });
 
     test('the expanded stop keeps the bus when its own row waits', () {
@@ -431,7 +460,7 @@ void main() {
         previousArrived: true,
         now: at(12, 10),
       );
-      expect(result!.target.stopIndex, 2);
+      expect(result!.target.stopIndex, 3);
       expect(result.target.pinnedAtPrevious, isTrue);
     });
 
@@ -799,8 +828,27 @@ void main() {
         expanded: 3,
         previousArrived: true,
       );
-      expect(result!.target.stopIndex, 2);
+      expect(result!.target.stopIndex, 3);
       expect(result.target.pinnedAtPrevious, isTrue);
+    });
+
+    test('a Citybus stop that says arrived is not the next stop', () async {
+      // The popup answers `已到達` at stop 1 while its clock there is still
+      // ahead, and the stop above it is empty, so the times name stop 1. The
+      // row under the banner would then read 已到達 while the banner announced
+      // that same stop, so the answer is stop 2, where the bus calls next.
+      final UpstreamWalk? result = await walk(
+        <int, List<BusEta>>{
+          1: <BusEta>[row(at(12, 2), statusZh: '已到達')],
+          2: rows(<DateTime?>[at(12, 4)]),
+          3: rows(<DateTime?>[at(12, 6)]),
+        },
+        expanded: 3,
+        readDistances: true,
+        now: at(12, 1),
+      );
+      expect(result!.target.stopIndex, 2);
+      expect(result.target.pinnedAtPrevious, isFalse);
     });
 
     test('a failed read ends the walk rather than inventing a stop', () async {

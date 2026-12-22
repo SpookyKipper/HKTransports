@@ -58,6 +58,26 @@ bool etaArrivedAtStop(BusEta eta) {
   return _isKmbProprietary(eta) && distance != null && distance < 0.05;
 }
 
+/// Whether the row puts its bus at the stop, which the list draws as `已到達`.
+///
+/// Only a proprietary feed can say this, because it is the distance that marks
+/// the arrival: KMB reports under 0.05 km at a stop the bus has reached, and the
+/// Citybus popup says `已到達` or `正在離開` beside a distance of its own. Open
+/// data carries neither, so a times-only read never has an arrived stop.
+///
+/// A stop whose row says this cannot be the stop the bus is heading for: the bus
+/// is on it, and the next one it calls at is the stop after it.
+bool etaBusAtStop(BusEta eta) {
+  if (etaArrivedAtStop(eta)) return true;
+  final double? distance = eta.distanceKm;
+  if (distance != null && distance <= 0) return true;
+  final String text = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
+      .toLowerCase();
+  return _statusArrived(eta) ||
+      _statusLeaving(eta) ||
+      text.contains('departing');
+}
+
 /// The minute portion of an ETA row.
 ///
 /// Citybus proprietary rows keep their literal minute text and special states.

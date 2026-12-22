@@ -106,8 +106,9 @@ class UpstreamTarget {
   /// or -1 when none did.
   final int reachedBound;
 
-  /// The stop above the expanded stop is where the bus actually is, so the
-  /// marker belongs there rather than at [stopIndex].
+  /// The stop above [stopIndex] holds the bus, so the marker belongs there
+  /// rather than at [stopIndex]. The answer stays on the stop that bus calls at
+  /// next, because a stop the bus is standing on cannot be its next one.
   final bool pinnedAtPrevious;
 }
 
