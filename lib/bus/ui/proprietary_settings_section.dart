@@ -148,6 +148,8 @@ class _EndpointTile extends StatelessWidget {
             const _KmbInterchangeDownloadDialog(),
       );
       if (!context.mounted) return;
+      await _turnOffWhenDownloadFailed(context, settings, downloaded);
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -157,8 +159,9 @@ class _EndpointTile extends StatelessWidget {
                     'KMB/LWB interchange data downloaded',
                   )
                 : settings.text(
-                    '九巴/龍運轉乘資料下載失敗，可在「更新資料」重試',
-                    'KMB/LWB interchange data download failed. Retry in Update data.',
+                    '九巴/龍運轉乘資料下載失敗，已關閉此來源，可在「更新資料」重試',
+                    'KMB/LWB interchange data download failed, source turned off. '
+                        'Retry in Update data.',
                   ),
           ),
         ),
@@ -179,14 +182,17 @@ class _EndpointTile extends StatelessWidget {
             _KmbRouteDataDownloadDialog(remote: kmbRemote!),
       );
       if (!context.mounted) return;
+      await _turnOffWhenDownloadFailed(context, settings, downloaded);
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             downloaded == true
                 ? settings.text('九巴/龍運路線資料已下載', 'KMB/LWB route data downloaded')
                 : settings.text(
-                    '九巴/龍運路線資料下載失敗，可在「更新資料」重試',
-                    'KMB/LWB route data download failed. Retry in Update data.',
+                    '九巴/龍運路線資料下載失敗，已關閉此來源，可在「更新資料」重試',
+                    'KMB/LWB route data download failed, source turned off. '
+                        'Retry in Update data.',
                   ),
           ),
         ),
@@ -207,6 +213,8 @@ class _EndpointTile extends StatelessWidget {
       builder: (BuildContext dialogContext) => const _CitybusDownloadDialog(),
     );
     if (!context.mounted) return;
+    await _turnOffWhenDownloadFailed(context, settings, downloaded);
+    if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -216,12 +224,30 @@ class _EndpointTile extends StatelessWidget {
                   'Citybus proprietary route data downloaded',
                 )
               : settings.text(
-                  '城巴專有路線資料下載失敗，可在「更新資料」重試',
-                  'Citybus proprietary data download failed. Retry in Update data.',
+                  '城巴專有路線資料下載失敗，已關閉此來源，可在「更新資料」重試',
+                  'Citybus proprietary data download failed, source turned off. '
+                      'Retry in Update data.',
                 ),
         ),
       ),
     );
+  }
+
+  /// Turns the source back off when the download it asked for did not arrive.
+  ///
+  /// The switch is the only view the reader has of a source being on, so a
+  /// failed download cannot leave it on: the switch would claim data the app
+  /// does not have, and the pages reading that source would quietly show less
+  /// while the switch said otherwise. Going off through [_setEndpoint] runs the
+  /// same cleanup as the reader's own off, so a half-written download cannot
+  /// sit behind a source that is now disabled.
+  Future<void> _turnOffWhenDownloadFailed(
+    BuildContext context,
+    AppSettings settings,
+    bool? downloaded,
+  ) async {
+    if (downloaded == true) return;
+    await _setEndpoint(context, settings, false);
   }
 
   IconData _icon(ProprietaryEndpoint endpoint) {
