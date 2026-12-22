@@ -441,10 +441,16 @@ class _RoutePageState extends State<_RoutePage> {
     if (!useUpstreamCache) {
       _etaService.invalidateKmbRouteCache(widget.route);
     }
-    // Only a press drops the Citybus popup memory. The refresh cycle passes
-    // `useUpstreamCache: false` every 30 seconds, and clearing it there would
-    // re-read every upstream stop on every cycle instead of once per scan.
-    if (manualReload) _etaService.invalidateCitybusStatuses();
+    // A press is the one refresh that reads nothing from before it: the Citybus
+    // popup memory and this page's own stop memory go, so the banner and the
+    // marker are both recalculated from rows fetched after the press. The
+    // refresh cycle only passes `useUpstreamCache: false` every 30 seconds, and
+    // clearing the popup there would re-read every upstream stop on every cycle
+    // instead of once per scan.
+    if (manualReload) {
+      _etaService.invalidateCitybusStatuses();
+      _routeStopEtaCache.clear();
+    }
     setState(() => _loading.add(index));
     try {
       final List<BusEta> etas = await _fetchRouteStopEtas(index);
@@ -455,7 +461,10 @@ class _RoutePageState extends State<_RoutePage> {
         _etaFailed.remove(index);
       });
       _maybeScheduleCitybusShortRetry(index, etas);
-      unawaited(_resolveMapBusTarget());
+      // The marker reads the same rows the banner does, so it takes the same
+      // memory: a press that leaves it reading the page's cache would place the
+      // dot from rows fetched before the press.
+      unawaited(_resolveMapBusTarget(useCache: useUpstreamCache));
       if (scanUpstream && _expandedIndex == index) {
         unawaited(_scanUpstreamEta(index, useCache: useUpstreamCache));
       }
@@ -603,7 +612,7 @@ class _RoutePageState extends State<_RoutePage> {
     return target;
   }
 
-  Future<void> _resolveMapBusTarget() async {
+  Future<void> _resolveMapBusTarget({bool useCache = true}) async {
     final int requestId = ++_mapBusTargetRequestId;
     final int? index = _expandedIndex;
     final AppSettings settings = _settings;
@@ -652,7 +661,10 @@ class _RoutePageState extends State<_RoutePage> {
 
     // The same walk the banner reads decides the stop; the row's own distance
     // decides where along the route the dot sits.
-    final UpstreamWalk? walk = await _resolveUpstream(index);
+    final UpstreamWalk? walk = await _resolveUpstream(
+      index,
+      useCache: useCache,
+    );
     if (!mounted ||
         _disposed ||
         requestId != _mapBusTargetRequestId ||
@@ -881,7 +893,10 @@ class _RoutePageState extends State<_RoutePage> {
       return;
     }
     final int requestId = ++_upstreamEtaRequestId;
-    final UpstreamWalk? walk = await _resolveUpstream(index);
+    final UpstreamWalk? walk = await _resolveUpstream(
+      index,
+      useCache: useCache,
+    );
     if (!mounted ||
         requestId != _upstreamEtaRequestId ||
         _expandedIndex != index) {

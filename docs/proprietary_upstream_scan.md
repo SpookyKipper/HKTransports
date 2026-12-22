@@ -435,6 +435,20 @@ at 將軍澳廣場 with a bus six minutes out resolved to the viewed stop, the n
 was thrown away, and nothing was drawn above the rows. Suppressing it again on
 an arrival took the banner off a stop whose bus was standing there.
 
+## The reload press
+
+The refresh cycle and the reload button both re-read the expanded stop, but only
+the press is allowed to read nothing from before it: `_fetch` takes
+`manualReload`, which drops the Citybus popup memory and this page's own stop
+memory, and it hands the same `useUpstreamCache: false` to `_resolveMapBusTarget`
+so the marker's walk cannot be placed from rows fetched before the press. The
+cycle keeps both memories, because re-reading nine upstream stops every thirty
+seconds is what the popup memory exists to prevent.
+
+The banner follows the same fetch: `_scanUpstreamEta` runs after the rows are in
+hand, so a press recalculates the answer from the route-wide KMB response and
+the Citybus popup as they stand now.
+
 ## Stale first row
 
 `_normalise` sorts and de-duplicates every fetched list once, by usable time.
