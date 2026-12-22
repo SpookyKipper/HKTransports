@@ -159,9 +159,8 @@ class _EndpointTile extends StatelessWidget {
                     'KMB/LWB interchange data downloaded',
                   )
                 : settings.text(
-                    '九巴/龍運轉乘資料下載失敗，已關閉此來源，可在「更新資料」重試',
-                    'KMB/LWB interchange data download failed, source turned off. '
-                        'Retry in Update data.',
+                    '九巴/龍運轉乘資料下載失敗，可在「更新資料」重試',
+                    'KMB/LWB interchange data download failed. Retry in Update data.',
                   ),
           ),
         ),
@@ -190,9 +189,8 @@ class _EndpointTile extends StatelessWidget {
             downloaded == true
                 ? settings.text('九巴/龍運路線資料已下載', 'KMB/LWB route data downloaded')
                 : settings.text(
-                    '九巴/龍運路線資料下載失敗，已關閉此來源，可在「更新資料」重試',
-                    'KMB/LWB route data download failed, source turned off. '
-                        'Retry in Update data.',
+                    '九巴/龍運路線資料下載失敗，可在「更新資料」重試',
+                    'KMB/LWB route data download failed. Retry in Update data.',
                   ),
           ),
         ),
@@ -224,9 +222,8 @@ class _EndpointTile extends StatelessWidget {
                   'Citybus proprietary route data downloaded',
                 )
               : settings.text(
-                  '城巴專有路線資料下載失敗，已關閉此來源，可在「更新資料」重試',
-                  'Citybus proprietary data download failed, source turned off. '
-                      'Retry in Update data.',
+                  '城巴專有路線資料下載失敗，可在「更新資料」重試',
+                  'Citybus proprietary data download failed. Retry in Update data.',
                 ),
         ),
       ),
@@ -241,6 +238,9 @@ class _EndpointTile extends StatelessWidget {
   /// while the switch said otherwise. Going off through [_setEndpoint] runs the
   /// same cleanup as the reader's own off, so a half-written download cannot
   /// sit behind a source that is now disabled.
+  ///
+  /// The bar only reports the failure: the switch going back is the whole
+  /// answer, and saying it as well is noise.
   Future<void> _turnOffWhenDownloadFailed(
     BuildContext context,
     AppSettings settings,
