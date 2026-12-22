@@ -109,7 +109,7 @@ Map<int, String> kmbStopCodesFromResponse(
     }
     final int? seq = int.tryParse('${value['Seq'] ?? ''}'.trim());
     if (seq == null) continue;
-    final int index = seq == 999 ? stopCount - 1 : seq;
+    final int index = seq == kmbTerminusSeq ? stopCount - 1 : seq;
     if (index < 0 || index >= stopCount) continue;
     final String? code =
         stopCodeInName('${value['EName'] ?? ''}') ??

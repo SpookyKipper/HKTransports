@@ -19,6 +19,7 @@ import 'package:hktransports/bus/eta/upstream_eta_scan.dart';
 import 'package:hktransports/bus/eta/upstream_walk.dart';
 import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/citybus_retry.dart';
+import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
 import 'package:hktransports/bus/kmb/kmb_stop_codes.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
@@ -180,12 +181,25 @@ class _RoutePageState extends State<_RoutePage> {
     );
     _kmbStopCodesEnabled = enabled;
     if (!enabled || !widget.route.companies.contains(BusCompany.kmb)) return;
-    unawaited(
-      KmbStopCodes.fetch(widget.route).then((Map<int, String> codes) {
-        if (!mounted || _disposed || codes.isEmpty) return;
-        setState(() => _kmbStopCodes = codes);
-      }),
-    );
+    unawaited(_resolveKmbStopCodes());
+  }
+
+  /// The codes KMB prints beside this route's stops.
+  ///
+  /// KMB's own route data keeps them at the end of each stop name, so the
+  /// downloaded database answers without a request and the chips are there as
+  /// the page opens. That request is what used to put them on screen a beat
+  /// late, so it survives only for the databases that cannot answer: one built
+  /// before the names were kept, one that is not downloaded, or one that holds
+  /// no code at all for this route.
+  Future<void> _resolveKmbStopCodes() async {
+    final Map<int, String>? stored = await KmbRouteDataService.instance
+        .stopCodes(widget.route);
+    final Map<int, String> codes = stored == null || stored.isEmpty
+        ? await KmbStopCodes.fetch(widget.route)
+        : stored;
+    if (!mounted || _disposed || codes.isEmpty) return;
+    setState(() => _kmbStopCodes = codes);
   }
 
   void _autoFocusNearestStation() {

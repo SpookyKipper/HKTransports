@@ -49,12 +49,21 @@ CREATE INDEX IF NOT EXISTS kmb_routeboundmaster_ST_idx
 ON kmb_routeboundmaster_ST (route_no, bound_no, service_type);
 ''';
 
+/// The slim stop table, which keeps the stop names as well as the address
+/// lines.
+///
+/// KMB prints a code on the pole that appears nowhere else in the data the app
+/// holds: `CHOI MING BUS TERMINUS` in the route-fare list, and the slim
+/// database's `CHOI MING PUBLIC TRANSPORT` address line, carry no `TK915`. The
+/// code is at the end of KMB's own `stop_name` (`CHOI MING BUS TERMINUS
+/// (TK915)`), so the name is kept and read with `stopCodeInName`.
 const String _slimStopSchema = '''
 CREATE TABLE IF NOT EXISTS slim.kmb_stop (
   route_no TEXT NOT NULL, bound TEXT NOT NULL,
   stop_seq INTEGER NOT NULL, service_type TEXT NOT NULL,
   stop_loc1 TEXT, stop_loc2 TEXT, stop_loc3 TEXT,
   stop_loc_chi1 TEXT, stop_loc_chi2 TEXT, stop_loc_chi3 TEXT,
+  stop_name TEXT, stop_name_chi TEXT,
   PRIMARY KEY (route_no, bound, stop_seq, service_type)
 )''';
 
@@ -154,6 +163,16 @@ class KmbRouteDataService {
   Future<String?> serviceDescription(RouteEntry route, String language) async {
     final KmbRouteDataReader? reader = await _reader();
     return reader?.serviceDescription(route, language);
+  }
+
+  /// Stop position on the route -> the code KMB prints on the pole there.
+  ///
+  /// Null when the answer cannot come from the database, either because it is
+  /// not downloaded or because it predates the stop names, so a caller knows to
+  /// ask KMB instead of showing nothing.
+  Future<Map<int, String>?> stopCodes(RouteEntry route) async {
+    final KmbRouteDataReader? reader = await _reader();
+    return reader?.stopCodes(route);
   }
 
   Future<void> delete() async {
@@ -417,6 +436,53 @@ class KmbRouteDataReader {
   KmbRouteDataReader(this._database);
 
   final Database _database;
+  Set<String>? _stopColumns;
+
+  /// Stop position on the route -> the code KMB prints on the pole there.
+  ///
+  /// Null when the installed database has no `stop_name` column, which is a
+  /// database built before the slim table kept the names: it cannot answer at
+  /// all, and that is not the same as a route whose stops carry no code. KMB
+  /// truncates a long name and drops the code with it, so an empty map is a
+  /// real answer.
+  Map<int, String>? stopCodes(RouteEntry route) {
+    final int? bound = _kmbBound(route.boundFor(BusCompany.kmb));
+    if (bound == null || !route.companies.contains(BusCompany.kmb)) {
+      return const <int, String>{};
+    }
+    final Set<String> columns = _stopColumns ??= _database
+        .select('PRAGMA table_info(kmb_stop)')
+        .map((Row row) => row['name'].toString())
+        .toSet();
+    if (!columns.contains('stop_name')) return null;
+
+    final int stopCount = route.primaryStops.length;
+    final ResultSet rows = _database.select(
+      '''
+      SELECT stop_seq, stop_name, stop_name_chi
+      FROM kmb_stop
+      WHERE route_no = ? AND bound = ? AND service_type = ?
+      ''',
+      <Object?>[
+        route.route.trim().toUpperCase(),
+        bound.toString(),
+        _kmbServiceType(route.serviceType),
+      ],
+    );
+    final Map<int, String> codes = <int, String>{};
+    for (final Row row in rows) {
+      final int? seq = int.tryParse(_text(row['stop_seq']));
+      if (seq == null) continue;
+      final int index = seq == kmbTerminusSeq ? stopCount - 1 : seq;
+      if (index < 0 || index >= stopCount) continue;
+      final String? code =
+          stopCodeInName(_text(row['stop_name'])) ??
+          stopCodeInName(_text(row['stop_name_chi']));
+      if (code == null) continue;
+      codes[index] = code;
+    }
+    return codes;
+  }
 
   List<String> stopLocations(RouteEntry route, int stopIndex, String language) {
     final int? bound = _kmbBound(route.boundFor(BusCompany.kmb));
@@ -630,12 +696,22 @@ Future<void> _buildIncrementalSlim({
     full.execute(_fullStopSchema);
     full.execute(_fullBoundSchema);
     full.execute('ATTACH DATABASE ? AS old', <Object?>[currentPath]);
+    // A slim database downloaded before the stop names were kept has no
+    // `stop_name` column, and its delta updates never bring one: the names
+    // arrive with the next full download. Reading the columns first keeps that
+    // update working instead of failing on a missing column.
+    final bool keepsNames = full
+        .select('PRAGMA old.table_info(kmb_stop)')
+        .map((Row row) => row['name'].toString())
+        .contains('stop_name');
     full.execute('''
       INSERT INTO kmb_routestopfile_ST
         (route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
-         stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3)
+         stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
+         stop_name, stop_name_chi)
       SELECT route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
-             stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3
+             stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
+             ${keepsNames ? 'stop_name, stop_name_chi' : "'' AS stop_name, '' AS stop_name_chi"}
       FROM old.kmb_stop
       ''');
     full.execute('''
@@ -665,9 +741,11 @@ void _createSlimDatabase(Database source, String slimPath) {
     source.execute('''
       INSERT OR REPLACE INTO slim.kmb_stop
         (route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
-         stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3)
+         stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
+         stop_name, stop_name_chi)
       SELECT route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
-             stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3
+             stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
+             stop_name, stop_name_chi
       FROM main.kmb_routestopfile_ST
       ''');
     source.execute('''

@@ -81,6 +81,38 @@ void main() {
     expect(reader.serviceDescription(_route(), 'en'), '特別班次');
   });
 
+  test('reports no codes when the database predates the stop names', () {
+    expect(reader.stopCodes(_route()), isNull);
+  });
+
+  test('reads the codes out of the stop names, terminus last', () {
+    final Database named = sqlite3.openInMemory();
+    addTearDown(named.close);
+    named.execute('''
+      CREATE TABLE kmb_stop (
+        route_no TEXT NOT NULL, bound TEXT NOT NULL,
+        stop_seq INTEGER NOT NULL, service_type TEXT NOT NULL,
+        stop_loc1 TEXT, stop_loc2 TEXT, stop_loc3 TEXT,
+        stop_loc_chi1 TEXT, stop_loc_chi2 TEXT, stop_loc_chi3 TEXT,
+        stop_name TEXT, stop_name_chi TEXT,
+        PRIMARY KEY (route_no, bound, stop_seq, service_type)
+      )
+    ''');
+    named.execute('''
+      INSERT INTO kmb_stop VALUES
+        ('87C','1',0,'01','','','','','','','CHOI MING BUS TERMINUS (TK915)','彩明總站 (TK915)'),
+        ('87C','1',1,'01','','','','','','','ROAD WITHOUT CODE','沒有編號的道路'),
+        ('87C','1',999,'01','','','','','','','DESTINATION (TK917)','終點 (TK917)')
+    ''');
+    final KmbRouteDataReader namedReader = KmbRouteDataReader(named);
+    addTearDown(namedReader.dispose);
+
+    expect(namedReader.stopCodes(_route()), <int, String>{
+      0: 'TK915',
+      2: 'TK917',
+    });
+  });
+
   test('removes brackets from service type descriptions', () {
     db.execute(
       "UPDATE kmb_bound SET service_type_desc_chi = '(經樂華)', service_type_desc_eng = '(Via Lok Wah)'",

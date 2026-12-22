@@ -194,14 +194,18 @@ class _ParsedName {
   final String? platformCode;
 }
 
+/// KMB reports a route's terminus as `Seq` 999 rather than by its place on the
+/// route, so a reader that keys stops by position maps this to the last one.
+const int kmbTerminusSeq = 999;
+
 final RegExp _stationCodePattern = RegExp(r'\s*\(([A-Z]{2}\d{3}[a-z]?)\)\s*$');
 
 /// The code an operator prints at the end of a stop's own name, e.g. `TK915`
 /// in `CHOI MING BUS TERMINUS (TK915)`.
 ///
-/// The bundled names carry no code, so a caller that has a name from the
-/// operator's own feed reads the code out of it with this one rule rather than
-/// with a second pattern of its own.
+/// KMB's own route data keeps the code at the end of `stop_name` and
+/// `stop_name_chi`, so a caller reads it out of the name with this one rule
+/// rather than with a second pattern of its own.
 String? stopCodeInName(String name) =>
     _stationCodePattern.firstMatch(name)?.group(1);
 
