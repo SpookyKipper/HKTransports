@@ -471,3 +471,81 @@ class _NlbPdfViewState extends State<_NlbPdfView> {
     );
   }
 }
+
+/// Presents [NoticeViewerPage] without moving the page it opens over.
+///
+/// The notice rises from the bottom, and the page underneath has to stay where
+/// it is while it does: the app's own page style slides or fades that page
+/// sideways, which reads as the list jumping left while the notice arrives.
+///
+/// A [PageRoute] cannot avoid that, because it coordinates its transition with
+/// the route below (`PageRoute.canTransitionTo` only accepts another page
+/// route). This page therefore builds a popup route: the route below keeps
+/// `kAlwaysDismissedAnimation` and does not move, while the notice brings its
+/// own `OpenUpwardsPageTransitionsBuilder` entry.
+class NoticeViewerPageRoute extends Page<void> {
+  const NoticeViewerPageRoute({
+    super.key,
+    required this.url,
+    this.title,
+    this.forcePdf = false,
+  });
+
+  final String url;
+  final String? title;
+  final bool forcePdf;
+
+  @override
+  Route<void> createRoute(BuildContext context) => _NoticeViewerRoute(this);
+}
+
+class _NoticeViewerRoute extends PopupRoute<void> {
+  _NoticeViewerRoute(this.page) : super(settings: page);
+
+  final NoticeViewerPageRoute page;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 300);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
+
+  /// No dim behind the notice: it covers the whole screen as it arrives.
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  bool get barrierDismissible => false;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    return NoticeViewerPage(
+      url: page.url,
+      title: page.title,
+      forcePdf: page.forcePdf,
+    );
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    return const OpenUpwardsPageTransitionsBuilder().buildTransitions<void>(
+      null,
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
+  }
+}

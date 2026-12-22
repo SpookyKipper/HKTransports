@@ -140,28 +140,12 @@ final GoRouter _router = GoRouter(
     ),
     GoRoute(
       path: '/notice',
-      pageBuilder: (context, state) {
-        return CustomTransitionPage<void>(
-          key: state.pageKey,
-          transitionDuration: const Duration(milliseconds: 300),
-          reverseTransitionDuration: const Duration(milliseconds: 300),
-          transitionsBuilder: (context, animation, secondaryAnimation, child) {
-            return const OpenUpwardsPageTransitionsBuilder()
-                .buildTransitions<void>(
-                  null,
-                  context,
-                  animation,
-                  secondaryAnimation,
-                  child,
-                );
-          },
-          child: NoticeViewerPage(
-            url: state.uri.queryParameters['url'] ?? '',
-            title: state.uri.queryParameters['title'],
-            forcePdf: state.uri.queryParameters['pdf'] == '1',
-          ),
-        );
-      },
+      pageBuilder: (context, state) => NoticeViewerPageRoute(
+        key: state.pageKey,
+        url: state.uri.queryParameters['url'] ?? '',
+        title: state.uri.queryParameters['title'],
+        forcePdf: state.uri.queryParameters['pdf'] == '1',
+      ),
     ),
     GoRoute(
       path: '/about',
