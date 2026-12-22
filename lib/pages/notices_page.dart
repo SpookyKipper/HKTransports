@@ -62,11 +62,39 @@ class _NoticesPageState extends State<NoticesPage> {
         return ListView.builder(
           // The toolbar floats over the list, so the last card clears it.
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 112),
-          itemCount: notices.length,
+          // One extra row for the line that names where the feed comes from.
+          itemCount: notices.length + 1,
           itemBuilder: (BuildContext context, int index) =>
-              _NoticeCard(notice: notices[index]),
+              index < notices.length
+              ? _NoticeCard(notice: notices[index])
+              : _NoticeSource(settings: settings),
         );
       },
+    );
+  }
+}
+
+/// Where these notices come from.
+///
+/// The notices are HK Bus ETA's own, not this app's or an operator's, so the
+/// page says whose they are: a reader passing one on needs to name the source,
+/// and a wrong notice is answered there rather than here.
+class _NoticeSource extends StatelessWidget {
+  const _NoticeSource({required this.settings});
+
+  final AppSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, left: 16, right: 16),
+      child: Text(
+        settings.text('資料來源：notice.hkbus.app', 'Data from: notice.hkbus.app'),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
     );
   }
 }
@@ -89,8 +117,9 @@ class _NoticeCard extends StatelessWidget {
       child: ListTile(
         // One notice icon for the page, the same one the toolbar shows: the
         // feed's warning triangle reads as an alert about the app rather than
-        // as an announcement from it.
-        leading: const Icon(Icons.notifications_outlined),
+        // as an announcement from it, and a bell reads as a notification to
+        // clear rather than something to read.
+        leading: const Icon(Icons.article_outlined),
         title: Text(content.first),
         subtitle: content.length > 1 ? Text(content.skip(1).join('\n')) : null,
         onTap: link.isEmpty

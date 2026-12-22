@@ -100,8 +100,8 @@ class _HomeShellState extends State<HomeShell> {
                         // so its destination appears only while that feed is on.
                         if (settings.useProprietaryNotice)
                           _ToolbarDestination(
-                            icon: Icons.notifications_outlined,
-                            selectedIcon: Icons.notifications,
+                            icon: Icons.article_outlined,
+                            selectedIcon: Icons.article,
                             label: settings.text('通告', 'Notices'),
                             selected: _index == 3,
                             onTap: () => _selectPage(3),
