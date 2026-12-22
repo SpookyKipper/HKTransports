@@ -379,7 +379,7 @@ class RouteMapState extends State<RouteMap>
       await controller.animateCamera(
         CameraUpdate.bounds(
           bounds,
-          padding: padding,
+          margin: padding,
           bearing: controller.getCamera().bearing,
         ),
         animation: animation,
@@ -995,10 +995,12 @@ class RouteMapState extends State<RouteMap>
         'id': _routeLayerId,
         'type': 'line',
         'source': _routeSourceId,
+        // line-join is a layout property: maplibre 0.4 passed the paint block
+        // through unvalidated, mln-rs refuses the layer when it sits there.
+        'layout': <String, Object?>{'line-join': 'round'},
         'paint': <String, Object?>{
           'line-color': routeColor,
           'line-width': 4.0,
-          'line-join': 'round',
           'line-opacity': 0.9,
         },
       }),
