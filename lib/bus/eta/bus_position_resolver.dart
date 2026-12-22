@@ -189,6 +189,43 @@ bool pinnedAtPreviousStop({
   return expandedDistanceKm * 1000 < gapMeters;
 }
 
+/// The stop the distance column proves the bus is standing at, or -1.
+///
+/// Only a zero counts. The feed keeps a positive distance at every stop it has
+/// already served, so any other number says nothing about where the bus is;
+/// that is why this is a fact of its own rather than another reading of the
+/// ladder [furthestReachedStop] walks.
+///
+/// KMB 290A towards 彩明 at 21:47, expanded at 上秀茂坪 (24): 秀茂坪商場 (19)
+/// read `0 公里` and the five stops above it climbed 0.6, 1.2, 1.4, 1.7 and
+/// 2.3 公里, while 秀茂坪邨秀樂樓, the stop below, read 5.5 公里 for the next
+/// bus. That ladder above the zero is the standing bus's own road, and it is
+/// what tells its zero apart from a zero another bus left further along.
+///
+/// [distanceKmAt] returns the row's distance whatever its time, or null when
+/// the row belongs to another trip's bus.
+int busStandingAtStop({
+  required int expandedIndex,
+  required double? Function(int index) distanceKmAt,
+}) {
+  for (int index = expandedIndex - 1; index >= 0; index--) {
+    final double? distance = distanceKmAt(index);
+    if (distance == null || distance > 0) continue;
+    double below = 0;
+    bool climbs = true;
+    for (int above = index + 1; above <= expandedIndex; above++) {
+      final double? distanceAbove = distanceKmAt(above);
+      if (distanceAbove == null || distanceAbove <= below) {
+        climbs = false;
+        break;
+      }
+      below = distanceAbove;
+    }
+    if (climbs) return index;
+  }
+  return -1;
+}
+
 /// Walks towards the origin from [expandedIndex] and returns the stop the bus
 /// is heading for.
 ///
@@ -218,6 +255,10 @@ UpstreamTarget resolveUpstreamTarget({
   /// stops rounded independently can sit a minute apart, so a caller reading
   /// that feed passes a minute instead.
   Duration tolerance = etaRowTolerance,
+
+  /// The stop the distance column proves the bus is standing at, see
+  /// [busStandingAtStop], or -1 when it proves none.
+  int standingAt = -1,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -264,8 +305,15 @@ UpstreamTarget resolveUpstreamTarget({
   final int floor = reachedBound < 0
       ? 0
       : math.min(reachedBound + 1, expandedIndex);
+  // A stop the bus is standing at bounds the answer from above: it has to call
+  // at the stop after that one before it reaches anything further along, so the
+  // times cannot name a stop beyond it. Without the cap a pair that disagrees
+  // only by the second row's drift names a stop the bus is nowhere near.
+  final int ceiling = standingAt < 0
+      ? expandedIndex
+      : math.min(standingAt + 1, expandedIndex);
   return UpstreamTarget(
-    stopIndex: math.max(next, floor),
+    stopIndex: math.min(math.max(next, floor), ceiling),
     reachedBound: reachedBound,
   );
 }

@@ -168,6 +168,44 @@ how far the bus still has to go, and the same `furthestReachedStop` turns that
 column into the stops it has certainly passed. Without the proprietary feed
 there is no distance at all, so the walk is times only.
 
+### The stop a zero holds the bus at
+
+The ladder above cannot see a bus that is several stops below the expanded stop:
+every stop between it and `N` still has its time to come, so `_reachedDistanceKm`
+drops those rows and the walk ends on its first step. `busStandingAtStop` reads
+the column the other way round and looks for the one number that is a fact
+rather than an estimate: a row reporting `0 公里`.
+
+It only counts when the stops above it climb, all the way to the expanded stop,
+because that ladder is the standing bus's own road. Another bus's zero further
+along has a different ladder over it, or a stop with no row at all.
+
+The zero is a **ceiling**: the bus has to call at the stop after the one it is
+standing at before it reaches anything further along, so the answer is capped
+there, next to the floor the reached bound gives. Without the cap a pair that
+disagrees only by the second row's drift names a stop the bus is nowhere near.
+
+Live `290A` towards 彩明 at 21:47, expanded at 上秀茂坪 (24), distances from the
+proprietary feed:
+
+| Stop | Distance | First row | Second row |
+|---|---|---|---|
+| 18 秀茂坪邨秀樂樓 | 5.549 km | 22:05:16 | 22:22:22 |
+| 19 秀茂坪商場 | **0 km** | 21:48:40 | 22:07:07 |
+| 20 | 0.375 km | 21:49:12 | 22:08:22 |
+| 21 | 0.615 km | 21:50:11 | 22:09:59 |
+| 22 | 0.893 km | 21:50:57 | 22:12:42 |
+| 23 | 2.428 km | 21:53:47 | 22:14:43 |
+| 24 上秀茂坪 | 3.099 km | 21:55:39 | 22:16:49 |
+
+The bus is at 19 and the next stop is 20. The first rows move 46 to 170 s a hop
+while the second rows move 51 to 97 s, because the second row is the bus six
+stops behind, so the pair rule calls the neighbouring stops different buses. The
+pair right above the expanded stop disagreed, so the times walk stopped on its
+first step and named 上秀茂坪 itself, four stops past the bus. The zero at 19
+with its ladder up to 24 is what says where the bus really is, and the cap puts
+the answer at 20.
+
 ### Another trip's bus
 
 KMB marks every proprietary row with the service type of the bus serving it

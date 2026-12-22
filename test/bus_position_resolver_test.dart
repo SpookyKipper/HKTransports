@@ -239,6 +239,87 @@ void main() {
     });
   });
 
+  group('the stop a zero distance holds the bus at', () {
+    test('the live 290A ladder puts the bus at the zero', () {
+      // KMB 290A towards 彩明 at 21:47, read at 上秀茂坪 (24). 秀茂坪商場 (19)
+      // reports 0 km while the five stops above climb, and the stop below it
+      // reports 5.5 km for the next bus.
+      final Map<int, double?> distances = <int, double?>{
+        18: 5.549,
+        19: 0.0,
+        20: 0.375,
+        21: 0.615,
+        22: 0.893,
+        23: 2.428,
+        24: 3.099,
+      };
+      expect(
+        busStandingAtStop(
+          expandedIndex: 24,
+          distanceKmAt: (int index) => distances[index],
+        ),
+        19,
+      );
+    });
+
+    test('a zero without its own ladder above is not this bus', () {
+      // The stops above the zero fall back, so the column is not one bus's road
+      // and the zero says nothing about where this bus is.
+      final Map<int, double?> distances = <int, double?>{
+        19: 0.0,
+        20: 3.0,
+        21: 0.4,
+      };
+      expect(
+        busStandingAtStop(
+          expandedIndex: 21,
+          distanceKmAt: (int index) => distances[index],
+        ),
+        -1,
+      );
+    });
+
+    test('a missing stop above breaks the ladder', () {
+      final Map<int, double?> distances = <int, double?>{
+        19: 0.0,
+        20: 0.6,
+        21: null,
+        22: 1.4,
+      };
+      expect(
+        busStandingAtStop(
+          expandedIndex: 22,
+          distanceKmAt: (int index) => distances[index],
+        ),
+        -1,
+      );
+    });
+
+    test('the answer never goes past the stop after the standing one', () {
+      // The times walk down to 22, but the bus is standing at 19: it has to call
+      // at 20 before anything above it, so 20 is the answer.
+      final target = resolveUpstreamTarget(
+        expandedIndex: 24,
+        stopCount: 25,
+        rowsAt: (int index) => stop(at(13, 0, 0), at(13, 10, 0)),
+        arrivedAt: (int index) => false,
+        standingAt: 19,
+      );
+      expect(target.stopIndex, 20);
+    });
+
+    test('a bus standing at the stop above leaves the answer alone', () {
+      final target = resolveUpstreamTarget(
+        expandedIndex: 24,
+        stopCount: 25,
+        rowsAt: (int index) => stop(at(13, 0, 0), at(13, 10, 0)),
+        arrivedAt: (int index) => false,
+        standingAt: 23,
+      );
+      expect(target.stopIndex, 24);
+    });
+  });
+
   group('previous-stop pin', () {
     test('the stop above reporting arrived holds the bus there', () {
       // The expanded stop reads 1 km, but the bus is already at the stop above.

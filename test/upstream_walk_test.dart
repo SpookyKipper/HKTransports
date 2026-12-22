@@ -464,6 +464,50 @@ void main() {
     });
   });
 
+  test('the bus standing at 19 is not announced at 24', () async {
+    // KMB 290A towards 彩明 at 21:47, read at 上秀茂坪 (24), straight from the
+    // proprietary feed. 秀茂坪商場 (19) reports 0 km; the stops above it climb
+    // 0.375, 0.615, 0.893, 2.428 and 3.099 km; 秀茂坪邨秀樂樓 below reads
+    // 5.549 km for the next bus.
+    //
+    // The first rows drift 46 to 170 s apart while the second rows drift 51 to
+    // 97 s, so the pair control calls neighbouring stops different buses and
+    // the times walk down only to 22. The zero at 19 is what settles it: the
+    // bus has to call at 20 next, not at 22.
+    final Map<int, List<BusEta>> open = <int, List<BusEta>>{
+      18: rows(<DateTime?>[at(22, 5, 16), at(22, 22, 22)]),
+      19: rows(<DateTime?>[at(21, 48, 40), at(22, 7, 7)]),
+      20: rows(<DateTime?>[at(21, 49, 12), at(22, 8, 22)]),
+      21: rows(<DateTime?>[at(21, 50, 11), at(22, 9, 59)]),
+      22: rows(<DateTime?>[at(21, 50, 57), at(22, 12, 42)]),
+      23: rows(<DateTime?>[at(21, 53, 47), at(22, 14, 43)]),
+      24: rows(<DateTime?>[at(21, 55, 39), at(22, 16, 49)]),
+      25: rows(<DateTime?>[at(21, 57, 47), at(22, 18, 28)]),
+    };
+    final Map<int, List<BusEta>> proprietary = <int, List<BusEta>>{
+      18: <BusEta>[row(at(22, 5, 16), distanceKm: 5.549), row(at(22, 22, 22))],
+      19: <BusEta>[row(at(21, 48, 40), distanceKm: 0), row(at(22, 7, 7))],
+      20: <BusEta>[row(at(21, 49, 12), distanceKm: 0.375), row(at(22, 8, 22))],
+      21: <BusEta>[row(at(21, 50, 11), distanceKm: 0.615), row(at(22, 9, 59))],
+      22: <BusEta>[row(at(21, 50, 57), distanceKm: 0.893), row(at(22, 12, 42))],
+      23: <BusEta>[row(at(21, 53, 47), distanceKm: 2.428), row(at(22, 14, 43))],
+      24: <BusEta>[row(at(21, 55, 39), distanceKm: 3.099), row(at(22, 16, 49))],
+      25: <BusEta>[row(at(21, 57, 47), distanceKm: 3.658), row(at(22, 18, 28))],
+    };
+    final UpstreamWalk? result = walkKmbRoute(
+      expandedIndex: 24,
+      stopCount: 26,
+      expandedRows: open[24]!,
+      openRouteEtas: routeEtas(open),
+      proprietaryRouteEtas: proprietary,
+      upstreamScan: true,
+      previousArrived: false,
+      previousGapMeters: 900,
+      now: at(21, 47, 58),
+    );
+    expect(result!.target.stopIndex, 20);
+  });
+
   test('minute rows may drift a minute without splitting the bus', () async {
     // Citybus' proprietary popup answers HH:mm, so two stops rounded apart
     // look 60 s out of step when they carry the same bus.

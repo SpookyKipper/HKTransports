@@ -102,6 +102,18 @@ BusEta? firstDepartureRow(List<BusEta>? etas) {
 double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
     etaDistanceKm(firstRowWithTime(stopRows[index]));
 
+/// The distance the row at a stop reports, whatever its time, or null when the
+/// row belongs to another trip's bus.
+///
+/// [busStandingAtStop] reads the whole column this way: the stops a bus stands
+/// at and the ladder above it are ahead of it in time, so the reached rule that
+/// drops rows still to come cannot see them.
+double? _columnDistanceKm(Map<int, List<BusEta>> stopRows, int index) {
+  final BusEta? row = firstRowWithTime(stopRows[index]);
+  if (row == null || row.otherServiceBus) return null;
+  return etaDistanceKm(row);
+}
+
 /// The distance that may prove a stop reached, or null when that stop's distance
 /// says nothing about this route.
 ///
@@ -365,6 +377,14 @@ UpstreamWalk? walkKmbRoute({
         now: clock,
       );
 
+  // A bus the column puts at a stop cannot be heading for anything past the
+  // next one, whatever the times say about the pairs in between.
+  final int standingAt = proprietaryRouteEtas == null
+      ? -1
+      : busStandingAtStop(
+          expandedIndex: expandedIndex,
+          distanceKmAt: (int index) => _columnDistanceKm(stopRows, index),
+        );
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
     stopCount: stopCount,
@@ -372,6 +392,7 @@ UpstreamWalk? walkKmbRoute({
     rowsAt: (int index) => rows[index],
     arrivedAt: (int index) => reached >= 0 && index <= reached,
     tolerance: tolerance,
+    standingAt: standingAt,
   );
   return UpstreamWalk(
     target: _settleTarget(
@@ -478,6 +499,12 @@ Future<UpstreamWalk?> walkStopByStop({
   // compares one row with another instead of two different rows of one stop.
   final double? expandedDistanceKm = _stopDistanceKm(stopRows, expandedIndex);
 
+  final int standingAt = readDistances
+      ? busStandingAtStop(
+          expandedIndex: expandedIndex,
+          distanceKmAt: (int index) => _columnDistanceKm(stopRows, index),
+        )
+      : -1;
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
     stopCount: stopCount,
@@ -485,6 +512,7 @@ Future<UpstreamWalk?> walkStopByStop({
     rowsAt: (int index) => rows[index],
     arrivedAt: (int index) => reached >= 0 && index <= reached,
     tolerance: tolerance,
+    standingAt: standingAt,
   );
   return UpstreamWalk(
     target: _settleTarget(
