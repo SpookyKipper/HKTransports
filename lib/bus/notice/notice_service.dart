@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
@@ -61,17 +60,32 @@ class AppNotice {
   }
 }
 
+/// Whether the feed publishes this notice outright.
+///
+/// `probability` is how often the feed wants a notice shown, and 1 is every
+/// time; the feed leaves the field out for a notice it always shows. Anything
+/// else is a notice that is only sometimes wanted, and a notice that appears on
+/// some launches and not others, with nothing in the app to ask for it back, is
+/// worse than one that is simply not listed. The live feed marks
+/// `遇到或見到非禮、偷拍` with 0.5.
+///
+/// A `isShown` of false, and a date range that has not started or has ended, are
+/// the feed withdrawing a notice: there is nothing to list.
+bool noticeIsPublished(AppNotice notice, DateTime now) {
+  if (!notice.isShown) return false;
+  if (notice.probability != 1) return false;
+  if (notice.startDate != null && notice.startDate!.isAfter(now)) return false;
+  if (notice.endDate != null && notice.endDate!.isBefore(now)) return false;
+  return true;
+}
+
 /// The notices HK Bus ETA publishes, read as the feed sends them.
 ///
 /// Nothing is hidden and nothing is remembered across reads: the page that shows
 /// them has no dismiss, so a notice the feed lists is a notice the reader can
-/// find again. The only notices left out are the ones the feed itself withdraws
-/// (`isShown` false, a date range that has not started or has ended) and the ones
-/// its own `probability` keeps for another launch.
+/// find again. What is listed is what [noticeIsPublished] accepts, so the same
+/// feed always gives the same page.
 class NoticeService {
-  static final Random _random = Random();
-  static final Map<String, bool> _rolled = {};
-
   Future<List<AppNotice>> load() async {
     final http.Response response = await http
         .get(Uri.parse('https://notice.hkbus.app/notices.json'))
@@ -84,16 +98,7 @@ class NoticeService {
     for (final dynamic value in decoded) {
       if (value is! Map<String, dynamic>) continue;
       final AppNotice notice = AppNotice.fromJson(value);
-      if (!notice.isShown) continue;
-      if (notice.startDate != null && notice.startDate!.isAfter(now)) continue;
-      if (notice.endDate != null && notice.endDate!.isBefore(now)) continue;
-      if (notice.probability < 1) {
-        final bool? rolled = _rolled[notice.id];
-        if (rolled == null) {
-          _rolled[notice.id] = _random.nextDouble() < notice.probability;
-        }
-        if (_rolled[notice.id] != true) continue;
-      }
+      if (!noticeIsPublished(notice, now)) continue;
       result.add(notice);
     }
     return result;
