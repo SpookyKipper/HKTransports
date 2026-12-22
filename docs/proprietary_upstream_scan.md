@@ -168,43 +168,53 @@ how far the bus still has to go, and the same `furthestReachedStop` turns that
 column into the stops it has certainly passed. Without the proprietary feed
 there is no distance at all, so the walk is times only.
 
-### The stop a zero holds the bus at
+### The ladder the column shows
 
-The ladder above cannot see a bus that is several stops below the expanded stop:
+The reached rule cannot see a bus that is several stops below the expanded stop:
 every stop between it and `N` still has its time to come, so `_reachedDistanceKm`
-drops those rows and the walk ends on its first step. `busStandingAtStop` reads
-the column the other way round and looks for the one number that is a fact
-rather than an estimate: a row reporting `0 公里`.
+drops those rows and the walk ends on its first step. `distanceLadder` reads the
+column the other way round and looks for the shape only one bus can produce: the
+stops it has not served yet, whose distance climbs towards `N` while their times
+never run later towards the origin. Its lowest stop is the stop that bus reaches
+first, so the answer cannot be further along than it, and inside the run the
+column also confirms the pairs the times alone split.
 
-It only counts when the stops above it climb, all the way to the expanded stop,
-because that ladder is the standing bus's own road. Another bus's zero further
-along has a different ladder over it, or a stop with no row at all.
+A stop the reached rule already proved served starts nothing: its row belongs to
+whatever bus is next there, and its distance was measured on that bus's road.
 
-The zero is a **ceiling**: the bus has to call at the stop after the one it is
-standing at before it reaches anything further along, so the answer is capped
-there, next to the floor the reached bound gives. Without the cap a pair that
-disagrees only by the second row's drift names a stop the bus is nowhere near.
+The lowest stop is a **ceiling**, unless it reads zero. A bus standing there has
+left it, so the answer is the next stop, which is a floor as well, next to the
+floor the reached bound gives.
 
-Live `290A` towards 彩明 at 21:47, expanded at 上秀茂坪 (24), distances from the
-proprietary feed:
+Live `290A` towards 彩明 at 22:09, distances and times from the proprietary feed,
+read at 秀茂坪邨秀安樓 (23). 秀茂坪邨秀逸樓 (22) read `0 公里`, so the bus stood
+there and the answer was 23:
 
 | Stop | Distance | First row | Second row |
 |---|---|---|---|
-| 18 秀茂坪邨秀樂樓 | 5.549 km | 22:05:16 | 22:22:22 |
-| 19 秀茂坪商場 | **0 km** | 21:48:40 | 22:07:07 |
-| 20 | 0.375 km | 21:49:12 | 22:08:22 |
-| 21 | 0.615 km | 21:50:11 | 22:09:59 |
-| 22 | 0.893 km | 21:50:57 | 22:12:42 |
-| 23 | 2.428 km | 21:53:47 | 22:14:43 |
-| 24 上秀茂坪 | 3.099 km | 21:55:39 | 22:16:49 |
+| 21 秀茂坪邨秀樂樓 | 4.660 km | 22:27 | 22:42 |
+| 22 秀茂坪邨秀逸樓 | **0 km** | 22:11 | 22:28 |
+| 23 秀茂坪邨秀安樓 | 0.322 km | 22:11 | 22:28 |
+| 24 上秀茂坪 | 1.857 km | 22:14 | 22:31 |
 
-The bus is at 19 and the next stop is 20. The first rows move 46 to 170 s a hop
-while the second rows move 51 to 97 s, because the second row is the bus six
-stops behind, so the pair rule calls the neighbouring stops different buses. The
-pair right above the expanded stop disagreed, so the times walk stopped on its
-first step and named 上秀茂坪 itself, four stops past the bus. The zero at 19
-with its ladder up to 24 is what says where the bus really is, and the cap puts
-the answer at 20.
+The same capture read at 秀茂坪邨秀樂樓 itself (21) shows a ladder with no zero
+in it, and the bus 584 m short of stop 12:
+
+| Stop | Distance | First row | Second row |
+|---|---|---|---|
+| 11 | 4.240 km | 22:25 | 22:45 |
+| 12 | 0.584 km | 22:12 | 22:28 |
+| 13 | 1.432 km | 22:13 | 22:29 |
+| 14 | 1.993 km | 22:15 | 22:31 |
+| 19 | 3.994 km | 22:24 | 22:39 |
+| 20 | 4.225 km | 22:25 | 22:41 |
+| 21 | 4.660 km | 22:27 | 22:42 |
+
+Stop 11 reads 4240 m for the bus ahead, at 22:25 against the 22:12 of the run, so
+the run starts at 12 and 12 is the answer. The first rows move 60, 60 and 120 s a
+hop while the second rows move 120, 60 and 60 s, so the pair rule splits stops 19,
+20 and 21, so the times alone stop on the walk's first step and name 秀茂坪邨秀樂樓
+itself, nine stops past the bus.
 
 ### Another trip's bus
 

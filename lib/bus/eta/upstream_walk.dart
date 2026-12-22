@@ -102,16 +102,46 @@ BusEta? firstDepartureRow(List<BusEta>? etas) {
 double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
     etaDistanceKm(firstRowWithTime(stopRows[index]));
 
-/// The distance the row at a stop reports, whatever its time, or null when the
-/// row belongs to another trip's bus.
+/// The column's rows at a stop, as the ladder reads them.
 ///
-/// [busStandingAtStop] reads the whole column this way: the stops a bus stands
-/// at and the ladder above it are ahead of it in time, so the reached rule that
-/// drops rows still to come cannot see them.
-double? _columnDistanceKm(Map<int, List<BusEta>> stopRows, int index) {
-  final BusEta? row = firstRowWithTime(stopRows[index]);
-  if (row == null || row.otherServiceBus) return null;
-  return etaDistanceKm(row);
+/// A row from another trip's bus measured its distance on that trip's road, and
+/// a row with no distance cannot be a rung, so both are left out here.
+List<ColumnRow> _columnRows(Map<int, List<BusEta>> stopRows, int index) {
+  return <ColumnRow>[
+    for (final BusEta row in stopRows[index] ?? const <BusEta>[])
+      if (!row.otherServiceBus)
+        ColumnRow(time: row.usableEta, distanceKm: etaDistanceKm(row)),
+  ];
+}
+
+/// The ladder the column shows above a stop, read from the rows already in hand.
+DistanceLadder? _columnLadder(
+  Map<int, List<BusEta>> stopRows,
+  int expandedIndex, {
+  int lowest = 0,
+}) {
+  return distanceLadder(
+    expandedIndex: expandedIndex,
+    lowest: lowest,
+    rowsAt: (int index) => _columnRows(stopRows, index),
+  );
+}
+
+/// Whether the column read so far shows one bus's road from [above] up to the
+/// expanded stop, which keeps the walk reading towards the origin across a pair
+/// the times alone cannot hold together.
+bool _columnKeepsThePair(
+  Map<int, List<BusEta>> stopRows,
+  int above,
+  int expandedIndex,
+  int lowest,
+) {
+  final DistanceLadder? ladder = _columnLadder(
+    stopRows,
+    expandedIndex,
+    lowest: lowest,
+  );
+  return ladder != null && above >= ladder.headingFor;
 }
 
 /// The distance that may prove a stop reached, or null when that stop's distance
@@ -377,14 +407,13 @@ UpstreamWalk? walkKmbRoute({
         now: clock,
       );
 
-  // A bus the column puts at a stop cannot be heading for anything past the
-  // next one, whatever the times say about the pairs in between.
-  final int standingAt = proprietaryRouteEtas == null
-      ? -1
-      : busStandingAtStop(
-          expandedIndex: expandedIndex,
-          distanceKmAt: (int index) => _columnDistanceKm(stopRows, index),
-        );
+  // The column shows one bus's road from the stop that bus reaches first up to
+  // the expanded stop, so it settles the answer even where the second rows drift
+  // apart and the times alone would stop short. Without the proprietary feed
+  // there is no distance at all, so the walk is times only.
+  final DistanceLadder? ladder = proprietaryRouteEtas == null
+      ? null
+      : _columnLadder(stopRows, expandedIndex);
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
     stopCount: stopCount,
@@ -392,7 +421,7 @@ UpstreamWalk? walkKmbRoute({
     rowsAt: (int index) => rows[index],
     arrivedAt: (int index) => reached >= 0 && index <= reached,
     tolerance: tolerance,
-    standingAt: standingAt,
+    ladder: ladder,
   );
   return UpstreamWalk(
     target: _settleTarget(
@@ -453,9 +482,10 @@ Future<UpstreamWalk?> walkStopByStop({
       firstDepartureRow(expandedRows)?.isScheduledLike ?? false;
 
   // Walk towards the origin while each neighbouring pair belongs to the same
-  // bus. An empty stop, a stop with no usable rows, or a disagreeing pair all
-  // end the walk where the resolver would end it, so no stop beyond that point
-  // is fetched.
+  // bus, or while the distance column shows one bus's road across the pair. An
+  // empty stop, a stop with no usable rows, or a pair neither of those can hold
+  // together ends the walk where the resolver would end it, so no stop beyond
+  // that point is fetched.
   int below = expandedIndex;
   final int lowest = expandedIndex - maxStops < 0
       ? 0
@@ -470,7 +500,9 @@ Future<UpstreamWalk?> walkStopByStop({
     stopRows[index] = list;
     if (!notDeparted &&
         compareStopPair(compared, belowRows, tolerance: tolerance) ==
-            EtaPairVerdict.mismatch) {
+            EtaPairVerdict.mismatch &&
+        !(readDistances &&
+            _columnKeepsThePair(stopRows, index, expandedIndex, lowest))) {
       break;
     }
     below = index;
@@ -499,12 +531,9 @@ Future<UpstreamWalk?> walkStopByStop({
   // compares one row with another instead of two different rows of one stop.
   final double? expandedDistanceKm = _stopDistanceKm(stopRows, expandedIndex);
 
-  final int standingAt = readDistances
-      ? busStandingAtStop(
-          expandedIndex: expandedIndex,
-          distanceKmAt: (int index) => _columnDistanceKm(stopRows, index),
-        )
-      : -1;
+  final DistanceLadder? ladder = readDistances
+      ? _columnLadder(stopRows, expandedIndex)
+      : null;
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
     stopCount: stopCount,
@@ -512,7 +541,7 @@ Future<UpstreamWalk?> walkStopByStop({
     rowsAt: (int index) => rows[index],
     arrivedAt: (int index) => reached >= 0 && index <= reached,
     tolerance: tolerance,
-    standingAt: standingAt,
+    ladder: ladder,
   );
   return UpstreamWalk(
     target: _settleTarget(

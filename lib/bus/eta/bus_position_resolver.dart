@@ -189,41 +189,112 @@ bool pinnedAtPreviousStop({
   return expandedDistanceKm * 1000 < gapMeters;
 }
 
-/// The stop the distance column proves the bus is standing at, or -1.
+/// One row of the distance column: when the bus reaches a stop, and how far it
+/// still has to go to it.
+class ColumnRow {
+  const ColumnRow({required this.time, required this.distanceKm});
+
+  /// The row's arrival time, or null when the feed gives none.
+  final DateTime? time;
+
+  /// How far the row's bus still has to go, or null when the feed reports no
+  /// distance for it.
+  final double? distanceKm;
+}
+
+/// The one-bus ladder the distance column shows above a stop: the stops one bus
+/// still has to call at, closest first.
+class DistanceLadder {
+  const DistanceLadder({required this.headingFor, required this.standing});
+
+  /// The lowest stop of the ladder, which is the stop that bus reaches first.
+  final int headingFor;
+
+  /// Whether [headingFor] reads zero, which puts the bus on that stop with the
+  /// next one as the stop it is heading for.
+  final bool standing;
+}
+
+/// The ladder the distance column shows from [expandedIndex] towards the origin,
+/// or null when it shows none.
 ///
-/// Only a zero counts. The feed keeps a positive distance at every stop it has
-/// already served, so any other number says nothing about where the bus is;
-/// that is why this is a fact of its own rather than another reading of the
-/// ladder [furthestReachedStop] walks.
+/// The feed reports how far the bus still has to go to every stop ahead of it,
+/// so the stops one bus still has to call at are the ones whose distance keeps
+/// growing as the route goes on, with the times never running backwards towards
+/// the origin. The lowest stop of that run is the stop the bus reaches first.
+/// Stops the bus has already served carry no distance, or a negative one, and
+/// the row below the run belongs to the next bus, so neither extends it.
 ///
-/// KMB 290A towards 彩明 at 21:47, expanded at 上秀茂坪 (24): 秀茂坪商場 (19)
-/// read `0 公里` and the five stops above it climbed 0.6, 1.2, 1.4, 1.7 and
-/// 2.3 公里, while 秀茂坪邨秀樂樓, the stop below, read 5.5 公里 for the next
-/// bus. That ladder above the zero is the standing bus's own road, and it is
-/// what tells its zero apart from a zero another bus left further along.
+/// The run follows one bus, not the first row at each stop: at 22:52 on 290A the
+/// row announced at 上秀茂坪 was 10670 m out at 23:06, while the first row at the
+/// stops above it was an earlier bus whose own clock had run out 15 minutes
+/// before. Rungs are matched by time for that reason, each stop taking the row
+/// that arrives last before the rung above it.
 ///
-/// [distanceKmAt] returns the row's distance whatever its time, or null when
-/// the row belongs to another trip's bus.
-int busStandingAtStop({
+/// KMB 290A towards 彩明 at 22:09: 584 m at 12, 1432 at 13 and up to 4660 at 21,
+/// while 11 read 4240 m for the bus ahead at 22:25 against the 22:12 of the run,
+/// so the run is 12 to 21 and the bus is heading for 12.
+///
+/// This is a fact of its own rather than another reading of the ladder
+/// [furthestReachedStop] walks: that one needs the rows of the stops it confirms
+/// to be in the past, so it cannot see a bus standing several stops below the
+/// expanded stop, whose rows are all still to come.
+DistanceLadder? distanceLadder({
   required int expandedIndex,
-  required double? Function(int index) distanceKmAt,
+  required List<ColumnRow> Function(int index) rowsAt,
+  int lowest = 0,
 }) {
-  for (int index = expandedIndex - 1; index >= 0; index--) {
-    final double? distance = distanceKmAt(index);
-    if (distance == null || distance > 0) continue;
-    double below = 0;
-    bool climbs = true;
-    for (int above = index + 1; above <= expandedIndex; above++) {
-      final double? distanceAbove = distanceKmAt(above);
-      if (distanceAbove == null || distanceAbove <= below) {
-        climbs = false;
-        break;
-      }
-      below = distanceAbove;
+  final ColumnRow? first = rowForTime(rowsAt(expandedIndex), null);
+  if (first == null) return null;
+  ColumnRow rung = first;
+  double bottomDistance = first.distanceKm!;
+  int bottom = expandedIndex;
+  for (int index = expandedIndex - 1; index >= lowest; index--) {
+    final ColumnRow? above = rowForTime(rowsAt(index), rung.time);
+    // A stop with no distance, or one already served, ends the run: the road the
+    // bus still has to drive starts above it, not at it.
+    if (above == null || above.distanceKm == null || above.distanceKm! < 0) {
+      break;
     }
-    if (climbs) return index;
+    if (above.distanceKm! >= bottomDistance) break;
+    // A later time going towards the origin means the row belongs to a bus
+    // behind this one, whose distance is smaller for a reason that has nothing
+    // to do with this ladder.
+    final DateTime? rungTime = rung.time;
+    if (rungTime != null &&
+        above.time != null &&
+        above.time!.isAfter(rungTime)) {
+      break;
+    }
+    bottom = index;
+    bottomDistance = above.distanceKm!;
+    rung = above;
+    if (bottomDistance == 0) break;
   }
-  return -1;
+  if (bottom == expandedIndex) return null;
+  return DistanceLadder(headingFor: bottom, standing: bottomDistance == 0);
+}
+
+/// The row at a stop that belongs to the bus whose rung above sits at [rungTime].
+///
+/// The feed lists a stop's rows in arrival order, so the bus that reaches the
+/// rung above cannot be the one arriving after it: the row wanted is the last one
+/// arriving before [rungTime]. Without a rung time, or without times at all, the
+/// stop's first row that reports a distance is the only one to go on.
+ColumnRow? rowForTime(List<ColumnRow> rows, DateTime? rungTime) {
+  ColumnRow? best;
+  for (final ColumnRow row in rows) {
+    if (row.distanceKm == null) continue;
+    if (rungTime == null || row.time == null) {
+      if (best == null || best.time == null) return row;
+      continue;
+    }
+    if (row.time!.isAfter(rungTime)) continue;
+    if (best == null || best.time == null || row.time!.isAfter(best.time!)) {
+      best = row;
+    }
+  }
+  return best;
 }
 
 /// Walks towards the origin from [expandedIndex] and returns the stop the bus
@@ -235,7 +306,8 @@ int busStandingAtStop({
 /// stops at:
 ///
 /// - a stop with no rows, which means the stop it came from is the next one;
-/// - a pair whose rows disagree, which means the next stop is between them;
+/// - a pair whose rows disagree, unless the distance column shows one bus's road
+///   across it, which means the next stop is between them;
 /// - the furthest stop the distance column proved reached, since the bus
 ///   cannot be heading for a stop before a stop it has already passed.
 UpstreamTarget resolveUpstreamTarget({
@@ -256,9 +328,9 @@ UpstreamTarget resolveUpstreamTarget({
   /// that feed passes a minute instead.
   Duration tolerance = etaRowTolerance,
 
-  /// The stop the distance column proves the bus is standing at, see
-  /// [busStandingAtStop], or -1 when it proves none.
-  int standingAt = -1,
+  /// The ladder the distance column shows above the expanded stop, see
+  /// [distanceLadder], or null when it shows none.
+  DistanceLadder? ladder,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -271,6 +343,20 @@ UpstreamTarget resolveUpstreamTarget({
   for (int i = 0; i < expandedIndex; i++) {
     if (arrivedAt(i)) reachedBound = i;
   }
+
+  /// The stop the ladder's bus has to call at first, counted with the stops the
+  /// reached rule already knows it served.
+  final int ladderStart = ladder == null
+      ? -1
+      : math.max(ladder.headingFor, reachedBound < 0 ? 0 : reachedBound + 1);
+
+  // Within its ladder the column knows one bus's road from the bottom of the
+  // run up to the expanded stop, whatever the second rows say. Without it, a
+  // second row belonging to a bus several stops behind drifts 15 to 50 s a hop,
+  // splits stops one bus really serves, and the walk ends on a stop the bus has
+  // long passed.
+  bool columnKeepsThePair(int above) =>
+      ladderStart >= 0 && above >= ladderStart;
 
   int resolve() {
     // The expanded stop is the furthest stop the bus can be heading for. Each
@@ -288,8 +374,9 @@ UpstreamTarget resolveUpstreamTarget({
       final StopEtaRows? belowRows = rowsAt(below);
       if (belowRows == null) return next;
       // Different buses: the next stop is the stop just below the break.
-      if (compareStopPair(rows, belowRows, tolerance: tolerance) ==
-          EtaPairVerdict.mismatch) {
+      if (!columnKeepsThePair(i) &&
+          compareStopPair(rows, belowRows, tolerance: tolerance) ==
+              EtaPairVerdict.mismatch) {
         return i + 1;
       }
       next = i;
@@ -302,18 +389,28 @@ UpstreamTarget resolveUpstreamTarget({
   // A stop the bus has reached cannot be its next stop, and the bound never
   // moves the answer past the expanded stop. With nothing reached there is no
   // floor at all.
-  final int floor = reachedBound < 0
+  final int reachedFloor = reachedBound < 0
       ? 0
       : math.min(reachedBound + 1, expandedIndex);
-  // A stop the bus is standing at bounds the answer from above: it has to call
-  // at the stop after that one before it reaches anything further along, so the
-  // times cannot name a stop beyond it. Without the cap a pair that disagrees
-  // only by the second row's drift names a stop the bus is nowhere near.
-  final int ceiling = standingAt < 0
+  // The lowest stop of the ladder is the one its bus reaches first, so the
+  // answer cannot be further along than that stop, or than the next one when
+  // the bus is standing on it. A stop the reached rule proved served is behind
+  // the bus however much distance the column still reads for it, so the run
+  // starts above that stop and the times keep deciding there.
+  final int columnAnswer = ladder == null
       ? expandedIndex
-      : math.min(standingAt + 1, expandedIndex);
+      : math.min(
+          ladderStart +
+              (ladder.standing && ladderStart == ladder.headingFor ? 1 : 0),
+          expandedIndex,
+        );
+  // A bus standing on a stop has left it, so that stop is not its next one even
+  // when the times above it agree all the way down.
+  final int floor = ladder != null && ladder.standing
+      ? math.max(reachedFloor, columnAnswer)
+      : reachedFloor;
   return UpstreamTarget(
-    stopIndex: math.min(math.max(next, floor), ceiling),
+    stopIndex: math.min(math.max(next, floor), columnAnswer),
     reachedBound: reachedBound,
   );
 }

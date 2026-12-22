@@ -239,61 +239,114 @@ void main() {
     });
   });
 
-  group('the stop a zero distance holds the bus at', () {
-    test('the live 290A ladder puts the bus at the zero', () {
-      // KMB 290A towards 彩明 at 21:47, read at 上秀茂坪 (24). 秀茂坪商場 (19)
-      // reports 0 km while the five stops above climb, and the stop below it
-      // reports 5.5 km for the next bus.
-      final Map<int, double?> distances = <int, double?>{
-        18: 5.549,
-        19: 0.0,
-        20: 0.375,
-        21: 0.615,
-        22: 0.893,
-        23: 2.428,
-        24: 3.099,
-      };
-      expect(
-        busStandingAtStop(
-          expandedIndex: 24,
-          distanceKmAt: (int index) => distances[index],
-        ),
-        19,
+  group('the ladder the distance column shows', () {
+    ColumnRow rung(int hour, int minute, double? distanceKm) =>
+        ColumnRow(time: at(hour, minute), distanceKm: distanceKm);
+
+    DistanceLadder? ladderOf(
+      Map<int, List<ColumnRow>> rows, {
+      required int expanded,
+    }) {
+      return distanceLadder(
+        expandedIndex: expanded,
+        rowsAt: (int index) => rows[index] ?? const <ColumnRow>[],
       );
+    }
+
+    test('the live 290A column is one bus per climbing run', () {
+      // KMB 290A towards 彩明 at 22:09, read at 秀茂坪邨秀樂樓 (21). The rows
+      // climb 584, 1432, 1993 ... 4660 m from stop 12 to 21 while 11 reads
+      // 4240 m for the bus ahead, so this bus is heading for 12.
+      final Map<int, List<ColumnRow>> rows = <int, List<ColumnRow>>{
+        11: <ColumnRow>[rung(22, 25, 4.240)],
+        12: <ColumnRow>[rung(22, 12, 0.584)],
+        13: <ColumnRow>[rung(22, 13, 1.432)],
+        14: <ColumnRow>[rung(22, 15, 1.993)],
+        15: <ColumnRow>[rung(22, 17, 2.342)],
+        16: <ColumnRow>[rung(22, 18, 2.571)],
+        17: <ColumnRow>[rung(22, 19, 2.823)],
+        18: <ColumnRow>[rung(22, 20, 3.127)],
+        19: <ColumnRow>[rung(22, 24, 3.994)],
+        20: <ColumnRow>[rung(22, 25, 4.225)],
+        21: <ColumnRow>[rung(22, 27, 4.660)],
+      };
+      final DistanceLadder? ladder = ladderOf(rows, expanded: 21);
+      expect(ladder, isNotNull);
+      expect(ladder!.headingFor, 12);
+      expect(ladder.standing, isFalse);
     });
 
-    test('a zero without its own ladder above is not this bus', () {
-      // The stops above the zero fall back, so the column is not one bus's road
-      // and the zero says nothing about where this bus is.
-      final Map<int, double?> distances = <int, double?>{
-        19: 0.0,
-        20: 3.0,
-        21: 0.4,
+    test('the live 290A standing bus holds the answer at the next stop', () {
+      // The same capture at 秀茂坪邨秀安樓 (23). 秀茂坪邨秀逸樓 (22) read 0 m
+      // with 322 m at 23 above it, so the bus stands at 22 and heads for 23.
+      final Map<int, List<ColumnRow>> rows = <int, List<ColumnRow>>{
+        21: <ColumnRow>[rung(22, 27, 4.660)],
+        22: <ColumnRow>[rung(22, 11, 0)],
+        23: <ColumnRow>[rung(22, 11, 0.322)],
+        24: <ColumnRow>[rung(22, 14, 1.857)],
       };
-      expect(
-        busStandingAtStop(
-          expandedIndex: 21,
-          distanceKmAt: (int index) => distances[index],
-        ),
-        -1,
-      );
+      final DistanceLadder? ladder = ladderOf(rows, expanded: 23);
+      expect(ladder!.headingFor, 22);
+      expect(ladder.standing, isTrue);
+    });
+
+    test('the rung is the row that reaches it before the one below', () {
+      // Two buses at stop 12: one 300 m out at 12:40, one 584 m out at 12:12.
+      // The run above arrives at 12:13, so the ladder follows the 12:12 bus.
+      final Map<int, List<ColumnRow>> rows = <int, List<ColumnRow>>{
+        12: <ColumnRow>[rung(12, 12, 0.584), rung(12, 40, 0.300)],
+        13: <ColumnRow>[rung(12, 13, 1.432)],
+      };
+      final DistanceLadder? ladder = ladderOf(rows, expanded: 13);
+      expect(ladder!.headingFor, 12);
+    });
+
+    test('a stop the bus has served ends the run', () {
+      // Citybus reports -0.05 km at a stop just served, so that stop cannot be
+      // the one the bus is heading for.
+      final Map<int, List<ColumnRow>> rows = <int, List<ColumnRow>>{
+        19: <ColumnRow>[rung(12, 1, -0.05)],
+        20: <ColumnRow>[rung(12, 3, 0.2)],
+        21: <ColumnRow>[rung(12, 5, 0.6)],
+      };
+      final DistanceLadder? ladder = ladderOf(rows, expanded: 21);
+      expect(ladder!.headingFor, 20);
+      expect(ladder.standing, isFalse);
+    });
+
+    test('a column that does not climb shows no ladder', () {
+      // The stop above reads further than the expanded stop, so the row there
+      // belongs to a bus behind this one and the column says nothing about where
+      // this bus's road starts.
+      final Map<int, List<ColumnRow>> rows = <int, List<ColumnRow>>{
+        19: <ColumnRow>[rung(12, 3, 2.0)],
+        20: <ColumnRow>[rung(12, 5, 1.0)],
+      };
+      expect(ladderOf(rows, expanded: 20), isNull);
     });
 
     test('a missing stop above breaks the ladder', () {
-      final Map<int, double?> distances = <int, double?>{
-        19: 0.0,
-        20: 0.6,
-        21: null,
-        22: 1.4,
+      final Map<int, List<ColumnRow>> rows = <int, List<ColumnRow>>{
+        19: <ColumnRow>[rung(12, 1, 0.0)],
+        20: <ColumnRow>[rung(12, 3, 0.6)],
+        22: <ColumnRow>[rung(12, 7, 1.4)],
       };
-      expect(
-        busStandingAtStop(
-          expandedIndex: 22,
-          distanceKmAt: (int index) => distances[index],
-        ),
-        -1,
-      );
+      expect(ladderOf(rows, expanded: 22), isNull);
     });
+
+    test('a row with no distance is not a rung', () {
+      final Map<int, List<ColumnRow>> rows = <int, List<ColumnRow>>{
+        20: <ColumnRow>[rung(12, 3, null), rung(12, 20, 0.6)],
+        21: <ColumnRow>[rung(12, 5, null), rung(12, 22, 1.4)],
+      };
+      final DistanceLadder? ladder = ladderOf(rows, expanded: 21);
+      expect(ladder!.headingFor, 20);
+    });
+  });
+
+  group('the answer the distance column settles', () {
+    /// Rows whose second row drifts far enough to split the pair the times see.
+    StopEtaRows drifting(int index) => stop(at(13, 0, 0), at(13, 30, 0));
 
     test('the answer never goes past the stop after the standing one', () {
       // The times walk down to 22, but the bus is standing at 19: it has to call
@@ -303,7 +356,7 @@ void main() {
         stopCount: 25,
         rowsAt: (int index) => stop(at(13, 0, 0), at(13, 10, 0)),
         arrivedAt: (int index) => false,
-        standingAt: 19,
+        ladder: const DistanceLadder(headingFor: 19, standing: true),
       );
       expect(target.stopIndex, 20);
     });
@@ -314,9 +367,45 @@ void main() {
         stopCount: 25,
         rowsAt: (int index) => stop(at(13, 0, 0), at(13, 10, 0)),
         arrivedAt: (int index) => false,
-        standingAt: 23,
+        ladder: const DistanceLadder(headingFor: 23, standing: true),
       );
       expect(target.stopIndex, 24);
+    });
+
+    test('the answer stops at the bottom of the ladder', () {
+      // Every pair agrees, so the times alone run to the origin, but the column
+      // puts the bus 584 m short of stop 12 and it cannot pass 12 on the way.
+      final target = resolveUpstreamTarget(
+        expandedIndex: 21,
+        stopCount: 24,
+        rowsAt: drifting,
+        arrivedAt: (int index) => false,
+        ladder: const DistanceLadder(headingFor: 12, standing: false),
+      );
+      expect(target.stopIndex, 12);
+    });
+
+    test('the column carries the walk across a pair the times cannot', () {
+      // Every pair disagrees, so the times walk would name stop 5 itself. The
+      // column shows one bus from 3 up, so the answer is 3.
+      final target = resolveUpstreamTarget(
+        expandedIndex: 5,
+        stopCount: 6,
+        rowsAt: (int index) => stop(at(13, 0, 0), at(13, 30, 0)),
+        arrivedAt: (int index) => false,
+        ladder: const DistanceLadder(headingFor: 3, standing: false),
+      );
+      expect(target.stopIndex, 3);
+    });
+
+    test('nothing is read without the column', () {
+      final target = resolveUpstreamTarget(
+        expandedIndex: 5,
+        stopCount: 6,
+        rowsAt: (int index) => stop(at(13, 0, 0), at(13, 30, 0)),
+        arrivedAt: (int index) => false,
+      );
+      expect(target.stopIndex, 5);
     });
   });
 
