@@ -105,8 +105,7 @@ class BusEta {
   String? tripTypeLabel(String language) {
     final bool? special = isSpecialTrip;
     if (special == null) return null;
-    if (language == 'en') return special ? 'Special' : 'Regular';
-    return special ? '特別班' : '常規班';
+    return tripTypeText(special, language);
   }
 
   String remark(String language) =>
@@ -319,4 +318,31 @@ String normalizeEtaStatusText(String value, String language) {
     return value.replaceAll('Scheduled Bus', 'Scheduled');
   }
   return value.replaceAll('原定班次', '預定班次');
+}
+
+/// The words a trip type is written in, e.g. `特別班`.
+String tripTypeText(bool special, String language) {
+  if (language == 'en') return special ? 'Special' : 'Regular';
+  return special ? '特別班' : '常規班';
+}
+
+/// The trip a row of [route] belongs to, for the pages that name it.
+///
+/// KMB's proprietary feed marks every row with the type of the bus serving it
+/// (`bus_service_type`), so the row answers for itself. Citybus reports no
+/// service type in either feed, and a variant of its line is a separate entry
+/// of the same number and bound in this database, so a Citybus row answers with
+/// the trip of the page it was opened on: the special entry's stops are the
+/// special trip, the regular entry's stops the regular one. The proprietary
+/// Citybus popup is asked for that variant's own route id (`rdv`), which is the
+/// same trip the page was opened for.
+///
+/// A row of any other company, or one whose feed named no trip on a page that
+/// has only one, says nothing: the label exists to tell rows apart on a line
+/// that runs both.
+String? etaTripTypeLabel(BusEta eta, RouteEntry route, String language) {
+  final String? reported = eta.tripTypeLabel(language);
+  if (reported != null) return reported;
+  if (eta.company != BusCompany.ctb) return null;
+  return tripTypeText(route.isSpecial, language);
 }

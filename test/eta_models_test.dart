@@ -3,15 +3,34 @@ import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 
-BusEta busEta(DateTime? time) {
+BusEta busEta(DateTime? time, {BusCompany company = BusCompany.kmb}) {
   return BusEta(
-    company: BusCompany.kmb,
+    company: company,
     eta: time,
     remarkZh: '',
     remarkEn: '',
     destZh: '',
     destEn: '',
     etaSeq: 1,
+  );
+}
+
+/// A Citybus entry of route 1 with the given service type: 1 is the regular
+/// trip, 2 and up are the variants the number also runs.
+RouteEntry citybusRoute(String serviceType) {
+  return RouteEntry(
+    key: 'ctb-1-$serviceType-I',
+    slug: 'ctb-1-$serviceType-i',
+    route: '1',
+    serviceType: serviceType,
+    companies: <BusCompany>[BusCompany.ctb],
+    orig: Terminal(en: 'HAPPY VALLEY (UPPER)', zh: '跑馬地 (上)'),
+    dest: Terminal(en: 'CENTRAL (MACAO FERRY)', zh: '中環 (港澳碼頭)'),
+    stops: <BusCompany, List<String>>{
+      BusCompany.ctb: <String>['happy-valley', 'central'],
+    },
+    bound: <BusCompany, String>{BusCompany.ctb: 'I'},
+    seq: 0,
   );
 }
 
@@ -139,6 +158,30 @@ void main() {
     // rather than claiming to be a regular trip.
     expect(unknown.isSpecialTrip, isNull);
     expect(unknown.tripTypeLabel('zh'), isNull);
+  });
+
+  test('a Citybus row takes the trip of the page it was opened on', () {
+    // Citybus reports no service type in either feed; its variants are separate
+    // entries of the same number and bound, so the page decides.
+    final RouteEntry regularPage = citybusRoute('1');
+    final RouteEntry specialPage = citybusRoute('2');
+    final BusEta row = busEta(now, company: BusCompany.ctb);
+
+    expect(etaTripTypeLabel(row, regularPage, 'zh'), '常規班');
+    expect(etaTripTypeLabel(row, specialPage, 'zh'), '特別班');
+    expect(etaTripTypeLabel(row, regularPage, 'en'), 'Regular');
+    expect(etaTripTypeLabel(row, specialPage, 'en'), 'Special');
+  });
+
+  test('a reported trip beats the page, and other feeds say nothing', () {
+    final RouteEntry specialPage = citybusRoute('2');
+    final BusEta reported = busEta(now).copyWith(busServiceType: 1);
+    final BusEta minibus = busEta(now, company: BusCompany.gmb);
+
+    // A regular bus answering a special trip's stop on the KMB feed is still a
+    // regular bus, whatever page it was read from.
+    expect(etaTripTypeLabel(reported, specialPage, 'zh'), '常規班');
+    expect(etaTripTypeLabel(minibus, specialPage, 'zh'), isNull);
   });
 
   test('live status does not change the base ETA animation key', () {

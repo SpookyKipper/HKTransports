@@ -1944,10 +1944,9 @@ class _EtaLine extends StatelessWidget {
     final DateTime? time = eta.eta;
     final String remark = eta.remark(settings.language);
     final String company = route.companyLabel(eta.company, settings.language);
-    // Only a line with special trips needs to say which one a row belongs to,
-    // and only a KMB proprietary row knows.
+    // Only a line with special trips needs to say which one a row belongs to.
     final String? tripType = showTripType
-        ? eta.tripTypeLabel(settings.language)
+        ? etaTripTypeLabel(eta, route, settings.language)
         : null;
 
     if (time == null) {
