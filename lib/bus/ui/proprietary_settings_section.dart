@@ -159,8 +159,8 @@ class _EndpointTile extends StatelessWidget {
                     'KMB/LWB interchange data downloaded',
                   )
                 : settings.text(
-                    '九巴/龍運轉乘資料下載失敗，可在「更新資料」重試',
-                    'KMB/LWB interchange data download failed. Retry in Update data.',
+                    '九巴/龍運轉乘資料下載失敗',
+                    'KMB/LWB interchange data download failed.',
                   ),
           ),
         ),
@@ -189,8 +189,8 @@ class _EndpointTile extends StatelessWidget {
             downloaded == true
                 ? settings.text('九巴/龍運路線資料已下載', 'KMB/LWB route data downloaded')
                 : settings.text(
-                    '九巴/龍運路線資料下載失敗，可在「更新資料」重試',
-                    'KMB/LWB route data download failed. Retry in Update data.',
+                    '九巴/龍運路線資料下載失敗',
+                    'KMB/LWB route data download failed.',
                   ),
           ),
         ),
@@ -222,8 +222,8 @@ class _EndpointTile extends StatelessWidget {
                   'Citybus proprietary route data downloaded',
                 )
               : settings.text(
-                  '城巴專有路線資料下載失敗，可在「更新資料」重試',
-                  'Citybus proprietary data download failed. Retry in Update data.',
+                  '城巴專有路線資料下載失敗',
+                  'Citybus proprietary data download failed.',
                 ),
         ),
       ),
