@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -17,6 +18,9 @@ const MethodChannel _otaChannel = MethodChannel(
 
 const String appRepositoryUrl =
     'https://repo.spookysrv.com/apps/com.spookysrv.hktransports';
+
+const String appReleaseNotesUrl =
+    'https://api.github.com/repos/SpookyKipper/HKTransports/releases/latest';
 
 Future<bool> openAppRepositoryPage() {
   return launchUrl(
@@ -38,8 +42,71 @@ String appUpdateDownloadUrl(String versionName, {String? flavor}) {
       '${appUpdateAssetName(versionName, flavor: flavor)}';
 }
 
+/// The notes of the newest release in the app's repository.
+class AppReleaseNotes {
+  const AppReleaseNotes({required this.version, required this.body});
+
+  final String version;
+  final String body;
+
+  bool get isEmpty => version.isEmpty && body.isEmpty;
+}
+
+/// Reads a release note out of a GitHub release, or null when there is nothing
+/// to show.
+///
+/// `releases/latest` already leaves out drafts and prereleases, and the explicit
+/// check keeps a prerelease out of the prompt if that ever changes. The notes
+/// belong to the newest release rather than to appconfig's version, so a staged
+/// config does not change what the reader is told is new.
+AppReleaseNotes? appReleaseNotesFromJson(Object? json) {
+  if (json is! Map<String, dynamic>) return null;
+  if (json['prerelease'] == true || json['draft'] == true) return null;
+  final AppReleaseNotes notes = AppReleaseNotes(
+    version: (json['name'] ?? json['tag_name'] ?? '').toString().trim(),
+    // GitHub sends the body with CRLF line endings, and the blank line between
+    // paragraphs is what separates them in the prompt.
+    body: (json['body'] ?? '').toString().replaceAll('\r\n', '\n').trim(),
+  );
+  return notes.isEmpty ? null : notes;
+}
+
 class AppUpdateService {
   const AppUpdateService._();
+
+  static Future<AppReleaseNotes?>? _releaseNotes;
+
+  /// The notes of the newest release in the app's repository.
+  ///
+  /// Read once per app run: the prompt can be opened from the banner, the About
+  /// page and a blocked API, and each of those should not spend a request.
+  static Future<AppReleaseNotes?> releaseNotes() {
+    return _releaseNotes ??= _fetchReleaseNotes();
+  }
+
+  static Future<AppReleaseNotes?> _fetchReleaseNotes() async {
+    final http.Client client = http.Client();
+    try {
+      final http.Response response = await client
+          .get(
+            Uri.parse(appReleaseNotesUrl),
+            headers: const <String, String>{
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'HKTransports',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) return null;
+      return appReleaseNotesFromJson(
+        jsonDecode(utf8.decode(response.bodyBytes)),
+      );
+    } catch (error) {
+      debugPrint('Unable to read the release notes: $error');
+      return null;
+    } finally {
+      client.close();
+    }
+  }
 
   static Future<File> download(
     AppConfig config, {
@@ -159,6 +226,14 @@ Future<void> startAppUpdate(
     }
     return;
   }
+  final bool proceed =
+      await showDialog<bool>(
+        context: context,
+        builder: (BuildContext context) =>
+            _AppUpdatePromptDialog(config: config),
+      ) ??
+      false;
+  if (!proceed || !context.mounted) return;
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -166,6 +241,87 @@ Future<void> startAppUpdate(
       return _AppUpdateDialog(config: config);
     },
   );
+}
+
+/// What the new version brings, read from the newest release in the app's
+/// repository, with the update behind it rather than on top of the reader.
+class _AppUpdatePromptDialog extends StatelessWidget {
+  const _AppUpdatePromptDialog({required this.config});
+
+  final AppConfig config;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppSettings settings = context.watch<AppSettings>();
+    final ThemeData theme = Theme.of(context);
+    return AlertDialog(
+      icon: const Icon(Icons.system_update_alt_rounded),
+      title: Text(settings.text('有新版本', 'Update available')),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            settings.text(
+              '最新版本 ${config.latestVersionName}',
+              'Version ${config.latestVersionName} is available',
+            ),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 12),
+          FutureBuilder<AppReleaseNotes?>(
+            future: AppUpdateService.releaseNotes(),
+            builder:
+                (
+                  BuildContext context,
+                  AsyncSnapshot<AppReleaseNotes?> snapshot,
+                ) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        settings.text('正在取得更新內容…', 'Loading what is new…'),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    );
+                  }
+                  final AppReleaseNotes? notes = snapshot.data;
+                  if (notes == null || notes.body.isEmpty) {
+                    return Text(
+                      settings.text(
+                        '請更新 HKTransports 以獲取最新功能。',
+                        'Please update HKTransports to get the latest features.',
+                      ),
+                      style: theme.textTheme.bodyMedium,
+                    );
+                  }
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: SingleChildScrollView(
+                      child: Text(
+                        notes.body,
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                  );
+                },
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(settings.text('稍後', 'Later')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(settings.text('更新', 'Update')),
+        ),
+      ],
+    );
+  }
 }
 
 class _AppUpdateDialog extends StatefulWidget {
