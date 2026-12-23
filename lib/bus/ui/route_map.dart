@@ -116,6 +116,11 @@ class RouteMapState extends State<RouteMap>
   RoutePoint? _busPoint;
   ({int index, bool withBus})? _pendingFocus;
   int? _selectedIndex;
+  List<Marker>? _stationMarkers;
+  List<RouteMapStation>? _stationMarkersStations;
+  int? _stationMarkersSelection;
+  Color? _stationMarkersColor;
+  List<Marker>? _arrowMarkerCache;
   late final AnimationController _pulseController;
   late final AnimationController _busTrailController;
   late final AnimationController _cameraController;
@@ -343,14 +348,27 @@ class RouteMapState extends State<RouteMap>
       _cameraFrom,
       _cameraTo,
     );
-    _cameraZoomDip = flight && distanceKm > 1.2
-        ? math.min(2.4, 0.9 + distanceKm / 12)
-        : 0;
+    _cameraZoomDip = flight ? _flightDip(distanceKm) : 0;
     _cameraController.duration = duration;
     _cameraMoveInProgress = true;
     _cameraController.forward(from: 0).whenComplete(() {
       _cameraMoveInProgress = false;
+      // The quiet timer starts when the flight ends, so the trail comes back
+      // once the camera has settled instead of being rescheduled every tick.
+      _cameraMoved();
     });
+  }
+
+  /// How far the flight pulls the camera back on its way.
+  ///
+  /// MapLibre fitted bounds with its native fly animation, which withdrew the
+  /// camera before it travelled and zoomed back in on arrival, so a fit to a
+  /// stop two streets away still read as one movement. A dip that only starts
+  /// at long jumps loses that, and the fit becomes a flat slide at a zoom where
+  /// the stop it left and the stop it heads for are both off screen.
+  double _flightDip(double distanceKm) {
+    if (distanceKm < 0.15) return 0;
+    return math.min(2.4, 0.6 + distanceKm * 0.45);
   }
 
   void _onCameraTick() {
@@ -497,6 +515,13 @@ class RouteMapState extends State<RouteMap>
     if (hasGesture && !_cameraMoveInProgress) {
       _userMovedMap = true;
     }
+    if (_cameraMoveInProgress) {
+      // Our own flight moves the camera every frame, and a quiet timer per
+      // frame is work the animation does not need: the flight schedules the
+      // timer itself when it ends.
+      _setCameraMoving(true);
+      return;
+    }
     _cameraMoved();
   }
 
@@ -519,7 +544,10 @@ class RouteMapState extends State<RouteMap>
     if (!_layersReady || !mounted) return;
     // The arrows are spaced in pixels, so a settled camera is what decides
     // where they sit.
-    setState(() => _arrows = _buildArrows());
+    setState(() {
+      _arrows = _buildArrows();
+      _arrowMarkerCache = null;
+    });
   }
 
   void _setCameraMoving(bool moving) {
@@ -784,6 +812,7 @@ class RouteMapState extends State<RouteMap>
           ]
         : points;
     _arrows = _buildArrows();
+    _arrowMarkerCache = null;
   }
 
   Future<void> _resolveWaypoints() async {
@@ -1385,28 +1414,10 @@ class RouteMapState extends State<RouteMap>
       );
     }
 
-    layers.add(
-      MarkerLayer(
-        markers: <Marker>[
-          for (final ({LatLng point, double bearing}) arrow in _arrows)
-            Marker(
-              point: arrow.point,
-              width: _arrowSize,
-              height: _arrowSize,
-              child: Transform.rotate(
-                angle: (arrow.bearing + 90) * math.pi / 180,
-                child: Image.asset(
-                  _arrowAsset,
-                  fit: BoxFit.contain,
-                  filterQuality: FilterQuality.high,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
+    layers.add(MarkerLayer(markers: _arrowMarkers()));
 
     layers.add(_stationLayer(scheme));
+    layers.add(_selectedStationLayer(scheme));
 
     if (position != null) {
       layers.add(
@@ -1516,35 +1527,91 @@ class RouteMapState extends State<RouteMap>
     return layers;
   }
 
+  /// The stop dots, built once per route and selection.
+  ///
+  /// The map redraws on every tick of a camera flight, and a list of markers
+  /// rebuilt on each one is what makes the flight stutter: the dots carry the
+  /// same widgets until the route or the open stop changes, so the frames
+  /// between only move them.
   Widget _stationLayer(ColorScheme scheme) {
-    final List<RouteMapStation> stations = _validStations();
+    final List<Marker>? cached = _stationMarkers;
+    if (cached != null &&
+        _stationMarkersStations == widget.stations &&
+        _stationMarkersSelection == _selectedIndex &&
+        _stationMarkersColor == scheme.primary) {
+      return MarkerLayer(markers: cached);
+    }
+    final List<Marker> markers = <Marker>[
+      for (final RouteMapStation station in _validStations())
+        if (station.index != _selectedIndex)
+          _stationMarker(station, scheme.primary),
+    ];
+    _stationMarkers = markers;
+    _stationMarkersStations = widget.stations;
+    _stationMarkersSelection = _selectedIndex;
+    _stationMarkersColor = scheme.primary;
+    return MarkerLayer(markers: markers);
+  }
+
+  /// The open stop's dot, pulsing so it is found again after a flight.
+  Widget _selectedStationLayer(ColorScheme scheme) {
+    final int? selected = _selectedIndex;
+    final RouteMapStation? station = selected == null
+        ? null
+        : _stationAt(selected);
+    if (station == null) return const SizedBox.shrink();
     return AnimatedBuilder(
       animation: _pulseController,
       builder: (BuildContext context, Widget? child) {
-        final double selectedAlpha = 0.2 + _pulseController.value * 0.8;
+        final double alpha = 0.2 + _pulseController.value * 0.8;
         return MarkerLayer(
           markers: <Marker>[
-            for (final RouteMapStation station in stations)
-              Marker(
-                point: LatLng(station.stop.lat, station.stop.lng),
-                width: 9,
-                height: 9,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(
-                      alpha: station.index == _selectedIndex
-                          ? selectedAlpha
-                          : 1,
-                    ),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 1.2),
-                  ),
-                ),
-              ),
+            _stationMarker(station, scheme.primary.withValues(alpha: alpha)),
           ],
         );
       },
     );
+  }
+
+  Marker _stationMarker(RouteMapStation station, Color color) {
+    return Marker(
+      point: LatLng(station.stop.lat, station.stop.lng),
+      // A circle of radius 6 with a 1.5 stroke sat outside it, which is the dot
+      // the MapLibre style drew.
+      width: 13.5,
+      height: 13.5,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 1.5),
+        ),
+      ),
+    );
+  }
+
+  /// The direction arrows, built once per arrow set.
+  ///
+  /// They are spaced in pixels, so they are rebuilt when the camera settles and
+  /// not before: a flight that rebuilt two hundred rotated assets per tick is
+  /// what the arrows cost before this.
+  List<Marker> _arrowMarkers() {
+    return _arrowMarkerCache ??= <Marker>[
+      for (final ({LatLng point, double bearing}) arrow in _arrows)
+        Marker(
+          point: arrow.point,
+          width: _arrowSize,
+          height: _arrowSize,
+          child: Transform.rotate(
+            angle: (arrow.bearing + 90) * math.pi / 180,
+            child: Image.asset(
+              _arrowAsset,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.high,
+            ),
+          ),
+        ),
+    ];
   }
 
   LatLng _initialCenter() {
