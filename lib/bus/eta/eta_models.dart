@@ -317,6 +317,59 @@ bool isNoDepartureRemark(String remarkEn, String remarkZh) {
       zh.contains('尾班车已过本站');
 }
 
+/// Whether a remark is a state the route page already has a place for.
+///
+/// The page lays a row out in a fixed order: trip, company, platform, distance
+/// and the states below. A remark it recognises belongs in that order; one it
+/// does not is kept to the end by [trailingEtaRemark].
+bool isPlacedEtaRemark(String remarkEn, String remarkZh) {
+  final String en = remarkEn.trim().toLowerCase();
+  final String zh = remarkZh.trim();
+  if (en.isEmpty && zh.isEmpty) return true;
+  // A scheduled departure, the KMB cycle placeholder included.
+  if (en.contains('scheduled') ||
+      en.contains('not yet departed') ||
+      zh.contains('預定') ||
+      zh.contains('原定') ||
+      zh.contains('未開出')) {
+    return true;
+  }
+  // A notice that stands in place of a departure, or a bus held up on its way.
+  if (isNoDepartureRemark(remarkEn, remarkZh)) return true;
+  if (en.contains('delayed journey') ||
+      zh.contains('受阻於') ||
+      zh.contains('受困於')) {
+    return true;
+  }
+  // Where a proprietary feed says the bus already is.
+  if (en.contains('arrived') ||
+      en.contains('leaving') ||
+      zh.contains('已到達') ||
+      zh.contains('正在離開')) {
+    return true;
+  }
+  // An operator naming its own turn, which a joint line drops itself.
+  if (zh.endsWith('時段') || en.endsWith('cycle')) return true;
+  return false;
+}
+
+/// The words a KMB or Citybus row carries that the page has no place for.
+///
+/// Citybus sends states nobody agreed on, such as `嚴重受阻`, as a remark. The
+/// row keeps its own order either way: whatever a feed decides to say is
+/// appended after the time, the minutes, the company and the distance instead
+/// of being dropped or pushing those apart. Other operators keep their rows as
+/// they were, since only these two have been seen to add wording.
+String? trailingEtaRemark(BusEta eta, String language) {
+  if (eta.company != BusCompany.kmb && eta.company != BusCompany.ctb) {
+    return null;
+  }
+  final String text = eta.remark(language).trim();
+  if (text.isEmpty) return null;
+  if (isPlacedEtaRemark(eta.remarkEn, eta.remarkZh)) return null;
+  return text;
+}
+
 /// Whether a remark is only an operator naming its own turn on a line that two
 /// operators run, such as Citybus writing `九巴時段` (`KMB Cycle`) on a departure
 /// KMB actually runs.

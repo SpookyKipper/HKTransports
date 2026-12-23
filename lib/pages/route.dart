@@ -1949,17 +1949,23 @@ class _EtaLine extends StatelessWidget {
         ? eta.tripTypeLabel(settings.language)
         : null;
 
+    // Words the page cannot place are appended after everything it can, so a
+    // feed's new state never pushes the row's own order apart.
+    final String? trailing = trailingEtaRemark(eta, settings.language);
+    final String placedRemark = trailing == null ? remark : '';
+
     if (time == null) {
       final String? proprietary = _proprietaryOnlyLabel(eta, settings);
       final String message = <String>[
         ?tripType,
         if (showCompany && eta.isDelayedJourney) company,
         if (proprietary != null) proprietary,
-        if (remark.isNotEmpty) remark,
+        if (placedRemark.isNotEmpty) placedRemark,
         if (eta.status(settings.language) != null)
           eta.status(settings.language)!,
         if (eta.distanceLabel(settings.language) != null)
           eta.distanceLabel(settings.language)!,
+        ?trailing,
       ].join(' · ');
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -2044,14 +2050,14 @@ class _EtaLine extends StatelessWidget {
       parts,
       ?tripType,
       if (showCompany) company,
-      if (remark.isNotEmpty) remark,
+      if (placedRemark.isNotEmpty) placedRemark,
       if (platform != null && platform.isNotEmpty)
         '${settings.text('月台', 'Platform')} $platform',
       if (eta.scheduled && remark.isEmpty) settings.text('預定班次', 'Scheduled'),
       if (via.isNotEmpty) via,
     ];
     final String details = segments.skip(1).join(' · ');
-    final List<String> appended = <String>[?status, ?distance];
+    final List<String> appended = <String>[?status, ?distance, ?trailing];
 
     final TextStyle? style = first
         ? Theme.of(context).textTheme.titleMedium?.copyWith(color: color)

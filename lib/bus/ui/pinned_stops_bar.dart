@@ -391,16 +391,19 @@ class _PinnedChip extends StatelessWidget {
   String _etaLabel(BusEta? eta, AppSettings settings) {
     if (eta == null) return '--';
     final DateTime? time = eta.eta;
+    // Whatever the page cannot place is kept to the end of the label.
+    final String? trailing = trailingEtaRemark(eta, settings.language);
+    final String remark = trailing == null ? eta.remark(settings.language) : '';
     if (time == null) {
       final String? proprietary = _proprietaryOnlyLabel(eta, settings);
       final String message = <String>[
         if (proprietary != null) proprietary,
-        if (eta.remark(settings.language).isNotEmpty)
-          eta.remark(settings.language),
+        if (remark.isNotEmpty) remark,
         if (eta.status(settings.language) != null)
           eta.status(settings.language)!,
         if (eta.distanceLabel(settings.language) != null)
           eta.distanceLabel(settings.language)!,
+        ?trailing,
       ].join(' · ');
       return message.isEmpty ? '--' : message;
     }
@@ -417,6 +420,7 @@ class _PinnedChip extends StatelessWidget {
     final String liveStatus = <String?>[
       eta.status(settings.language),
       eta.distanceLabel(settings.language),
+      trailing,
     ].whereType<String>().where((String value) => value.isNotEmpty).join(' · ');
     if (base.isEmpty) return liveStatus.isEmpty ? '--' : liveStatus;
     return liveStatus.isEmpty ? base : '$base · $liveStatus';
