@@ -372,7 +372,11 @@ class RouteMapState extends State<RouteMap>
   }
 
   void _onCameraTick() {
-    final double t = Curves.easeInOutCubic.transform(_cameraController.value);
+    // Linear, so the map crosses the ground at one speed: an eased curve reads
+    // as a slow start and a rush at the end, which makes a fit look like two
+    // moves rather than one. Only the dip is curved, and it is what pulls the
+    // camera back on the way.
+    final double t = _cameraController.value;
     final double lat =
         _cameraFrom.latitude + (_cameraTo.latitude - _cameraFrom.latitude) * t;
     final double lng =
