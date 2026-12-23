@@ -104,16 +104,14 @@ class RouteMapState extends State<RouteMap>
   static const double _busTrailCameraMoveThresholdKm = 0.2;
   static const Duration _cameraQuietDelay = Duration(milliseconds: 400);
 
-  /// How long the camera takes to fly to a stop, to fit the route, and to the
-  /// user's location.
+  /// How long every camera flight takes: to a stop, to fit the route, and to
+  /// the user's location.
   ///
   /// Long enough that the tiles a jump needs are asked for and arrive while the
   /// camera is still moving. MapLibre requests the target's tiles as the flight
   /// lands, and at 900 ms a stop two streets away arrived on a blank basemap
   /// for a frame or two, which read as a flicker rather than a jump.
-  static const Duration _stationFlight = Duration(milliseconds: 1500);
-  static const Duration _routeFitFlight = Duration(milliseconds: 1200);
-  static const Duration _userFitFlight = Duration(milliseconds: 1000);
+  static const Duration _cameraFlight = Duration(milliseconds: 2000);
   static const String _mapBackgroundColor = '#F5F2EA';
   static const String _userLocationSourceId = 'user-location';
   static const String _userLocationLayerId = 'user-location-layer';
@@ -515,7 +513,7 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       bounds,
       padding: const EdgeInsets.all(32),
-      animation: CameraAnimation.fly(duration: _userFitFlight),
+      animation: CameraAnimation.fly(duration: _cameraFlight),
     );
   }
 
@@ -721,7 +719,7 @@ class RouteMapState extends State<RouteMap>
               _stationFocusSpan,
             ),
       padding: const EdgeInsets.all(32),
-      animation: CameraAnimation.fly(duration: _stationFlight),
+      animation: CameraAnimation.fly(duration: _cameraFlight),
     );
     _restartBusTrailForCamera();
     return withBus && bus != null;
@@ -1557,7 +1555,7 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       _boundsForPoints(points),
       padding: const EdgeInsets.all(44),
-      animation: CameraAnimation.fly(duration: _routeFitFlight),
+      animation: CameraAnimation.fly(duration: _cameraFlight),
     );
   }
 
