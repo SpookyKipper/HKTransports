@@ -26,12 +26,14 @@ BusEta _eta(
   bool proprietary = false,
   double? distanceKm,
   int? busServiceType,
+  String remarkZh = '',
+  String remarkEn = '',
 }) {
   return BusEta(
     company: company,
     eta: time ?? DateTime.utc(2026, 11, 16, 12),
-    remarkZh: '',
-    remarkEn: '',
+    remarkZh: remarkZh,
+    remarkEn: remarkEn,
     destZh: '乙',
     destEn: 'B',
     etaSeq: 1,
@@ -133,6 +135,62 @@ void main() {
     );
 
     expect(result, hasLength(1));
+  });
+
+  test('drops the operator period remark on a joint route', () {
+    // Citybus writes 九巴時段 (KMB Cycle) on the departures KMB runs. A joint
+    // line lists both companies on every row, so the words say nothing the row
+    // does not already say.
+    final List<BusEta> result = filterJointOperatorEtas(
+      _route(const <BusCompany>[BusCompany.ctb, BusCompany.kmb]),
+      <BusEta>[
+        _eta(BusCompany.ctb, remarkZh: '九巴時段', remarkEn: 'KMB Cycle'),
+        _eta(
+          BusCompany.ctb,
+          statusZh: '預定班次',
+          remarkZh: '九巴時段',
+          remarkEn: 'KMB Cycle',
+        ),
+      ],
+    );
+
+    expect(result, hasLength(2));
+    for (final BusEta eta in result) {
+      expect(eta.remarkZh, isEmpty);
+      expect(eta.remarkEn, isEmpty);
+    }
+  });
+
+  test('keeps a notice that is more than an operator period', () {
+    final List<BusEta> result = filterJointOperatorEtas(
+      _route(const <BusCompany>[BusCompany.ctb, BusCompany.kmb]),
+      <BusEta>[
+        _eta(BusCompany.ctb, remarkZh: '只於星期一至五提供服務'),
+        _eta(BusCompany.ctb, remarkEn: 'En route'),
+      ],
+    );
+
+    expect(result, hasLength(2));
+    expect(result[0].remarkZh, '只於星期一至五提供服務');
+    expect(result[1].remarkEn, 'En route');
+  });
+
+  test('keeps the operator period remark where the line has one operator', () {
+    final List<BusEta> result = filterJointOperatorEtas(
+      _route(const <BusCompany>[BusCompany.ctb]),
+      <BusEta>[_eta(BusCompany.ctb, remarkZh: '九巴時段', remarkEn: 'KMB Cycle')],
+    );
+
+    expect(result.single.remarkZh, '九巴時段');
+  });
+
+  test('reads the operator period remark from either language', () {
+    expect(isOperatorPeriodRemark('', '九巴時段'), isTrue);
+    expect(isOperatorPeriodRemark('KMB Cycle', ''), isTrue);
+    expect(isOperatorPeriodRemark('', '城巴時段'), isTrue);
+    expect(isOperatorPeriodRemark('', '只於星期一至五提供服務'), isFalse);
+    expect(isOperatorPeriodRemark('En route', ''), isFalse);
+    expect(isOperatorPeriodRemark('', '沒有預定班次'), isFalse);
   });
 
   test('names a Citybus departure from the KMB row announcing it', () {

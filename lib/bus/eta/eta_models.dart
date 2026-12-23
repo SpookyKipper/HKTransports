@@ -145,6 +145,8 @@ class BusEta {
   bool get hasEta => eta != null;
 
   BusEta copyWith({
+    String? remarkZh,
+    String? remarkEn,
     String? statusZh,
     String? statusEn,
     double? distanceKm,
@@ -165,8 +167,8 @@ class BusEta {
     return BusEta(
       company: company,
       eta: eta,
-      remarkZh: remarkZh,
-      remarkEn: remarkEn,
+      remarkZh: remarkZh ?? this.remarkZh,
+      remarkEn: remarkEn ?? this.remarkEn,
       destZh: destZh,
       destEn: destEn,
       etaSeq: etaSeq ?? this.etaSeq,
@@ -313,6 +315,20 @@ bool isNoDepartureRemark(String remarkEn, String remarkZh) {
       zh.contains('没有预定班次') ||
       zh.contains('尾班車已過本站') ||
       zh.contains('尾班车已过本站');
+}
+
+/// Whether a remark is only an operator naming its own turn on a line that two
+/// operators run, such as Citybus writing `九巴時段` (`KMB Cycle`) on a departure
+/// KMB actually runs.
+///
+/// On a joint line every row already carries the company that runs it, so the
+/// words repeat the row and take the line a notice would have used; the joint
+/// rows drop them in `filterJointOperatorEtas`.
+bool isOperatorPeriodRemark(String remarkEn, String remarkZh) {
+  final String zh = remarkZh.trim();
+  if (zh.endsWith('時段') && zh.length <= 5) return true;
+  final String en = remarkEn.trim().toLowerCase();
+  return en.endsWith('cycle') && en.length <= 12;
 }
 
 String normalizeEtaStatusText(String value, String language) {

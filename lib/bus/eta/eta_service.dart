@@ -673,8 +673,12 @@ int _nearestJointRow(List<BusEta?> jointRows, DateTime time) {
   return nearest;
 }
 
-/// Removes Citybus proprietary rows that represent the KMB/LWB half of a
-/// jointly operated route. Those rows duplicate the KMB open-data entries.
+/// Cleans the rows of a jointly operated route.
+///
+/// Citybus proprietary rows that represent the KMB/LWB half are removed, since
+/// they duplicate the KMB open-data entries, and the rows that stay lose a
+/// remark that only names an operator's own turn (`九巴時段`), because on a joint
+/// line the row already says which company runs it.
 @visibleForTesting
 List<BusEta> filterJointOperatorEtas(RouteEntry route, Iterable<BusEta> etas) {
   final bool jointWithKmb =
@@ -698,6 +702,11 @@ List<BusEta> filterJointOperatorEtas(RouteEntry route, Iterable<BusEta> etas) {
         }
         return !_isDuplicateCitybusJourney(eta, kmbEtas);
       })
+      .map(
+        (BusEta eta) => isOperatorPeriodRemark(eta.remarkEn, eta.remarkZh)
+            ? eta.copyWith(remarkZh: '', remarkEn: '')
+            : eta,
+      )
       .toList(growable: false);
 }
 
