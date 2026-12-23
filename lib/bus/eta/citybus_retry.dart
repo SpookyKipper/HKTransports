@@ -28,6 +28,11 @@ const int citybusShortRetryLimit = 2;
 ///   a second timer would only double the requests.
 /// - [shortRetriesUsed] caps the retries, so a feed that stays empty falls back
 ///   to the user's interval instead of turning into a tight loop.
+/// - The retry exists because a Citybus stop can come back empty while a bus is
+///   still on its way. On a jointly operated line KMB answers every stop from
+///   one request, so the page is not empty and the next cycle brings the
+///   Citybus rows anyway; a row of another operator with a real departure is
+///   therefore enough, and no second is spent asking again.
 bool shouldRetryCitybusShortly({
   required bool routeHasCitybus,
   required Iterable<BusEta> etas,
@@ -37,7 +42,10 @@ bool shouldRetryCitybusShortly({
   if (!routeHasCitybus) return false;
   if (shortRetriesUsed >= citybusShortRetryLimit) return false;
   if (refreshSeconds <= citybusShortRetry.inSeconds) return false;
-  return !etas.any((BusEta eta) => eta.company == BusCompany.ctb);
+  if (etas.any((BusEta eta) => eta.company == BusCompany.ctb)) return false;
+  return !etas.any(
+    (BusEta eta) => eta.company != BusCompany.ctb && eta.hasUsableEta,
+  );
 }
 
 /// The Citybus company check every caller needs, kept next to the rule so a
