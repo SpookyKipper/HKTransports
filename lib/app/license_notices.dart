@@ -57,11 +57,15 @@ Future<String> _readNotices(AssetBundle bundle, String key) async {
 }
 
 /// The entries of one notice file: the packages, one per line, a blank line,
-/// then the licence text, with a line of eighty dashes between entries.
+/// then the licence text, with a line of exactly eighty dashes between entries.
 ///
 /// Both `\r\n` and `\n` end a line, because the file that broke the page uses
-/// the former. A section that carries no licence text is dropped rather than
-/// handed on as an empty licence.
+/// the former. Only a line of eighty dashes separates entries: a heading inside
+/// a licence is underlined with a shorter line, such as `PNG Reference Library
+/// License version 2` and its thirty-nine dashes, and splitting on that turned
+/// the licence's copyright lines into packages of their own. A section that
+/// carries no licence text is dropped rather than handed on as an empty
+/// licence.
 @visibleForTesting
 List<LicenseEntry> parseNotices(String text) {
   if (text.trim().isEmpty) return const <LicenseEntry>[];
@@ -70,7 +74,7 @@ List<LicenseEntry> parseNotices(String text) {
       .replaceAll('\r', '\n');
   final List<LicenseEntry> entries = <LicenseEntry>[];
   final Iterable<String> sections = normalised.split(
-    RegExp(r'^-{20,}$', multiLine: true),
+    RegExp(r'^-{80}$', multiLine: true),
   );
   for (final String section in sections) {
     final String entry = section.trim();

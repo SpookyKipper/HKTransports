@@ -42,6 +42,32 @@ void main() {
       expect(entries.single.packages, <String>['http']);
     });
 
+    test('a heading underline does not split a licence', () {
+      // libpng's notice underlines a heading with thirty-nine dashes inside the
+      // licence. Treating that as the entry separator cut the licence in two
+      // and listed each of its copyright lines as a package.
+      const String text =
+          'libpng\n'
+          '\n'
+          'PNG Reference Library License version 2\n'
+          '---------------------------------------\n'
+          '\n'
+          ' * Copyright (c) 1995-2026 The PNG Reference Library Authors.\n'
+          '$_separator\n'
+          'http\n'
+          '\n'
+          'MIT\n';
+
+      final List<LicenseEntry> entries = parseNotices(text);
+
+      expect(entries, hasLength(2));
+      expect(entries.first.packages, <String>['libpng']);
+      expect(
+        (entries.first as LicenseEntryWithLineBreaks).text,
+        contains('Copyright (c) 1995-2026'),
+      );
+    });
+
     test('an empty file has no entries', () {
       expect(parseNotices('  \n'), isEmpty);
     });
