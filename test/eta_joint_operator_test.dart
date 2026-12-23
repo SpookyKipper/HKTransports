@@ -25,6 +25,7 @@ BusEta _eta(
   DateTime? time,
   bool proprietary = false,
   double? distanceKm,
+  int? busServiceType,
 }) {
   return BusEta(
     company: company,
@@ -38,6 +39,7 @@ BusEta _eta(
     statusEn: statusEn,
     proprietaryTime: proprietary ? '12:00' : null,
     distanceKm: distanceKm,
+    busServiceType: busServiceType,
   );
 }
 
@@ -131,5 +133,107 @@ void main() {
     );
 
     expect(result, hasLength(1));
+  });
+
+  test('names a Citybus departure from the KMB row announcing it', () {
+    final List<BusEta> result = labelJointCitybusTrips(
+      rows: <BusEta>[
+        _eta(BusCompany.ctb, time: DateTime.utc(2026, 11, 16, 12, 4)),
+      ],
+      jointRows: <BusEta>[
+        _eta(
+          BusCompany.ctb,
+          time: DateTime.utc(2026, 11, 16, 12, 4),
+          busServiceType: 2,
+        ),
+      ],
+    );
+
+    expect(result.single.tripTypeLabel('zh'), '特別班');
+  });
+
+  test('the same bus two minutes apart is still that bus', () {
+    // 101 at 士美菲路 read 15:17 on Citybus' board and 15:19:09 on KMB: one
+    // answers minutes remaining, the other the timetable instant.
+    final List<BusEta> result = labelJointCitybusTrips(
+      rows: <BusEta>[
+        _eta(BusCompany.ctb, time: DateTime.utc(2026, 11, 16, 7, 17)),
+      ],
+      jointRows: <BusEta>[
+        _eta(
+          BusCompany.ctb,
+          time: DateTime.utc(2026, 11, 16, 7, 19, 9),
+          busServiceType: 2,
+        ),
+      ],
+    );
+
+    expect(result.single.tripTypeLabel('zh'), '特別班');
+  });
+
+  test('two Citybus buses do not both wear the first one\'s trip', () {
+    final List<BusEta> result = labelJointCitybusTrips(
+      rows: <BusEta>[
+        _eta(BusCompany.ctb, time: DateTime.utc(2026, 11, 16, 12, 4)),
+        _eta(BusCompany.ctb, time: DateTime.utc(2026, 11, 16, 12, 16)),
+      ],
+      jointRows: <BusEta>[
+        _eta(
+          BusCompany.ctb,
+          time: DateTime.utc(2026, 11, 16, 12, 5),
+          busServiceType: 2,
+        ),
+      ],
+    );
+
+    expect(result.first.tripTypeLabel('zh'), '特別班');
+    expect(result.last.tripTypeLabel('zh'), isNull);
+  });
+
+  test('a Citybus row no KMB row announces keeps no trip', () {
+    final List<BusEta> result = labelJointCitybusTrips(
+      rows: <BusEta>[
+        _eta(BusCompany.ctb, time: DateTime.utc(2026, 11, 16, 12, 4)),
+      ],
+      jointRows: <BusEta>[
+        _eta(
+          BusCompany.ctb,
+          time: DateTime.utc(2026, 11, 16, 12, 40),
+          busServiceType: 2,
+        ),
+      ],
+    );
+
+    expect(result.single.tripTypeLabel('zh'), isNull);
+  });
+
+  test('a stop KMB reports nothing for leaves the Citybus row unnamed', () {
+    final List<BusEta> result = labelJointCitybusTrips(
+      rows: <BusEta>[_eta(BusCompany.ctb)],
+      jointRows: const <BusEta>[],
+    );
+
+    expect(result.single.tripTypeLabel('zh'), isNull);
+  });
+
+  test('a KMB row keeps its own trip, whatever Citybus says', () {
+    final List<BusEta> result = labelJointCitybusTrips(
+      rows: <BusEta>[
+        _eta(
+          BusCompany.kmb,
+          time: DateTime.utc(2026, 11, 16, 12, 4),
+          busServiceType: 1,
+        ),
+      ],
+      jointRows: <BusEta>[
+        _eta(
+          BusCompany.ctb,
+          time: DateTime.utc(2026, 11, 16, 12, 4),
+          busServiceType: 2,
+        ),
+      ],
+    );
+
+    expect(result.single.tripTypeLabel('zh'), '常規班');
   });
 }

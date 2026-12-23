@@ -119,9 +119,10 @@ void main() {
       ]);
     });
 
-    final Map<int, List<BusEta>>? result = await _client(
+    final KmbRouteEtas? answer = await _client(
       mock,
     ).fetchRouteEtas(_route(), language: 'zh');
+    final Map<int, List<BusEta>>? result = answer?.kmb;
 
     expect(result, isNotNull);
     expect(result!.keys.toSet(), <int>{0, 1, 2});
@@ -188,9 +189,10 @@ void main() {
       ]);
     });
 
-    final Map<int, List<BusEta>>? result = await _client(
+    final KmbRouteEtas? answer = await _client(
       mock,
     ).fetchRouteEtas(_route(stops: 2, serviceType: '2'), language: 'zh');
+    final Map<int, List<BusEta>>? result = answer?.kmb;
 
     expect(result, isNotNull);
     expect(result![0]!.single.otherServiceBus, isFalse);
@@ -222,9 +224,10 @@ void main() {
       ]);
     });
 
-    final Map<int, List<BusEta>>? result = await _client(
+    final KmbRouteEtas? answer = await _client(
       mock,
     ).fetchRouteEtas(_route(stops: 1), language: 'en');
+    final Map<int, List<BusEta>>? result = answer?.kmb;
 
     expect(result, isNotNull);
     expect(result![0], hasLength(1));
@@ -254,9 +257,10 @@ void main() {
       ]);
     });
 
-    final Map<int, List<BusEta>>? result = await _client(
+    final KmbRouteEtas? answer = await _client(
       mock,
     ).fetchRouteEtas(_route(stops: 1), language: 'zh');
+    final Map<int, List<BusEta>>? result = answer?.kmb;
 
     expect(result, isNotNull);
     expect(result![0], hasLength(1));
@@ -268,7 +272,7 @@ void main() {
     );
   });
 
-  test('drops Citybus rows from the KMB response', () async {
+  test('keeps a Citybus row apart, with the trip it runs', () async {
     final MockClient mock = MockClient((http.Request request) async {
       return _json(<Object>[
         <String, Object>{
@@ -282,18 +286,51 @@ void main() {
               't': '23:20 CTB',
               'ex': '2026-11-16 23:20:00',
               'dis': null,
+              'bus_service_type': 2,
             },
           ],
         },
       ]);
     });
 
-    final Map<int, List<BusEta>>? result = await _client(
+    final KmbRouteEtas? answer = await _client(
       mock,
     ).fetchRouteEtas(_route(stops: 1), language: 'en');
 
-    expect(result, isNotNull);
-    expect(result![0], isEmpty);
+    // The row is not drawn, placed or walked: only the trip it runs is read.
+    expect(answer!.kmb[0], isEmpty);
+    final BusEta citybus = answer.jointCitybus[0]!.single;
+    expect(citybus.company, BusCompany.ctb);
+    expect(citybus.eta, DateTime.utc(2026, 11, 16, 15, 20));
+    expect(citybus.tripTypeLabel('zh'), '特別班');
+  });
+
+  test('a Citybus row with no service type is not kept', () async {
+    final MockClient mock = MockClient((http.Request request) async {
+      return _json(<Object>[
+        <String, Object>{
+          'routeNo': '690',
+          'bound': 1,
+          'service_type': 1,
+          'seq': 0,
+          'responsecode': 0,
+          'eta': <Object>[
+            <String, dynamic>{
+              't': '23:20 城巴',
+              'ex': '2026-11-16 23:20:00',
+              'dis': null,
+            },
+          ],
+        },
+      ]);
+    });
+
+    final KmbRouteEtas? answer = await _client(
+      mock,
+    ).fetchRouteEtas(_route(stops: 1), language: 'zh');
+
+    expect(answer!.kmb[0], isEmpty);
+    expect(answer.jointCitybus, isEmpty);
   });
 
   test('splits larger routes into batches of at most 32', () async {
@@ -318,9 +355,10 @@ void main() {
       ]);
     });
 
-    final Map<int, List<BusEta>>? result = await _client(
+    final KmbRouteEtas? answer = await _client(
       mock,
     ).fetchRouteEtas(_route(stops: 33), language: 'zh');
+    final Map<int, List<BusEta>>? result = answer?.kmb;
 
     expect(result, isNotNull);
     expect(calls, 2);
@@ -351,9 +389,10 @@ void main() {
       ]);
     });
 
-    final Map<int, List<BusEta>>? result = await _client(
+    final KmbRouteEtas? answer = await _client(
       mock,
     ).fetchRouteEtas(_route(stops: 1), language: 'zh');
+    final Map<int, List<BusEta>>? result = answer?.kmb;
 
     expect(calls, 2);
     expect(result, isNotNull);

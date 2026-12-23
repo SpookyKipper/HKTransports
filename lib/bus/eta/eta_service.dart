@@ -56,10 +56,10 @@ class EtaService {
       <String, _CachedKmbRouteEtas>{};
   final Map<String, Future<Map<int, List<BusEta>>?>> _kmbRouteRequests =
       <String, Future<Map<int, List<BusEta>>?>>{};
-  final Map<String, _CachedKmbRouteEtas> _kmbV3RouteCache =
-      <String, _CachedKmbRouteEtas>{};
-  final Map<String, Future<Map<int, List<BusEta>>?>> _kmbV3RouteRequests =
-      <String, Future<Map<int, List<BusEta>>?>>{};
+  final Map<String, _CachedKmbV3RouteEtas> _kmbV3RouteCache =
+      <String, _CachedKmbV3RouteEtas>{};
+  final Map<String, Future<KmbRouteEtas?>> _kmbV3RouteRequests =
+      <String, Future<KmbRouteEtas?>>{};
 
   String get language => _language;
 
@@ -98,7 +98,44 @@ class EtaService {
     for (final List<BusEta> result in results) {
       merged.addAll(result);
     }
-    return _normalise(filterJointOperatorEtas(route, merged));
+    final List<BusEta> tripped = await _nameJointCitybusTrips(
+      route,
+      seq,
+      merged,
+    );
+    return _normalise(filterJointOperatorEtas(route, tripped));
+  }
+
+  /// Lends a Citybus departure the trip type KMB reports for it.
+  ///
+  /// A line Citybus runs alone has no such answer, so its rows keep no cheaper
+  /// guess either: the page shows no trip, because nothing proved one.
+  Future<List<BusEta>> _nameJointCitybusTrips(
+    RouteEntry route,
+    int seq,
+    List<BusEta> rows,
+  ) async {
+    if (!route.companies.contains(BusCompany.ctb) ||
+        !route.companies.contains(BusCompany.kmb)) {
+      return rows;
+    }
+    // The two stop lists run in the same order for a joint line, so the index
+    // the Citybus row was read at is the index KMB answers with. When they do
+    // not line up the rows are left unnamed rather than matched by guesswork.
+    final List<String>? ctbStops = route.stops[BusCompany.ctb];
+    final List<String>? kmbStops = route.stops[BusCompany.kmb];
+    if (ctbStops == null ||
+        kmbStops == null ||
+        ctbStops.isEmpty ||
+        ctbStops.length != kmbStops.length) {
+      return rows;
+    }
+    final Map<int, List<BusEta>>? joint = await fetchKmbJointCitybusRouteEtas(
+      route,
+    );
+    final List<BusEta>? jointRows = joint?[seq];
+    if (jointRows == null || jointRows.isEmpty) return rows;
+    return labelJointCitybusTrips(rows: rows, jointRows: jointRows);
   }
 
   /// Open-data KMB route ETAs, keyed by the 1-based stop sequence.
@@ -109,8 +146,24 @@ class EtaService {
   /// Proprietary KMB route ETAs, keyed by the 0-based route stop index.
   Future<Map<int, List<BusEta>>?> fetchKmbProprietaryRouteEtas(
     RouteEntry route,
-  ) {
-    if (!_kmbV3Enabled) return Future<Map<int, List<BusEta>>?>.value();
+  ) async {
+    final KmbRouteEtas? etas = await _fetchKmbRouteAnswer(route);
+    return etas?.kmb;
+  }
+
+  /// The Citybus departures KMB's proprietary answer lists, by stop index.
+  ///
+  /// Only the service type of these rows is read: it names the trip of the
+  /// Citybus departure they answer for, which Citybus' own board never does.
+  Future<Map<int, List<BusEta>>?> fetchKmbJointCitybusRouteEtas(
+    RouteEntry route,
+  ) async {
+    final KmbRouteEtas? etas = await _fetchKmbRouteAnswer(route);
+    return etas?.jointCitybus;
+  }
+
+  Future<KmbRouteEtas?> _fetchKmbRouteAnswer(RouteEntry route) {
+    if (!_kmbV3Enabled) return Future<KmbRouteEtas?>.value();
     return _kmbV3RouteEtas(route, _kmbV3RouteCacheKey(route));
   }
 
@@ -186,11 +239,9 @@ class EtaService {
   ) async {
     if (_kmbV3Enabled) {
       final String key = _kmbV3RouteCacheKey(route);
-      final Map<int, List<BusEta>>? byIndex = await _kmbV3RouteEtas(route, key);
-      if (byIndex != null) {
-        final List<BusEta>? rows = byIndex[seq];
-        if (rows != null) return List<BusEta>.of(rows);
-      }
+      final KmbRouteEtas? etas = await _kmbV3RouteEtas(route, key);
+      final List<BusEta>? rows = etas?.kmb[seq];
+      if (rows != null) return List<BusEta>.of(rows);
     }
     return _fetchPublicKmbRouteStop(route, company, seq);
   }
@@ -240,35 +291,32 @@ class EtaService {
         '${route.boundFor(BusCompany.kmb) ?? ''}|$_language';
   }
 
-  Future<Map<int, List<BusEta>>?> _kmbV3RouteEtas(
-    RouteEntry route,
-    String key,
-  ) async {
-    final _CachedKmbRouteEtas? cached = _kmbV3RouteCache[key];
+  Future<KmbRouteEtas?> _kmbV3RouteEtas(RouteEntry route, String key) async {
+    final _CachedKmbV3RouteEtas? cached = _kmbV3RouteCache[key];
     if (cached != null) {
       if (DateTime.now().difference(cached.fetchedAt) <= _kmbRouteEtaCacheTtl) {
-        return cached.bySeq;
+        return cached.etas;
       }
       _kmbV3RouteCache.remove(key);
     }
 
-    final Future<Map<int, List<BusEta>>?>? running = _kmbV3RouteRequests[key];
+    final Future<KmbRouteEtas?>? running = _kmbV3RouteRequests[key];
     if (running != null) return running;
 
-    final Future<Map<int, List<BusEta>>?> future = _kmbV3.fetchRouteEtas(
+    final Future<KmbRouteEtas?> future = _kmbV3.fetchRouteEtas(
       route,
       language: _language,
     );
     _kmbV3RouteRequests[key] = future;
     try {
-      final Map<int, List<BusEta>>? byIndex = await future;
-      if (byIndex != null) {
-        _kmbV3RouteCache[key] = _CachedKmbRouteEtas(
-          bySeq: byIndex,
+      final KmbRouteEtas? etas = await future;
+      if (etas != null) {
+        _kmbV3RouteCache[key] = _CachedKmbV3RouteEtas(
+          etas: etas,
           fetchedAt: DateTime.now(),
         );
       }
-      return byIndex;
+      return etas;
     } finally {
       if (identical(_kmbV3RouteRequests[key], future)) {
         _kmbV3RouteRequests.remove(key);
@@ -543,11 +591,86 @@ class _CachedKmbRouteEtas {
   final DateTime fetchedAt;
 }
 
+/// One proprietary KMB answer, kept whole so that the Citybus rows it carries
+/// stay with the 九巴 rows they were fetched with.
+class _CachedKmbV3RouteEtas {
+  const _CachedKmbV3RouteEtas({required this.etas, required this.fetchedAt});
+
+  final KmbRouteEtas etas;
+  final DateTime fetchedAt;
+}
+
 class _CachedCitybusStatus {
   const _CachedCitybusStatus({required this.statuses, required this.fetchedAt});
 
   final List<CitybusEtaStatus> statuses;
   final DateTime fetchedAt;
+}
+
+/// How far apart the two feeds may place the same departure and still be that
+/// bus.
+///
+/// Citybus' board answers minutes remaining, which the app turns into a wall
+/// clock, while KMB sends the timetable instant. On 101 at 士美菲路 the same
+/// bus read `15:17` on Citybus and `15:19:09` on KMB, so the ten second rule
+/// names nothing and even a minute is too tight. Four minutes covers that drift
+/// and stays under the headway of a jointly operated line, where the next bus
+/// is minutes behind.
+const Duration jointCitybusTolerance = Duration(minutes: 4);
+
+/// Names the trip of a Citybus departure from what KMB reports about it.
+///
+/// A jointly operated line is read from Citybus' own board for its Citybus
+/// buses, and that board never names a trip. KMB's proprietary answer lists the
+/// same buses, each marked with the service type of the trip it runs: `101X`
+/// reads 2, `606X` reads 3, while the regular buses on the same answer read 1.
+/// A Citybus row therefore borrows the type of the KMB row announcing the same
+/// departure at the same stop, and keeps none when no row matches.
+///
+/// Each KMB row names one departure only: rows are claimed nearest first, so a
+/// stop with two Citybus buses cannot have both wear the first one's trip.
+@visibleForTesting
+List<BusEta> labelJointCitybusTrips({
+  required List<BusEta> rows,
+  required List<BusEta> jointRows,
+}) {
+  if (rows.isEmpty || jointRows.isEmpty) return rows;
+  final List<BusEta?> claimed = List<BusEta?>.of(jointRows);
+  final List<BusEta> result = <BusEta>[];
+  for (final BusEta row in rows) {
+    final DateTime? time = row.eta;
+    if (row.company != BusCompany.ctb || time == null) {
+      result.add(row);
+      continue;
+    }
+    final int match = _nearestJointRow(claimed, time);
+    if (match < 0) {
+      result.add(row);
+      continue;
+    }
+    final int? serviceType = claimed[match]?.busServiceType;
+    claimed[match] = null;
+    result.add(
+      serviceType == null ? row : row.copyWith(busServiceType: serviceType),
+    );
+  }
+  return result;
+}
+
+/// The index of the unclaimed row closest to [time], or -1 when none is close.
+int _nearestJointRow(List<BusEta?> jointRows, DateTime time) {
+  int nearest = -1;
+  Duration closest = jointCitybusTolerance;
+  for (int index = 0; index < jointRows.length; index++) {
+    final DateTime? jointTime = jointRows[index]?.eta;
+    if (jointTime == null) continue;
+    final Duration gap = jointTime.difference(time).abs();
+    if (gap <= closest) {
+      closest = gap;
+      nearest = index;
+    }
+  }
+  return nearest;
 }
 
 /// Removes Citybus proprietary rows that represent the KMB/LWB half of a

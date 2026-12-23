@@ -305,10 +305,11 @@ void main() {
           ),
           seedHex: '00112233445566778899aabbccddeeff',
         );
-        final Map<int, List<BusEta>>? rows = await client.fetchRouteEtas(
+        final KmbRouteEtas? answer = await client.fetchRouteEtas(
           _route(stops: 1),
           language: 'zh',
         );
+        final Map<int, List<BusEta>>? rows = answer?.kmb;
         final BusEta row = rows![0]!.single;
         expect(row.eta, isNull);
         expect(row.hasUsableEta, isFalse);
@@ -340,10 +341,11 @@ void main() {
         ),
         seedHex: '00112233445566778899aabbccddeeff',
       );
-      final Map<int, List<BusEta>>? rows = await client.fetchRouteEtas(
+      final KmbRouteEtas? answer = await client.fetchRouteEtas(
         _route(number: '690', stops: 1),
         language: 'zh',
       );
+      final Map<int, List<BusEta>>? rows = answer?.kmb;
       expect(rows![0]!.single.kmbProprietary, isTrue);
       expect(rows[0]!.single.placeholderEta, isFalse);
     });

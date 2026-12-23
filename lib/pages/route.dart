@@ -1946,7 +1946,7 @@ class _EtaLine extends StatelessWidget {
     final String company = route.companyLabel(eta.company, settings.language);
     // Only a line with special trips needs to say which one a row belongs to.
     final String? tripType = showTripType
-        ? etaTripTypeLabel(eta, route, settings.language)
+        ? eta.tripTypeLabel(settings.language)
         : null;
 
     if (time == null) {

@@ -160,28 +160,24 @@ void main() {
     expect(unknown.tripTypeLabel('zh'), isNull);
   });
 
-  test('a Citybus row takes the trip of the page it was opened on', () {
-    // Citybus reports no service type in either feed; its variants are separate
-    // entries of the same number and bound, so the page decides.
-    final RouteEntry regularPage = citybusRoute('1');
-    final RouteEntry specialPage = citybusRoute('2');
+  test('a Citybus row says nothing, whatever page it was opened on', () {
+    // Citybus reports no service type in either feed, and its variants are
+    // separate entries of the same number and bound. The page cannot tell which
+    // trip a Citybus bus runs, so the row claims none.
     final BusEta row = busEta(now, company: BusCompany.ctb);
 
-    expect(etaTripTypeLabel(row, regularPage, 'zh'), '常規班');
-    expect(etaTripTypeLabel(row, specialPage, 'zh'), '特別班');
-    expect(etaTripTypeLabel(row, regularPage, 'en'), 'Regular');
-    expect(etaTripTypeLabel(row, specialPage, 'en'), 'Special');
+    expect(row.isSpecialTrip, isNull);
+    expect(row.tripTypeLabel('zh'), isNull);
+    expect(row.tripTypeLabel('en'), isNull);
   });
 
-  test('a reported trip beats the page, and other feeds say nothing', () {
-    final RouteEntry specialPage = citybusRoute('2');
-    final BusEta reported = busEta(now).copyWith(busServiceType: 1);
-    final BusEta minibus = busEta(now, company: BusCompany.gmb);
+  test('a row of another company that names no trip says nothing', () {
+    final BusEta minibus = busEta(
+      now,
+      company: BusCompany.gmb,
+    ).copyWith(busServiceType: null);
 
-    // A regular bus answering a special trip's stop on the KMB feed is still a
-    // regular bus, whatever page it was read from.
-    expect(etaTripTypeLabel(reported, specialPage, 'zh'), '常規班');
-    expect(etaTripTypeLabel(minibus, specialPage, 'zh'), isNull);
+    expect(minibus.tripTypeLabel('zh'), isNull);
   });
 
   test('live status does not change the base ETA animation key', () {

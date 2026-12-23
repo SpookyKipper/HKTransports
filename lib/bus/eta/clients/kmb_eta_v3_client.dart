@@ -11,6 +11,25 @@ import 'package:pointycastle/api.dart';
 import 'package:pointycastle/block/aes.dart';
 import 'package:pointycastle/stream/sic.dart';
 
+/// One proprietary answer, with the rows belonging to Citybus kept apart.
+///
+/// On a jointly operated line the answer mixes 九巴 buses with the Citybus
+/// buses running the same route, the operator written into the row's text
+/// (`14:53 城巴`). The page draws the Citybus half from Citybus' own board, so
+/// those rows are not shown, placed or walked here; only the service type they
+/// carry is read, to name the trip of the departure they answer for.
+class KmbRouteEtas {
+  const KmbRouteEtas({required this.kmb, required this.jointCitybus});
+
+  /// The 九巴 rows, by 0-based stop index.
+  final Map<int, List<BusEta>> kmb;
+
+  /// The Citybus departures KMB lists, by 0-based stop index, each carrying the
+  /// service type of the trip its bus runs: `101X` reads 2 and `606X` reads 3
+  /// while the regular buses on the same answer read 1.
+  final Map<int, List<BusEta>> jointCitybus;
+}
+
 class KmbEtaV3Client {
   KmbEtaV3Client({
     http.Client? client,
@@ -30,7 +49,7 @@ class KmbEtaV3Client {
 
   bool get isConfigured => _seed != null;
 
-  Future<Map<int, List<BusEta>>?> fetchRouteEtas(
+  Future<KmbRouteEtas?> fetchRouteEtas(
     RouteEntry route, {
     required String language,
   }) async {
@@ -55,6 +74,7 @@ class KmbEtaV3Client {
           ];
 
     final Map<int, List<BusEta>> result = <int, List<BusEta>>{};
+    final Map<int, List<BusEta>> jointCitybus = <int, List<BusEta>>{};
     for (int start = 0; start < siteSeqs.length; start += 32) {
       final int end = min(start + 32, siteSeqs.length);
       final List<int> chunk = siteSeqs.sublist(start, end);
@@ -75,10 +95,14 @@ class KmbEtaV3Client {
         if (seq == null) continue;
         final int index = seq == 999 ? stops.length - 1 : seq;
         if (index < 0 || index >= stops.length) continue;
-        result[index] = _parseEtaRows(route, value['eta']);
+        final _StopRows parsed = _parseEtaRows(route, value['eta']);
+        result[index] = parsed.kmb;
+        if (parsed.jointCitybus.isNotEmpty) {
+          jointCitybus[index] = parsed.jointCitybus;
+        }
       }
     }
-    return result;
+    return KmbRouteEtas(kmb: result, jointCitybus: jointCitybus);
   }
 
   Future<List<dynamic>?> _requestChunk({
@@ -140,9 +164,12 @@ class KmbEtaV3Client {
     return null;
   }
 
-  List<BusEta> _parseEtaRows(RouteEntry route, dynamic raw) {
-    if (raw is! List<dynamic>) return const <BusEta>[];
+  _StopRows _parseEtaRows(RouteEntry route, dynamic raw) {
+    if (raw is! List<dynamic>) {
+      return const _StopRows(<BusEta>[], <BusEta>[]);
+    }
     final List<BusEta> result = <BusEta>[];
+    final List<BusEta> jointCitybus = <BusEta>[];
     // The service type this page is for, so a row served by another trip can be
     // told apart from this route's own buses.
     final int? pageServiceType = int.tryParse(route.serviceType.trim());
@@ -150,7 +177,31 @@ class KmbEtaV3Client {
       final dynamic value = raw[index];
       if (value is! Map<String, dynamic>) continue;
       final String display = (value['t'] ?? '').toString().trim();
-      if (_isCitybusRow(display)) continue;
+      if (_isCitybusRow(display)) {
+        // Citybus' own board is what the page draws for those buses, so this
+        // row is not shown. KMB still marks the bus with the service type of
+        // the trip it runs, which is the only place a Citybus trip is named.
+        final int? busServiceType = (value['bus_service_type'] as num?)
+            ?.toInt();
+        final DateTime? time =
+            parseEtaTime(value['ex']?.toString()) ?? _leadingClock(display);
+        if (busServiceType != null && time != null) {
+          jointCitybus.add(
+            BusEta(
+              company: BusCompany.ctb,
+              eta: time,
+              remarkZh: '',
+              remarkEn: '',
+              destZh: route.dest.zh,
+              destEn: route.dest.en,
+              etaSeq: index + 1,
+              kmbProprietary: true,
+              busServiceType: busServiceType,
+            ),
+          );
+        }
+        continue;
+      }
       if (_isNoServiceRow(display)) {
         result.add(
           BusEta(
@@ -241,7 +292,14 @@ class KmbEtaV3Client {
         ),
       );
     }
-    return result;
+    return _StopRows(result, jointCitybus);
+  }
+
+  /// The `HH:mm` a row's text opens with, for a row the feed timestamps badly.
+  DateTime? _leadingClock(String display) {
+    final RegExpMatch? match = RegExp(r'^(\d{1,2}:\d{2})').firstMatch(display);
+    if (match == null) return null;
+    return _parseClock(match.group(1) ?? '');
   }
 
   DateTime? _parseClock(String clock) {
@@ -408,4 +466,12 @@ class _OccupancyRange {
   final int midpoint;
   final int min;
   final int max;
+}
+
+/// The rows of one stop's answer, split by who runs the bus.
+class _StopRows {
+  const _StopRows(this.kmb, this.jointCitybus);
+
+  final List<BusEta> kmb;
+  final List<BusEta> jointCitybus;
 }

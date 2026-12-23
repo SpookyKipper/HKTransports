@@ -89,7 +89,9 @@ class BusEta {
   /// reports it: 1 for the regular trip, 2 and up for a special one.
   ///
   /// Unlike [otherServiceBus] this keeps the number, because the page shows the
-  /// trip type on every row of a line that runs both kinds.
+  /// trip type on every row of a line that runs both kinds. The feed marks the
+  /// Citybus buses of a jointly operated line too, and the ETA service lends
+  /// that number to the Citybus row announcing the same departure.
   final int? busServiceType;
 
   /// Whether the row's bus runs a special trip, or null when the feed did not
@@ -324,25 +326,4 @@ String normalizeEtaStatusText(String value, String language) {
 String tripTypeText(bool special, String language) {
   if (language == 'en') return special ? 'Special' : 'Regular';
   return special ? '特別班' : '常規班';
-}
-
-/// The trip a row of [route] belongs to, for the pages that name it.
-///
-/// KMB's proprietary feed marks every row with the type of the bus serving it
-/// (`bus_service_type`), so the row answers for itself. Citybus reports no
-/// service type in either feed, and a variant of its line is a separate entry
-/// of the same number and bound in this database, so a Citybus row answers with
-/// the trip of the page it was opened on: the special entry's stops are the
-/// special trip, the regular entry's stops the regular one. The proprietary
-/// Citybus popup is asked for that variant's own route id (`rdv`), which is the
-/// same trip the page was opened for.
-///
-/// A row of any other company, or one whose feed named no trip on a page that
-/// has only one, says nothing: the label exists to tell rows apart on a line
-/// that runs both.
-String? etaTripTypeLabel(BusEta eta, RouteEntry route, String language) {
-  final String? reported = eta.tripTypeLabel(language);
-  if (reported != null) return reported;
-  if (eta.company != BusCompany.ctb) return null;
-  return tripTypeText(route.isSpecial, language);
 }
