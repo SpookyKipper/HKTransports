@@ -2,11 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_compass/flutter_compass.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:flutter_map_vector_tiles/flutter_map_vector_tiles.dart'
-    as tiles;
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:hktransports/app/app_theme.dart';
 import 'package:hktransports/bus/data/route_path.dart';
@@ -19,7 +17,7 @@ import 'package:hktransports/bus/ui/map_attribution.dart';
 import 'package:hktransports/location/location_controller.dart';
 import 'package:hktransports/location/location_service.dart';
 import 'package:http/http.dart' as http;
-import 'package:latlong2/latlong.dart';
+import 'package:maplibre/maplibre.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:provider/provider.dart';
 
@@ -47,17 +45,27 @@ class RouteMap extends StatefulWidget {
   final List<RouteMapStation> stations;
   final ValueChanged<int> onStationTap;
 
-  /// The bus being announced, when one is known.
+  /// The first live ETA for the expanded stop, when its proprietary distance
+  /// is available.
   final BusEta? nextBus;
 
-  /// The stop of [route] the bus is heading for.
+  /// The route stop whose first ETA should be drawn. This may be an upstream
+  /// stop when upstream resolution is active.
   final int? busStopIndex;
 
+  /// Whether the bus is currently at [busStopIndex] rather than before it.
   final bool busAtStop;
 
-  /// The stop whose details the reader has open.
+  /// The stop currently expanded in the route list. Camera focus keeps this
+  /// stop in view on its own; the bus is only fitted on request.
   final int? expandedStopIndex;
 
+  /// Called when this map gains or loses the bus marker.
+  ///
+  /// Whether a row can be drawn is decided here, where the route geometry and
+  /// the stop's distance along it are known: a distance that runs past the
+  /// start of the line draws no dot. The route page hides its bus button while
+  /// this is false instead of offering a press that has nothing to show.
   final ValueChanged<bool>? onBusMarkerChanged;
 
   @override
@@ -66,69 +74,65 @@ class RouteMap extends StatefulWidget {
 
 class RouteMapState extends State<RouteMap>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  // Three controllers (the pulse, the bus trail and the camera) share this
-  // state, so the single-ticker mixin is not usable here.
+  // Two controllers (the pulse and the bus trail) share this state, so the
+  // single-ticker mixin is not usable here.
   static const String _baseStyleUrl =
       'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/vt/basemap/WGS84/resources/styles/root.json';
-  static const String _styleHost = 'mapapi.hkmapservice.gov.hk';
+  static const String _basemapTiles =
+      'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/vt/basemap/WGS84/tile/{z}/{y}/{x}.pbf';
   static const String _labelStyleBase =
+      'https://mapapi.geodata.gov.hk/gs/api/v1.0.0/vt/label/hk';
+  static const String _labelTilesBase =
       'https://mapapi.geodata.gov.hk/gs/api/v1.0.0/vt/label/hk';
 
   static final Map<String, String> _styleCache = {};
-  static const String _arrowAsset = 'assets/images/route_arrow.png';
+  static const String _routeSourceId = 'route-path';
+  static const String _routeLayerId = 'route-path-line';
+  static const String _routeArrowLayerId = 'route-path-arrows';
+  static const String _stationSourceId = 'route-stations';
+  static const String _stationLayerId = 'route-stations-layer';
+  static const String _busSourceId = 'next-bus';
+  static const String _busLayerId = 'next-bus-layer';
+  static const String _busTrailSourceId = 'next-bus-trail';
+  static const String _busTrailLayerId = 'next-bus-trail-layer';
+  static const String _busTrailHaloLayerId = 'next-bus-trail-halo-layer';
+  static const String _arrowImageName = 'route-direction-arrow';
   static const double _stationHitRadius = 26;
   static const double _stationFocusSpan = 0.0012;
   static const double _busTrailScreenPixelsPerSecond = 110;
   static const double _busTrailFraction = 0.42;
   static const double _busTrailCameraMoveThresholdKm = 0.2;
   static const Duration _cameraQuietDelay = Duration(milliseconds: 400);
-  static const Duration _fitDuration = Duration(milliseconds: 500);
-  static const Duration _focusDuration = Duration(milliseconds: 900);
-  static const Duration _locateDuration = Duration(milliseconds: 600);
-  static const Color _mapBackground = Color(0xFFF5F2EA);
   static const String _mapBackgroundColor = '#F5F2EA';
-  static const Color _userColor = Color(0xFF1E88E5);
-  static const double _initialZoom = 11;
-  static const double _minZoom = 8;
-  static const double _maxZoom = 17;
+  static const String _userLocationSourceId = 'user-location';
+  static const String _userLocationLayerId = 'user-location-layer';
+  static const String _userAccuracySourceId = 'user-accuracy';
+  static const String _userAccuracyLayerId = 'user-accuracy-layer';
+  static const String _userDirectionSourceId = 'user-direction';
+  static const String _userDirectionLayerId = 'user-direction-layer';
+  static const String _userColor = '#1E88E5';
 
-  /// How far apart the direction arrows sit on screen, and how many the line
-  /// keeps: the arrows mark the direction of travel, so they are spaced in
-  /// pixels the way the map style spaced them, and a long route at a close
-  /// zoom would otherwise draw thousands of them.
-  static const double _arrowSpacingPixels = 52;
-  static const int _arrowLimit = 220;
-  static const double _arrowSize = 12;
-
-  final MapController _mapController = MapController();
-  Future<Map<String, dynamic>?>? _waypointsFuture;
-  Map<String, dynamic>? _waypointsSnapshot;
-  bool _waypointsResolved = false;
-  tiles.Style? _style;
-  http.Client? _styleClient;
-  Future<tiles.Style>? _styleFuture;
+  MapController? _mapController;
+  StyleController? _styleController;
   List<String> _attributions = const [];
+  Future<String>? _styleFuture;
+  Future<String>? _mapFuture;
+  Future<Map<String, dynamic>?>? _waypointsFuture;
+  bool? _isChinese;
   bool _layersReady = false;
   RoutePath? _routePath;
-  List<LatLng> _routePoints = const [];
-  List<({LatLng point, double bearing})> _arrows =
-      const <({LatLng point, double bearing})>[];
   RoutePoint? _busPoint;
   ({int index, bool withBus})? _pendingFocus;
   int? _selectedIndex;
-  List<Marker>? _stationMarkers;
-  List<RouteMapStation>? _stationMarkersStations;
-  int? _stationMarkersSelection;
-  Color? _stationMarkersColor;
-  List<Marker>? _arrowMarkerCache;
   late final AnimationController _pulseController;
   late final AnimationController _busTrailController;
-  late final AnimationController _cameraController;
-  LatLng _cameraFrom = const LatLng(22.3193, 114.1694);
-  LatLng _cameraTo = const LatLng(22.3193, 114.1694);
-  double _cameraFromZoom = _initialZoom;
-  double _cameraToZoom = _initialZoom;
-  double _cameraZoomDip = 0;
+  double _selectedOpacity = 1;
+  DateTime _lastPulseUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _stationSourceWriting = false;
+  bool _stationSourceDirty = false;
+  bool _busTrailSourceWriting = false;
+  bool _busTrailSourceDirty = false;
+  DateTime _lastBusTrailUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _busTrailRestartTimer;
   Timer? _cameraQuietTimer;
   late final Future<void> _minimumLoadingTime;
@@ -140,7 +144,6 @@ class RouteMapState extends State<RouteMap>
   bool _userMovedMap = false;
   bool _cameraMoveInProgress = false;
   bool _cameraMoving = false;
-  bool? _isChinese;
   StreamSubscription<CompassEvent>? _compassSubscription;
   double? _compassHeading;
   double? _compassAccuracy;
@@ -158,13 +161,14 @@ class RouteMapState extends State<RouteMap>
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1400),
-    );
-    _busTrailController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3200),
-    )..addStatusListener(_onBusTrailStatus);
-    _cameraController = AnimationController(vsync: this, duration: _fitDuration)
-      ..addListener(_onCameraTick);
+    )..addListener(_onPulseTick);
+    _busTrailController =
+        AnimationController(
+            vsync: this,
+            duration: const Duration(milliseconds: 3200),
+          )
+          ..addListener(_onBusTrailTick)
+          ..addStatusListener(_onBusTrailStatus);
     _waypointsFuture = RouteWaypoints.fetch(widget.route);
   }
 
@@ -200,7 +204,6 @@ class RouteMapState extends State<RouteMap>
           ..stop()
           ..value = 0;
       }
-      _refreshBusPoint();
       if ((busBecameAvailable ||
               busDisappeared ||
               busTargetChanged ||
@@ -211,9 +214,36 @@ class RouteMapState extends State<RouteMap>
           _focusStationCamera(widget.expandedStopIndex!, withBus: false),
         );
       } else {
-        _syncBusTrailAnimation();
+        unawaited(_updateBusSource());
       }
     }
+  }
+
+  void _onPulseTick() {
+    _selectedOpacity = 0.2 + _pulseController.value * 0.8;
+    final DateTime now = DateTime.now();
+    if (now.difference(_lastPulseUpdate) < const Duration(milliseconds: 50)) {
+      return;
+    }
+    _lastPulseUpdate = now;
+    unawaited(_updateStationSource());
+  }
+
+  void _startPulse() {
+    if (!_pulseController.isAnimating) {
+      _pulseController.repeat(reverse: true);
+    }
+  }
+
+  void _onBusTrailTick() {
+    if (!_layersReady) return;
+    final DateTime now = DateTime.now();
+    if (now.difference(_lastBusTrailUpdate) <
+        const Duration(milliseconds: 40)) {
+      return;
+    }
+    _lastBusTrailUpdate = now;
+    unawaited(_updateBusTrailSource());
   }
 
   void _onBusTrailStatus(AnimationStatus status) {
@@ -224,6 +254,7 @@ class RouteMapState extends State<RouteMap>
 
   void _scheduleBusTrailRestart() {
     _busTrailRestartTimer?.cancel();
+    unawaited(_updateBusTrailSource());
     _busTrailRestartTimer = Timer(const Duration(seconds: 2), () {
       _busTrailRestartTimer = null;
       if (!mounted || !_layersReady || _busTrailRange() == null) return;
@@ -246,17 +277,18 @@ class RouteMapState extends State<RouteMap>
       _compassHeading = null;
       _compassAccuracy = null;
       _stopCompass();
+      if (_layersReady) unawaited(_updateUserOverlaySources());
     }
     final bool zh = settings.isChinese;
     if (_isChinese == zh) return;
     _isChinese = zh;
     _layersReady = false;
+    _styleController?.removeListener(_refreshAttributions);
+    _styleController = null;
+    _mapController = null;
     _attributions = const [];
-    _style?.dispose();
-    _style = null;
-    _styleClient?.close();
-    _styleClient = null;
-    _styleFuture = _readStyle(zh);
+    _styleFuture = _loadStyle(zh);
+    _mapFuture = _prepareMap(_styleFuture!);
   }
 
   @override
@@ -269,12 +301,9 @@ class RouteMapState extends State<RouteMap>
     _busTrailRestartTimer?.cancel();
     _cameraQuietTimer?.cancel();
     _busTrailController.dispose();
-    _cameraController.dispose();
-    _style?.dispose();
-    _style = null;
-    _styleClient?.close();
-    _styleClient = null;
-    _mapController.dispose();
+    _styleController?.removeListener(_refreshAttributions);
+    _styleController = null;
+    _mapController = null;
     super.dispose();
   }
 
@@ -292,7 +321,8 @@ class RouteMapState extends State<RouteMap>
     if (!_showUserLocation) return;
     final geo.Position? position = _locationController?.position;
     if (position == null) return;
-    setState(() => _userPosition = position);
+    _userPosition = position;
+    if (_layersReady) unawaited(_updateUserOverlaySources());
   }
 
   void _startCompass() {
@@ -304,15 +334,17 @@ class RouteMapState extends State<RouteMap>
         (CompassEvent event) {
           final double? heading = event.heading;
           if (heading == null) return;
-          final DateTime now = DateTime.now();
-          final bool due =
-              now.difference(_lastCompassUpdate) >=
-              const Duration(milliseconds: 100);
           _compassHeading = (heading % 360 + 360) % 360;
           _compassAccuracy = event.accuracy;
-          if (!due || !mounted) return;
+          final DateTime now = DateTime.now();
+          if (now.difference(_lastCompassUpdate) <
+              const Duration(milliseconds: 100)) {
+            return;
+          }
           _lastCompassUpdate = now;
-          if (_showUserLocation) setState(() {});
+          if (_showUserLocation && _layersReady) {
+            unawaited(_updateUserDirectionSource());
+          }
         },
         onError: (Object error) {
           _stopCompass();
@@ -328,84 +360,86 @@ class RouteMapState extends State<RouteMap>
     _compassSubscription = null;
   }
 
-  /// Moves the camera to [center] and [zoom] over [duration].
+  /// Fits [bounds] into the map with [animation].
   ///
-  /// A long jump dips the zoom on the way, so travelling from one end of the
-  /// route to the other reads as a flight over the map rather than a slide
-  /// across it at a zoom where neither end is in view.
-  void _flyTo(
-    LatLng center,
-    double zoom, {
-    required Duration duration,
-    bool flight = false,
-  }) {
-    _cameraFrom = _mapController.camera.center;
-    _cameraFromZoom = _mapController.camera.zoom;
-    _cameraTo = center;
-    _cameraToZoom = zoom.clamp(_minZoom, _maxZoom);
-    final double distanceKm = const Distance().as(
-      LengthUnit.Kilometer,
-      _cameraFrom,
-      _cameraTo,
-    );
-    _cameraZoomDip = flight ? _flightDip(distanceKm) : 0;
-    _cameraController.duration = duration;
-    _cameraMoveInProgress = true;
-    _cameraController.forward(from: 0).whenComplete(() {
-      _cameraMoveInProgress = false;
-      // The quiet timer starts when the flight ends, so the trail comes back
-      // once the camera has settled instead of being rescheduled every tick.
-      _cameraMoved();
-    });
-  }
-
-  /// How far the flight pulls the camera back on its way.
-  ///
-  /// MapLibre fitted bounds with its native fly animation, which withdrew the
-  /// camera before it travelled and zoomed back in on arrival, so a fit to a
-  /// stop two streets away still read as one movement. A dip that only starts
-  /// at long jumps loses that, and the fit becomes a flat slide at a zoom where
-  /// the stop it left and the stop it heads for are both off screen.
-  double _flightDip(double distanceKm) {
-    if (distanceKm < 0.15) return 0;
-    return math.min(2.4, 0.6 + distanceKm * 0.45);
-  }
-
-  void _onCameraTick() {
-    // Linear, so the map crosses the ground at one speed: an eased curve reads
-    // as a slow start and a rush at the end, which makes a fit look like two
-    // moves rather than one. Only the dip is curved, and it is what pulls the
-    // camera back on the way.
-    final double t = _cameraController.value;
-    final double lat =
-        _cameraFrom.latitude + (_cameraTo.latitude - _cameraFrom.latitude) * t;
-    final double lng =
-        _cameraFrom.longitude +
-        (_cameraTo.longitude - _cameraFrom.longitude) * t;
-    final double dip = _cameraZoomDip * math.sin(math.pi * t);
-    final double zoom =
-        _cameraFromZoom + (_cameraToZoom - _cameraFromZoom) * t - dip;
-    _mapController.move(LatLng(lat, lng), zoom.clamp(_minZoom, _maxZoom));
-  }
-
-  /// Fits [bounds] into the map, keeping the padding clear of the edges.
-  void _flyToBounds(
-    LatLngBounds bounds, {
+  /// The animation is a flight rather than an ease on purpose: maplibre 0.3
+  /// fitted bounds through the native bounds update, which zooms out, travels
+  /// and zooms back in, so a jump to a faraway stop read as one movement. A
+  /// plain ease pans at the current zoom, which loses that when the two stops
+  /// are streets apart.
+  Future<void> _fitCameraTo(
+    GeoBox bounds, {
     required EdgeInsets padding,
-    required Duration duration,
-  }) {
-    final MapCamera target;
+    required CameraAnimation animation,
+  }) async {
+    final MapController? controller = _mapController;
+    if (controller == null) return;
+    _cameraMoveInProgress = true;
     try {
-      target = CameraFit.bounds(
-        bounds: bounds,
-        padding: padding,
-        maxZoom: _maxZoom,
-      ).fit(_mapController.camera);
-    } catch (error) {
-      debugPrint('Unable to fit the map: $error');
-      return;
+      await controller.animateCamera(
+        CameraUpdate.bounds(
+          bounds,
+          margin: padding,
+          bearing: controller.getCamera().bearing,
+        ),
+        animation: animation,
+      );
+    } finally {
+      _cameraMoveInProgress = false;
     }
-    _flyTo(target.center, target.zoom, duration: duration, flight: true);
+  }
+
+  /// The box that holds every one of [points].
+  GeoBox _boxForPoints(List<Geographic> points) {
+    double west = points.first.lon;
+    double east = points.first.lon;
+    double south = points.first.lat;
+    double north = points.first.lat;
+    for (final Geographic point in points) {
+      west = math.min(west, point.lon);
+      east = math.max(east, point.lon);
+      south = math.min(south, point.lat);
+      north = math.max(north, point.lat);
+    }
+    return GeoBox(west: west, south: south, east: east, north: north);
+  }
+
+  Future<void> _updateUserDirectionSource() async {
+    final StyleController? style = _styleController;
+    if (!_layersReady || style == null) return;
+    try {
+      await style.sources.updateGeoJsonData(
+        _userDirectionSourceId,
+        GeoJsonData.text(jsonEncode(_userDirectionGeoJson())),
+      );
+    } catch (error) {
+      debugPrint('Unable to update user direction overlay: $error');
+    }
+  }
+
+  Future<void> _locateUser() async {
+    if (_locating) return;
+    setState(() => _locating = true);
+    try {
+      final LocationController location = context.read<LocationController>();
+      final LocationAccessStatus access = await location.requestAccess();
+      if (!mounted || access != LocationAccessStatus.granted) return;
+      final geo.Position? position =
+          location.position ?? await location.waitForPosition();
+      if (!mounted || position == null) return;
+      _userPosition = position;
+      _showUserLocation = true;
+      _startCompass();
+      if (_layersReady) {
+        await _updateUserOverlaySources();
+        if (!mounted) return;
+        await _fitUserLocation(position);
+      } else {
+        _pendingLocate = true;
+      }
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
   }
 
   /// Centres the camera on one stop.
@@ -417,7 +451,7 @@ class RouteMapState extends State<RouteMap>
     _userMovedMap = false;
     _selectedIndex = index;
     _startPulse();
-    if (!_layersReady) {
+    if (!_layersReady || _mapController == null) {
       _pendingFocus = (index: index, withBus: false);
       return;
     }
@@ -432,231 +466,62 @@ class RouteMapState extends State<RouteMap>
     _userMovedMap = false;
     _selectedIndex = index;
     _startPulse();
-    if (!_layersReady) {
+    if (!_layersReady || _mapController == null) {
       _pendingFocus = (index: index, withBus: true);
       return true;
     }
     return _focusStationCamera(index, withBus: true);
   }
 
-  void _startPulse() {
-    if (!_pulseController.isAnimating) {
-      _pulseController.repeat(reverse: true);
-    }
-  }
-
-  Future<bool> _focusStationCamera(int index, {required bool withBus}) async {
-    final RouteMapStation? station = _stationAt(index);
-    if (station == null) return false;
-    final RoutePoint? bus = _busPoint;
-    final LatLngBounds bounds = withBus && bus != null
-        ? _focusBounds(station, bus)
-        : _boundsAround(station.stop.lat, station.stop.lng, _stationFocusSpan);
-    _flyToBounds(
-      bounds,
-      padding: const EdgeInsets.all(32),
-      duration: _focusDuration,
-    );
-    _restartBusTrailForCamera();
-    return withBus && bus != null;
-  }
-
-  void _restartBusTrailForCamera() {
-    _busTrailRestartTimer?.cancel();
-    _busTrailRestartTimer = null;
-    _busTrailController
-      ..stop()
-      ..value = 0;
-    _syncBusTrailAnimation();
-  }
-
-  LatLngBounds _focusBounds(RouteMapStation station, RoutePoint? bus) {
-    if (bus == null) {
-      return _boundsAround(
-        station.stop.lat,
-        station.stop.lng,
-        _stationFocusSpan,
-      );
-    }
-    final List<LatLng> focusPoints = <LatLng>[
-      LatLng(station.stop.lat, station.stop.lng),
-      LatLng(bus.lat, bus.lng),
-    ];
-    final RoutePath? path = _routePath;
-    final ({double distance, RoutePoint point})? busPosition =
-        _busPathPosition();
-    if (path != null && busPosition != null) {
-      final RouteProjection? stationProjection = path.project(
-        RoutePoint(lat: station.stop.lat, lng: station.stop.lng),
-      );
-      if (stationProjection != null) {
-        final double start = math.min(
-          busPosition.distance,
-          stationProjection.pathDistance,
-        );
-        final double end = math.max(
-          busPosition.distance,
-          stationProjection.pathDistance,
-        );
-        for (final RoutePoint point in path.slice(start, end)) {
-          focusPoints.add(LatLng(point.lat, point.lng));
-        }
-      }
-    }
-    return _boundsForPoints(focusPoints);
-  }
-
-  RouteMapStation? _stationAt(int index) {
-    for (final RouteMapStation station in widget.stations) {
-      if (station.index == index) return station;
-    }
-    return null;
-  }
-
-  void _onPositionChanged(MapCamera camera, bool hasGesture) {
-    // A gesture is the reader moving the map; anything else is the page fitting
-    // it, which must not stop a later fit.
-    if (hasGesture && !_cameraMoveInProgress) {
-      _userMovedMap = true;
-    }
-    if (_cameraMoveInProgress) {
-      // Our own flight moves the camera every frame, and a quiet timer per
-      // frame is work the animation does not need: the flight schedules the
-      // timer itself when it ends.
-      _setCameraMoving(true);
-      return;
-    }
-    _cameraMoved();
-  }
-
-  /// Keeps the trail off while camera events keep arriving.
-  ///
-  /// A camera does stop without reporting itself idle: a gesture can end on the
-  /// same frame as the page fits the map, and the idle that arrives then belongs
-  /// to neither move. Waiting for quiet instead of for the event is what puts
-  /// the trail back in that case.
-  void _cameraMoved() {
-    _setCameraMoving(true);
-    _cameraQuietTimer?.cancel();
-    _cameraQuietTimer = Timer(_cameraQuietDelay, _cameraSettled);
-  }
-
-  void _cameraSettled() {
-    _cameraQuietTimer?.cancel();
-    _cameraQuietTimer = null;
-    _setCameraMoving(false);
-    if (!_layersReady || !mounted) return;
-    // The arrows are spaced in pixels, so a settled camera is what decides
-    // where they sit.
-    setState(() {
-      _arrows = _buildArrows();
-      _arrowMarkerCache = null;
-    });
-  }
-
-  void _setCameraMoving(bool moving) {
-    if (_cameraMoving == moving) return;
-    _cameraMoving = moving;
-    if (!_layersReady) return;
-    if (moving) {
-      // Stop the animation as well: its ticks would only rewrite an empty
-      // trail forty times a second while the camera moves.
-      _busTrailController.stop();
-    }
-    _syncBusTrailAnimation();
-    if (mounted) setState(() {});
-  }
-
-  void _onMapTap(TapPosition tapPosition, LatLng point) {
-    final Offset? tap = tapPosition.relative;
-    if (tap == null || !_layersReady) return;
-    final List<RouteMapStation> stations = _validStations();
-    if (stations.isEmpty) return;
-
-    final MapCamera camera = _mapController.camera;
-    final List<Offset> screenPoints = <Offset>[
-      for (final RouteMapStation station in stations)
-        camera.latLngToScreenOffset(LatLng(station.stop.lat, station.stop.lng)),
-    ];
-
-    int nearestIndex = -1;
-    double nearestDistance = double.infinity;
-    final List<double> distances = List<double>.filled(stations.length, 0);
-    for (int index = 0; index < stations.length; index++) {
-      final double distance = (screenPoints[index] - tap).distance;
-      distances[index] = distance;
-      if (distance < nearestDistance) {
-        nearestDistance = distance;
-        nearestIndex = index;
-      }
-    }
-    if (nearestIndex < 0) return;
-
-    double nearestNeighbour = double.infinity;
-    final Offset nearestPoint = screenPoints[nearestIndex];
-    for (int index = 0; index < screenPoints.length; index++) {
-      if (index == nearestIndex) continue;
-      final double distance = (screenPoints[index] - nearestPoint).distance;
-      if (distance < nearestNeighbour) nearestNeighbour = distance;
-    }
-    final double hitRadius = math.min(_stationHitRadius, nearestNeighbour / 2);
-    if (distances[nearestIndex] > hitRadius) return;
-
-    setState(() => _selectedIndex = stations[nearestIndex].index);
-    widget.onStationTap(stations[nearestIndex].index);
-  }
-
-  void _locateUser() {
-    unawaited(_runLocateUser());
-  }
-
-  Future<void> _runLocateUser() async {
-    if (_locating) return;
-    setState(() => _locating = true);
+  Future<void> _updateUserOverlaySources() async {
+    final StyleController? style = _styleController;
+    if (!_layersReady || style == null) return;
     try {
-      final LocationController location = context.read<LocationController>();
-      final LocationAccessStatus access = await location.requestAccess();
-      if (!mounted || access != LocationAccessStatus.granted) return;
-      final geo.Position? position =
-          location.position ?? await location.waitForPosition();
-      if (!mounted || position == null) return;
-      _userPosition = position;
-      _showUserLocation = true;
-      _startCompass();
-      setState(() {});
-      if (_layersReady) {
-        _fitUserLocation(position);
-      } else {
-        _pendingLocate = true;
-      }
-    } finally {
-      if (mounted) setState(() => _locating = false);
+      await Future.wait(<Future<void>>[
+        style.sources.updateGeoJsonData(
+          _userLocationSourceId,
+          GeoJsonData.text(jsonEncode(_userLocationGeoJson())),
+        ),
+        style.sources.updateGeoJsonData(
+          _userAccuracySourceId,
+          GeoJsonData.text(jsonEncode(_userAccuracyGeoJson())),
+        ),
+        style.sources.updateGeoJsonData(
+          _userDirectionSourceId,
+          GeoJsonData.text(jsonEncode(_userDirectionGeoJson())),
+        ),
+      ]);
+    } catch (error) {
+      debugPrint('Unable to update user location overlay: $error');
     }
   }
 
-  void _fitUserLocation(geo.Position position) {
-    final List<LatLng> points = _userFitPoints(position);
-    final LatLngBounds bounds = points.length == 1
+  Future<void> _fitUserLocation(geo.Position position) async {
+    final List<Geographic> points = _userFitPoints(position);
+    final GeoBox bounds = points.length == 1
         ? _boundsAround(position.latitude, position.longitude, 0.001)
-        : _boundsForPoints(points);
-    _flyToBounds(
+        : _boxForPoints(points);
+    await _fitCameraTo(
       bounds,
       padding: const EdgeInsets.all(32),
-      duration: _locateDuration,
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 600),
+      ),
     );
   }
 
-  List<LatLng> _userFitPoints(geo.Position position) {
-    return <LatLng>[
-      LatLng(position.latitude, position.longitude),
+  List<Geographic> _userFitPoints(geo.Position position) {
+    final List<Geographic> points = <Geographic>[
+      Geographic(lon: position.longitude, lat: position.latitude),
       ..._accuracyPoints(position),
       ..._directionPoints(position),
     ];
+    return points;
   }
 
-  List<LatLng> _accuracyPoints(geo.Position position) {
+  List<Geographic> _accuracyPoints(geo.Position position) {
     if (!position.hasAccuracy || position.accuracy <= 0) return const [];
-    return <LatLng>[
+    return <Geographic>[
       for (int index = 0; index < 8; index++)
         _destinationPoint(
           position.latitude,
@@ -667,7 +532,7 @@ class RouteMapState extends State<RouteMap>
     ];
   }
 
-  List<LatLng> _directionPoints(geo.Position position) {
+  List<Geographic> _directionPoints(geo.Position position) {
     final double? heading = _effectiveHeading(position);
     if (heading == null) return const [];
     final double length =
@@ -676,7 +541,7 @@ class RouteMapState extends State<RouteMap>
             : 30.0) +
         20.0;
     final double spread = _effectiveHeadingSpread(position);
-    return <LatLng>[
+    return <Geographic>[
       _destinationPoint(
         position.latitude,
         position.longitude,
@@ -705,7 +570,104 @@ class RouteMapState extends State<RouteMap>
     return value.clamp(12.0, 60.0).toDouble();
   }
 
-  LatLng _destinationPoint(
+  Map<String, dynamic> _userLocationGeoJson() {
+    final geo.Position? position = _userPosition;
+    if (!_showUserLocation || position == null) return _emptyGeoJson();
+    return <String, dynamic>{
+      'type': 'FeatureCollection',
+      'features': <dynamic>[
+        <String, dynamic>{
+          'type': 'Feature',
+          'properties': <String, dynamic>{},
+          'geometry': <String, dynamic>{
+            'type': 'Point',
+            'coordinates': <double>[position.longitude, position.latitude],
+          },
+        },
+      ],
+    };
+  }
+
+  Map<String, dynamic> _userAccuracyGeoJson() {
+    final geo.Position? position = _userPosition;
+    if (!_showUserLocation ||
+        position == null ||
+        !position.hasAccuracy ||
+        position.accuracy <= 0) {
+      return _emptyGeoJson();
+    }
+    final List<List<double>> ring = <List<double>>[];
+    const int segments = 72;
+    for (int index = 0; index <= segments; index++) {
+      final Geographic point = _destinationPoint(
+        position.latitude,
+        position.longitude,
+        position.accuracy,
+        index * 360.0 / segments,
+      );
+      ring.add(<double>[point.lon, point.lat]);
+    }
+    return _polygonFeatureCollection(ring);
+  }
+
+  Map<String, dynamic> _userDirectionGeoJson() {
+    final geo.Position? position = _userPosition;
+    final double? heading = position == null
+        ? null
+        : _effectiveHeading(position);
+    if (!_showUserLocation || position == null || heading == null) {
+      return _emptyGeoJson();
+    }
+    final double length =
+        (position.hasAccuracy && position.accuracy > 0
+            ? position.accuracy
+            : 30.0) +
+        20.0;
+    final double spread = _effectiveHeadingSpread(position);
+    final Geographic left = _destinationPoint(
+      position.latitude,
+      position.longitude,
+      length,
+      heading - spread,
+    );
+    final Geographic right = _destinationPoint(
+      position.latitude,
+      position.longitude,
+      length,
+      heading + spread,
+    );
+    return _polygonFeatureCollection(<List<double>>[
+      <double>[position.longitude, position.latitude],
+      <double>[left.lon, left.lat],
+      <double>[right.lon, right.lat],
+      <double>[position.longitude, position.latitude],
+    ]);
+  }
+
+  Map<String, dynamic> _polygonFeatureCollection(List<List<double>> ring) {
+    return <String, dynamic>{
+      'type': 'FeatureCollection',
+      'features': <dynamic>[
+        <String, dynamic>{
+          'type': 'Feature',
+          'properties': <String, dynamic>{},
+          'geometry': <String, dynamic>{
+            'type': 'Polygon',
+            'coordinates': <dynamic>[ring],
+          },
+        },
+      ],
+    };
+  }
+
+  Map<String, dynamic> _emptyGeoJson() {
+    return <String, dynamic>{
+      'type': 'FeatureCollection',
+      'features': <dynamic>[],
+    };
+  }
+
+  Geographic _destinationPoint(
     double latitude,
     double longitude,
     double distanceMeters,
@@ -726,7 +688,214 @@ class RouteMapState extends State<RouteMap>
           math.sin(bearing) * math.sin(angularDistance) * math.cos(lat1),
           math.cos(angularDistance) - math.sin(lat1) * math.sin(lat2),
         );
-    return LatLng(lat2 * 180 / math.pi, lon2 * 180 / math.pi);
+    return Geographic(lon: lon2 * 180 / math.pi, lat: lat2 * 180 / math.pi);
+  }
+
+  /// Moves the camera to [index], and to the bus as well when [withBus] is set.
+  ///
+  /// Returns whether the camera was fitted to the bus too. A bus the route
+  /// cannot place has no point to fit, and the caller then has nothing to show.
+  Future<bool> _focusStationCamera(int index, {required bool withBus}) async {
+    final MapController? controller = _mapController;
+    final RouteMapStation? station = _stationAt(index);
+    if (controller == null || station == null) return false;
+    await _updateStationSource();
+    await _updateBusSource();
+    if (!mounted || !identical(_mapController, controller)) return false;
+    final RoutePoint? bus = _busPoint;
+    await _fitCameraTo(
+      withBus && bus != null
+          ? _focusBounds(station, bus)
+          : _boundsAround(
+              station.stop.lat,
+              station.stop.lng,
+              _stationFocusSpan,
+            ),
+      padding: const EdgeInsets.all(32),
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 900),
+      ),
+    );
+    _restartBusTrailForCamera();
+    return withBus && bus != null;
+  }
+
+  void _restartBusTrailForCamera() {
+    _busTrailRestartTimer?.cancel();
+    _busTrailRestartTimer = null;
+    _busTrailController
+      ..stop()
+      ..value = 0;
+    _syncBusTrailAnimation();
+    unawaited(_updateBusTrailSource());
+  }
+
+  GeoBox _focusBounds(RouteMapStation station, RoutePoint? bus) {
+    if (bus == null) {
+      return _boundsAround(
+        station.stop.lat,
+        station.stop.lng,
+        _stationFocusSpan,
+      );
+    }
+
+    final List<Geographic> focusPoints = <Geographic>[
+      Geographic(lon: station.stop.lng, lat: station.stop.lat),
+      Geographic(lon: bus.lng, lat: bus.lat),
+    ];
+    final RoutePath? path = _routePath;
+    final ({double distance, RoutePoint point})? busPosition =
+        _busPathPosition();
+    if (path != null && busPosition != null) {
+      final RouteProjection? stationProjection = path.project(
+        RoutePoint(lat: station.stop.lat, lng: station.stop.lng),
+      );
+      if (stationProjection != null) {
+        final double start = math.min(
+          busPosition.distance,
+          stationProjection.pathDistance,
+        );
+        final double end = math.max(
+          busPosition.distance,
+          stationProjection.pathDistance,
+        );
+        for (final RoutePoint point in path.slice(start, end)) {
+          focusPoints.add(Geographic(lon: point.lng, lat: point.lat));
+        }
+      }
+    }
+
+    final GeoBox bounds = _boxForPoints(focusPoints);
+    final double minimumSpan = _stationFocusSpan * 2;
+    double west = bounds.west;
+    double east = bounds.east;
+    double south = bounds.south;
+    double north = bounds.north;
+
+    if (east - west < minimumSpan) {
+      final double center = (east + west) / 2;
+      west = center - minimumSpan / 2;
+      east = center + minimumSpan / 2;
+    }
+    if (north - south < minimumSpan) {
+      final double center = (north + south) / 2;
+      south = center - minimumSpan / 2;
+      north = center + minimumSpan / 2;
+    }
+    return GeoBox(west: west, south: south, east: east, north: north);
+  }
+
+  RouteMapStation? _stationAt(int index) {
+    for (final RouteMapStation station in widget.stations) {
+      if (station.index == index) return station;
+    }
+    return null;
+  }
+
+  void _onCameraMove(MapEventCameraMove event) {
+    // A gesture is the reader moving the map; anything else is the page fitting
+    // it, which must not stop a later fit.
+    if (event.reason == CameraChangeReason.gesture && !_cameraMoveInProgress) {
+      _userMovedMap = true;
+    }
+    _cameraMoved();
+  }
+
+  /// Keeps the trail off while camera events keep arriving.
+  ///
+  /// A camera does stop without reporting itself idle: a gesture can end on the
+  /// same frame as the page fits the map, and the idle that arrives then belongs
+  /// to neither move. Waiting for quiet instead of for the event is what puts
+  /// the trail back in that case.
+  void _cameraMoved() {
+    _setCameraMoving(true);
+    _cameraQuietTimer?.cancel();
+    _cameraQuietTimer = Timer(_cameraQuietDelay, _cameraSettled);
+  }
+
+  void _cameraSettled() {
+    _cameraQuietTimer?.cancel();
+    _cameraQuietTimer = null;
+    _setCameraMoving(false);
+  }
+
+  void _setCameraMoving(bool moving) {
+    if (_cameraMoving == moving) return;
+    _cameraMoving = moving;
+    if (!_layersReady) return;
+    if (moving) {
+      // Stop the animation as well: its ticks would only rewrite the empty
+      // trail forty times a second while the camera moves.
+      _busTrailController.stop();
+      unawaited(_updateBusTrailSource());
+      return;
+    }
+    _syncBusTrailAnimation();
+    unawaited(_updateBusTrailSource());
+  }
+
+  void _onMapClick(Offset tap) {
+    final MapController? controller = _mapController;
+    if (controller == null || !_layersReady) return;
+    final List<RouteMapStation> stations = _validStations();
+    if (stations.isEmpty) return;
+
+    final List<Offset> screenPoints;
+    try {
+      screenPoints = controller.toScreenLocations([
+        for (final RouteMapStation station in stations)
+          Geographic(lon: station.stop.lng, lat: station.stop.lat),
+      ]);
+    } catch (_) {
+      return;
+    }
+    if (screenPoints.length != stations.length) return;
+
+    int nearestIndex = -1;
+    double nearestDistance = double.infinity;
+    final List<double> distances = List<double>.filled(stations.length, 0);
+    for (int index = 0; index < stations.length; index++) {
+      final double distance = (screenPoints[index] - tap).distance;
+      distances[index] = distance;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestIndex = index;
+      }
+    }
+    if (nearestIndex < 0) return;
+
+    double nearestNeighbour = double.infinity;
+    final Offset nearestPoint = screenPoints[nearestIndex];
+    for (int index = 0; index < screenPoints.length; index++) {
+      if (index == nearestIndex) continue;
+      final double distance = (screenPoints[index] - nearestPoint).distance;
+      if (distance < nearestNeighbour) nearestNeighbour = distance;
+    }
+    final double hitRadius = math.min(_stationHitRadius, nearestNeighbour / 2);
+    if (distances[nearestIndex] > hitRadius) return;
+
+    _selectedIndex = stations[nearestIndex].index;
+    unawaited(_updateStationSource());
+    widget.onStationTap(stations[nearestIndex].index);
+  }
+
+  /// Reads the attributions the style reports.
+  ///
+  /// A source's attribution can arrive after the style loads, when its TileJSON
+  /// does, so the map listens rather than reading once.
+  void _refreshAttributions() {
+    final StyleController? style = _styleController;
+    if (!mounted || style == null) return;
+    final List<String> next = style.attributions;
+    if (listEquals(next, _attributions)) return;
+    setState(() => _attributions = next);
+  }
+
+  Future<String> _prepareMap(Future<String> styleFuture) async {
+    final String style = await styleFuture;
+    await _waypointsFuture;
+    await _minimumLoadingTime;
+    return style;
   }
 
   bool get _stationsReady {
@@ -739,151 +908,321 @@ class RouteMapState extends State<RouteMap>
         );
   }
 
-  Future<tiles.Style> _readStyle(bool zh) async {
-    final String style = await _loadStyle(zh);
-    final _MergedStyleClient client = _MergedStyleClient(style);
-    _styleClient = client;
-    return tiles.StyleReader(
-      uri: '$_baseStyleUrl?lang=${zh ? 'tc' : 'en'}',
-      httpClient: client,
-    ).read();
-  }
-
-  Future<void> _prepareMap() async {
-    await _resolveWaypoints();
-    await _minimumLoadingTime;
-  }
-
-  Future<void> _onStyleReady(tiles.Style style) async {
-    if (!mounted || _layersReady) return;
-    _style = style;
-    _attributions = <String>[
-      for (final tiles.StyleAttribution attribution in style.attributions)
-        attribution.text,
-    ];
-    await _prepareMap();
+  Future<void> _onStyleLoaded(StyleController style) async {
     if (!mounted) return;
-    _buildRouteGeometry();
+    if (!identical(_styleController, style)) {
+      _styleController?.removeListener(_refreshAttributions);
+      style.addListener(_refreshAttributions);
+    }
+    _styleController = style;
+    _attributions = style.attributions;
+    _layersReady = false;
+    if (mounted) setState(() {});
+    final List<RouteMapStation> stations = _validStations();
+    final List<Geographic> points = [
+      for (final RouteMapStation station in stations)
+        Geographic(lon: station.stop.lng, lat: station.stop.lat),
+    ];
+    if (points.isEmpty) return;
+
+    await _buildLayers(style, points);
+    if (!mounted || !identical(_styleController, style)) return;
     _layersReady = true;
-    _refreshBusPoint();
-    setState(() {});
+    await _updateBusSource();
+
+    if (_pendingLocate && _showUserLocation && _userPosition != null) {
+      _pendingLocate = false;
+      await _updateUserOverlaySources();
+      if (!mounted) return;
+      await _fitUserLocation(_userPosition!);
+      return;
+    }
 
     final ({int index, bool withBus})? pending = _pendingFocus;
     if (pending != null) {
       _pendingFocus = null;
       await _focusStationCamera(pending.index, withBus: pending.withBus);
-      return;
+    } else {
+      await _fitCamera(points);
+      if (_selectedIndex != null) {
+        await _updateStationSource();
+      }
     }
-    if (_pendingLocate && _showUserLocation && _userPosition != null) {
-      _pendingLocate = false;
-      _fitUserLocation(_userPosition!);
-      return;
-    }
-    final List<LatLng> points = <LatLng>[
-      for (final RouteMapStation station in _validStations())
-        LatLng(station.stop.lat, station.stop.lng),
-    ];
-    if (points.isEmpty) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_layersReady) return;
-      _flyToBounds(
-        _boundsForPoints(points),
-        padding: const EdgeInsets.all(44),
-        duration: _fitDuration,
-      );
-    });
   }
 
-  /// Reads the route's own line, and the arrows that mark its direction.
-  ///
-  /// The route comes from the waypoints service; the stops are the fallback
-  /// when it cannot be read, so the map still shows where the line goes.
-  void _buildRouteGeometry() {
-    final Map<String, dynamic>? waypoints = _waypointsSnapshot;
+  Future<void> _buildLayers(
+    StyleController style,
+    List<Geographic> points,
+  ) async {
+    final ColorScheme scheme =
+        AppColorSchemes.lightOf(context) ?? Theme.of(context).colorScheme;
+    final String routeColor = _hex(scheme.primary);
+    // Read before the first await so the build never touches context later.
+    final String trailHaloColor = _hex(scheme.surface);
+
+    await _removeLayers(style);
+
+    final Map<String, dynamic>? waypoints = await _waypointsFuture;
+    if (!mounted || !identical(_styleController, style)) return;
     _routePath = waypoints == null ? null : RoutePath.fromGeoJson(waypoints);
-    final List<RouteMapStation> stations = _validStations();
-    final List<LatLng> points = <LatLng>[
-      for (final RouteMapStation station in stations)
-        LatLng(station.stop.lat, station.stop.lng),
-    ];
-    final RoutePath? path = _routePath;
-    // The line is the waypoints' own geometry: resampling it would cut the
-    // corners a bus actually turns at the zoom the page opens a stop in.
-    _routePoints = path != null && path.length > 0
-        ? <LatLng>[
-            for (final RoutePoint point in path.points)
-              LatLng(point.lat, point.lng),
-          ]
-        : points;
-    _arrows = _buildArrows();
-    _arrowMarkerCache = null;
-  }
-
-  Future<void> _resolveWaypoints() async {
-    if (_waypointsResolved) return;
-    _waypointsResolved = true;
+    final Map<String, dynamic> fallback = _fallbackRouteGeoJson(points);
+    Map<String, dynamic> routeData = waypoints ?? fallback;
     try {
-      _waypointsSnapshot = await _waypointsFuture;
-    } catch (error) {
-      debugPrint('Unable to read route waypoints: $error');
-      _waypointsSnapshot = null;
-    }
-  }
-
-  /// Places the direction arrows a fixed number of pixels apart.
-  ///
-  /// The spacing is read off the camera, so the arrows stay the same distance
-  /// apart on screen at every zoom instead of crowding together when the map
-  /// is zoomed out, and they are rebuilt when the camera settles.
-  List<({LatLng point, double bearing})> _buildArrows() {
-    final RoutePath? path = _routePath;
-    if (path == null || path.length <= 0) return const [];
-    final MapCamera camera = _mapController.camera;
-    final double probeMeters = math.min(200, path.length);
-    final RoutePoint from = path.pointAtDistance(0);
-    final RoutePoint to = path.pointAtDistance(probeMeters);
-    final double probePixels =
-        (camera.latLngToScreenOffset(LatLng(to.lat, to.lng)) -
-                camera.latLngToScreenOffset(LatLng(from.lat, from.lng)))
-            .distance;
-    final double metresPerPixel = probePixels > 1
-        ? probeMeters / probePixels
-        : 2.0;
-    final double spacingMetres = (_arrowSpacingPixels * metresPerPixel).clamp(
-      120.0,
-      4000.0,
-    );
-    final int count = math.min(
-      _arrowLimit,
-      (path.length / spacingMetres).floor(),
-    );
-    if (count <= 0) return const [];
-    final double step = path.length / count;
-    final List<({LatLng point, double bearing})> arrows =
-        <({LatLng point, double bearing})>[];
-    for (int index = 0; index < count; index++) {
-      final double distance = step * (index + 0.5);
-      final RoutePoint point = path.pointAtDistance(distance);
-      final RoutePoint ahead = path.pointAtDistance(
-        math.min(path.length, distance + 12),
+      await style.sources.add(
+        GeoJsonSource.data(
+          id: _routeSourceId,
+          data: GeoJsonData.text(jsonEncode(routeData)),
+        ),
       );
-      final double bearing =
-          math.atan2(ahead.lng - point.lng, ahead.lat - point.lat) *
-          180 /
-          math.pi;
-      arrows.add((point: LatLng(point.lat, point.lng), bearing: bearing));
+    } catch (error) {
+      debugPrint('Unable to add route source: $error');
+      routeData = fallback;
+      try {
+        await style.sources.add(
+          GeoJsonSource.data(
+            id: _routeSourceId,
+            data: GeoJsonData.text(jsonEncode(routeData)),
+          ),
+        );
+      } catch (error) {
+        debugPrint('Unable to add fallback route source: $error');
+        return;
+      }
     }
-    return arrows;
+
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _routeLayerId,
+        'type': 'line',
+        'source': _routeSourceId,
+        // line-join is a layout property: maplibre 0.4 passed the paint block
+        // through unvalidated, mln-rs refuses the layer when it sits there.
+        'layout': <String, Object?>{'line-join': 'round'},
+        'paint': <String, Object?>{
+          'line-color': routeColor,
+          'line-width': 4.0,
+          'line-opacity': 0.9,
+        },
+      }),
+    );
+
+    try {
+      await style.removeImage(_arrowImageName);
+    } catch (_) {
+      // First style load has no arrow image yet.
+    }
+    try {
+      await style.addImageFromAssets(
+        id: _arrowImageName,
+        asset: 'assets/images/route_arrow.png',
+      );
+      await style.layers.add(
+        StyleLayer.fromJson(<String, Object?>{
+          'id': _routeArrowLayerId,
+          'type': 'symbol',
+          'source': _routeSourceId,
+          'layout': <String, Object?>{
+            'symbol-placement': 'line',
+            'symbol-spacing': 50.0,
+            'icon-image': _arrowImageName,
+            'icon-size': 0.3,
+            'icon-rotate': 90.0,
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+            'icon-rotation-alignment': 'map',
+          },
+        }),
+      );
+    } catch (error) {
+      debugPrint('Unable to draw route direction arrows: $error');
+    }
+
+    await style.sources.add(
+      GeoJsonSource.data(
+        id: _busTrailSourceId,
+        data: GeoJsonData.text(jsonEncode(_busTrailGeoJson())),
+      ),
+    );
+    // The trail runs along the route line, so a halo underneath separates it
+    // from both the route line and the map. Without it the animated tail is
+    // only visible where its colour happens to differ from the line.
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _busTrailHaloLayerId,
+        'type': 'line',
+        'source': _busTrailSourceId,
+        'layout': <String, Object?>{'line-cap': 'butt', 'line-join': 'round'},
+        'paint': <String, Object?>{
+          'line-color': trailHaloColor,
+          'line-width': 10.0,
+          'line-opacity': <Object>['get', 'opacity'],
+        },
+      }),
+    );
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _busTrailLayerId,
+        'type': 'line',
+        'source': _busTrailSourceId,
+        'layout': <String, Object?>{'line-cap': 'butt', 'line-join': 'round'},
+        'paint': <String, Object?>{
+          'line-color': <Object>[
+            'match',
+            <Object>['get', 'brand'],
+            'kmb',
+            _hex(busBrandColors[BusBrand.kmb]!),
+            'citybus',
+            _hex(busBrandColors[BusBrand.citybus]!),
+            'cityflyer',
+            _hex(busBrandColors[BusBrand.cityflyer]!),
+            'lwb',
+            _hex(busBrandColors[BusBrand.lwb]!),
+            _hex(busBrandColors[BusBrand.kmb]!),
+          ],
+          // Slightly wider than the route line, and the route line itself is
+          // drawn underneath in the same colour, so the moving tail reads as
+          // part of the route rather than as a second route.
+          'line-width': 6.0,
+          'line-opacity': <Object>['get', 'opacity'],
+        },
+      }),
+    );
+    await style.sources.add(
+      GeoJsonSource.data(
+        id: _userAccuracySourceId,
+        data: GeoJsonData.text(jsonEncode(_userAccuracyGeoJson())),
+      ),
+    );
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _userAccuracyLayerId,
+        'type': 'fill',
+        'source': _userAccuracySourceId,
+        'paint': <String, Object?>{
+          'fill-color': _userColor,
+          'fill-opacity': 0.16,
+          'fill-outline-color': _userColor,
+        },
+      }),
+    );
+
+    await style.sources.add(
+      GeoJsonSource.data(
+        id: _userDirectionSourceId,
+        data: GeoJsonData.text(jsonEncode(_userDirectionGeoJson())),
+      ),
+    );
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _userDirectionLayerId,
+        'type': 'fill',
+        'source': _userDirectionSourceId,
+        'paint': <String, Object?>{
+          'fill-color': _userColor,
+          'fill-opacity': 0.22,
+        },
+      }),
+    );
+
+    await style.sources.add(
+      GeoJsonSource.data(
+        id: _userLocationSourceId,
+        data: GeoJsonData.text(jsonEncode(_userLocationGeoJson())),
+      ),
+    );
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _userLocationLayerId,
+        'type': 'circle',
+        'source': _userLocationSourceId,
+        'paint': <String, Object?>{
+          'circle-radius': 7.0,
+          'circle-color': _userColor,
+          'circle-stroke-width': 2.5,
+          'circle-stroke-color': '#FFFFFF',
+        },
+      }),
+    );
+
+    await style.sources.add(
+      GeoJsonSource.data(
+        id: _stationSourceId,
+        data: GeoJsonData.text(jsonEncode(_stationGeoJson())),
+      ),
+    );
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _stationLayerId,
+        'type': 'circle',
+        'source': _stationSourceId,
+        'paint': <String, Object?>{
+          'circle-radius': 6.0,
+          'circle-color': routeColor,
+          'circle-stroke-width': 1.5,
+          'circle-stroke-color': '#FFFFFF',
+          'circle-opacity': <Object>['get', 'opacity'],
+        },
+      }),
+    );
+
+    await style.sources.add(
+      GeoJsonSource.data(
+        id: _busSourceId,
+        data: GeoJsonData.text(jsonEncode(_busGeoJson())),
+      ),
+    );
+    await style.layers.add(
+      StyleLayer.fromJson(<String, Object?>{
+        'id': _busLayerId,
+        'type': 'circle',
+        'source': _busSourceId,
+        'paint': <String, Object?>{
+          'circle-radius': 9.0,
+          'circle-color': <Object>[
+            'match',
+            <Object>['get', 'brand'],
+            'kmb',
+            _hex(busBrandColors[BusBrand.kmb]!),
+            'citybus',
+            _hex(busBrandColors[BusBrand.citybus]!),
+            'cityflyer',
+            _hex(busBrandColors[BusBrand.cityflyer]!),
+            'lwb',
+            _hex(busBrandColors[BusBrand.lwb]!),
+            _hex(busBrandColors[BusBrand.kmb]!),
+          ],
+          // The outline keeps the dot apart from the route line and the map.
+          'circle-stroke-width': 3.0,
+          'circle-stroke-color': <Object>[
+            'match',
+            <Object>['get', 'brand'],
+            'citybus',
+            _hex(busDotDarkOutline),
+            _hex(busDotLightOutline),
+          ],
+        },
+      }),
+    );
   }
 
-  void _refreshBusPoint() {
+  Future<void> _updateBusSource() async {
+    final StyleController? style = _styleController;
+    if (!_layersReady || style == null) return;
     final bool hadMarker = _busPoint != null;
     _busPoint = _busPathPosition()?.point;
     if ((_busPoint != null) != hadMarker) {
       widget.onBusMarkerChanged?.call(_busPoint != null);
     }
+    try {
+      await style.sources.updateGeoJsonData(
+        _busSourceId,
+        GeoJsonData.text(jsonEncode(_busGeoJson())),
+      );
+    } catch (error) {
+      debugPrint('Unable to update next bus marker: $error');
+    }
     _syncBusTrailAnimation();
-    if (mounted) setState(() {});
+    await _updateBusTrailSource();
   }
 
   ({double distance, RoutePoint point})? _busPathPosition() {
@@ -971,20 +1310,24 @@ class RouteMapState extends State<RouteMap>
   int? _busTrailScreenDuration(
     ({RoutePath path, double start, double end, BusEta bus}) range,
   ) {
-    if (!_layersReady) return null;
+    final MapController? controller = _mapController;
+    if (controller == null) return null;
     const int sampleCount = 48;
     final double span = range.end - range.start;
-    final List<LatLng> points = <LatLng>[
+    final List<Geographic> points = <Geographic>[
       for (int index = 0; index <= sampleCount; index++)
-        _latLngAt(range.path, range.start + span * index / sampleCount),
+        _geographicAt(range.path, range.start + span * index / sampleCount),
     ];
-    final MapCamera camera = _mapController.camera;
+    final List<Offset> screenPoints;
+    try {
+      screenPoints = controller.toScreenLocations(points);
+    } catch (_) {
+      return null;
+    }
+    if (screenPoints.length != points.length) return null;
     double pixels = 0;
-    Offset? previous;
-    for (final LatLng point in points) {
-      final Offset screen = camera.latLngToScreenOffset(point);
-      if (previous != null) pixels += (screen - previous).distance;
-      previous = screen;
+    for (int index = 1; index < screenPoints.length; index++) {
+      pixels += (screenPoints[index] - screenPoints[index - 1]).distance;
     }
     if (pixels <= 0) return null;
     return (pixels / _busTrailScreenPixelsPerSecond * 1000).round().clamp(
@@ -993,83 +1336,255 @@ class RouteMapState extends State<RouteMap>
     );
   }
 
-  LatLng _latLngAt(RoutePath path, double distance) {
+  Geographic _geographicAt(RoutePath path, double distance) {
     final RoutePoint point = path.pointAtDistance(distance);
-    return LatLng(point.lat, point.lng);
+    return Geographic(lon: point.lng, lat: point.lat);
   }
 
-  /// The trail's points and the gradient that fades it towards its head.
-  ///
-  /// The trail used to be hundreds of one-segment features in a GeoJSON source,
-  /// each carrying its own opacity. A polyline gradient says the same in one
-  /// line, so the moving band costs one shape per frame instead of hundreds.
-  ({List<LatLng> points, List<Color> colors, List<double> stops})? _trailShape(
-    ({RoutePath path, double start, double end, BusEta bus}) range,
-    Color colour,
-  ) {
-    const int sampleCount = 64;
-    const int stopCount = 26;
+  Future<void> _updateBusTrailSource() async {
+    final StyleController? style = _styleController;
+    if (!_layersReady || style == null) return;
+    if (_busTrailSourceWriting) {
+      _busTrailSourceDirty = true;
+      return;
+    }
+    _busTrailSourceWriting = true;
+    try {
+      do {
+        _busTrailSourceDirty = false;
+        await style.sources.updateGeoJsonData(
+          _busTrailSourceId,
+          GeoJsonData.text(jsonEncode(_busTrailGeoJson())),
+        );
+      } while (_busTrailSourceDirty &&
+          mounted &&
+          identical(_styleController, style));
+    } catch (error) {
+      debugPrint('Unable to update next bus trail: $error');
+    } finally {
+      _busTrailSourceWriting = false;
+    }
+  }
+
+  Map<String, dynamic> _busTrailGeoJson() {
+    if (_cameraMoving) return _emptyGeoJson();
+    final ({RoutePath path, double start, double end, BusEta bus})? range =
+        _busTrailRange();
+    if (range == null) return _emptyGeoJson();
+
+    const int segmentCount = 320;
     final double span = range.end - range.start;
     final double trailLength = span * _busTrailFraction;
     final double headDistance =
         range.start +
         span * (1 + _busTrailFraction) * _busTrailController.value;
-    final List<LatLng> points = <LatLng>[
-      for (int index = 0; index <= sampleCount; index++)
-        _latLngAt(range.path, range.start + span * index / sampleCount),
-    ];
-    final List<Color> colors = <Color>[];
-    final List<double> stops = <double>[];
-    for (int index = 0; index < stopCount; index++) {
-      final double t = index / (stopCount - 1);
-      final double distance = range.start + span * t;
-      final double age = headDistance - distance;
-      double opacity = 0;
-      if (age >= 0 && age <= trailLength && trailLength > 0) {
-        opacity = 0.96 * math.pow(1 - age / trailLength, 1.35).toDouble();
-      }
-      colors.add(colour.withValues(alpha: opacity.clamp(0.0, 0.96)));
-      stops.add(t);
+    final List<dynamic> features = <dynamic>[];
+    for (int index = 0; index < segmentCount; index++) {
+      final double t0 = index / segmentCount;
+      final double t1 = (index + 1) / segmentCount;
+      final double midpoint = (t0 + t1) / 2;
+      final double midpointDistance = range.start + span * midpoint;
+      final double age = headDistance - midpointDistance;
+      if (age < 0 || age > trailLength) continue;
+
+      final double opacity =
+          0.96 * math.pow(1 - age / trailLength, 1.35).toDouble();
+      if (opacity <= 0.02) continue;
+      final RoutePoint start = range.path.pointAtDistance(
+        range.start + span * t0,
+      );
+      final RoutePoint end = range.path.pointAtDistance(
+        range.start + span * t1,
+      );
+      features.add(<String, dynamic>{
+        'type': 'Feature',
+        'properties': <String, dynamic>{
+          'company': range.bus.company.name,
+          'brand': widget.route.brandOf(range.bus.company).name,
+          'opacity': opacity,
+        },
+        'geometry': <String, dynamic>{
+          'type': 'LineString',
+          'coordinates': <dynamic>[
+            <double>[start.lng, start.lat],
+            <double>[end.lng, end.lat],
+          ],
+        },
+      });
     }
-    return (points: points, colors: colors, stops: stops);
+    return <String, dynamic>{'type': 'FeatureCollection', 'features': features};
   }
 
-  List<RouteMapStation> _validStations() {
-    return <RouteMapStation>[
-      for (final RouteMapStation station in widget.stations)
-        if (_validCoordinate(station.stop.lat, station.stop.lng)) station,
-    ];
+  Map<String, dynamic> _busGeoJson() {
+    final RoutePoint? point = _busPoint;
+    final BusEta? bus = widget.nextBus;
+    if (point == null || bus == null) return _emptyGeoJson();
+    return <String, dynamic>{
+      'type': 'FeatureCollection',
+      'features': <dynamic>[
+        <String, dynamic>{
+          'type': 'Feature',
+          'properties': <String, dynamic>{
+            'company': bus.company.name,
+            'brand': widget.route.brandOf(bus.company).name,
+          },
+          'geometry': <String, dynamic>{
+            'type': 'Point',
+            'coordinates': <double>[point.lng, point.lat],
+          },
+        },
+      ],
+    };
   }
 
-  LatLngBounds _boundsForPoints(List<LatLng> points) {
+  Future<void> _removeLayers(StyleController style) async {
+    for (final String layerId in <String>[
+      _userLocationLayerId,
+      _userDirectionLayerId,
+      _userAccuracyLayerId,
+      _routeArrowLayerId,
+      _routeLayerId,
+      _stationLayerId,
+      _busLayerId,
+      _busTrailLayerId,
+      _busTrailHaloLayerId,
+    ]) {
+      try {
+        await style.layers.remove(layerId);
+      } catch (_) {
+        // Layer does not exist on a fresh style.
+      }
+    }
+    for (final String sourceId in <String>[
+      _userLocationSourceId,
+      _userDirectionSourceId,
+      _userAccuracySourceId,
+      _routeSourceId,
+      _stationSourceId,
+      _busSourceId,
+      _busTrailSourceId,
+    ]) {
+      try {
+        await style.sources.remove(sourceId);
+      } catch (_) {
+        // Source does not exist on a fresh style.
+      }
+    }
+  }
+
+  Future<void> _updateStationSource() async {
+    final StyleController? style = _styleController;
+    if (!_layersReady || style == null) return;
+    if (_stationSourceWriting) {
+      _stationSourceDirty = true;
+      return;
+    }
+    _stationSourceWriting = true;
+    try {
+      do {
+        _stationSourceDirty = false;
+        await style.sources.updateGeoJsonData(
+          _stationSourceId,
+          GeoJsonData.text(jsonEncode(_stationGeoJson())),
+        );
+      } while (_stationSourceDirty &&
+          mounted &&
+          identical(_styleController, style));
+    } catch (error) {
+      debugPrint('Unable to update station highlighting: $error');
+    } finally {
+      _stationSourceWriting = false;
+    }
+  }
+
+  Map<String, dynamic> _stationGeoJson() {
+    return <String, dynamic>{
+      'type': 'FeatureCollection',
+      'features': <dynamic>[
+        for (final RouteMapStation station in _validStations())
+          <String, dynamic>{
+            'type': 'Feature',
+            'properties': <String, dynamic>{
+              'index': station.index,
+              'selected': station.index == _selectedIndex ? 1 : 0,
+              'opacity': station.index == _selectedIndex
+                  ? _selectedOpacity
+                  : 1.0,
+            },
+            'geometry': <String, dynamic>{
+              'type': 'Point',
+              'coordinates': <double>[station.stop.lng, station.stop.lat],
+            },
+          },
+      ],
+    };
+  }
+
+  Map<String, dynamic> _fallbackRouteGeoJson(List<Geographic> points) {
+    if (points.length < 2) {
+      return <String, dynamic>{
+        'type': 'FeatureCollection',
+        'features': <dynamic>[],
+      };
+    }
+    return <String, dynamic>{
+      'type': 'FeatureCollection',
+      'features': <dynamic>[
+        <String, dynamic>{
+          'type': 'Feature',
+          'properties': <String, dynamic>{},
+          'geometry': <String, dynamic>{
+            'type': 'LineString',
+            'coordinates': <List<double>>[
+              for (final Geographic point in points)
+                <double>[point.lon, point.lat],
+            ],
+          },
+        },
+      ],
+    };
+  }
+
+  Future<void> _fitCamera(List<Geographic> points) async {
+    if (points.isEmpty) return;
+    await _fitCameraTo(
+      _boundsForPoints(points),
+      padding: const EdgeInsets.all(44),
+      animation: CameraAnimation.fly(
+        duration: const Duration(milliseconds: 500),
+      ),
+    );
+  }
+
+  GeoBox _boundsForPoints(List<Geographic> points) {
     if (points.length == 1) {
+      return _boundsAround(points.first.lat, points.first.lon, 0.004);
+    }
+    final GeoBox bounds = _boxForPoints(points);
+    if (bounds.west == bounds.east || bounds.south == bounds.north) {
       return _boundsAround(
-        points.first.latitude,
-        points.first.longitude,
+        (bounds.south + bounds.north) / 2,
+        (bounds.west + bounds.east) / 2,
         0.004,
       );
     }
-    double west = points.first.longitude;
-    double east = points.first.longitude;
-    double south = points.first.latitude;
-    double north = points.first.latitude;
-    for (final LatLng point in points) {
-      west = math.min(west, point.longitude);
-      east = math.max(east, point.longitude);
-      south = math.min(south, point.latitude);
-      north = math.max(north, point.latitude);
-    }
-    if (west == east || south == north) {
-      return _boundsAround((south + north) / 2, (west + east) / 2, 0.004);
-    }
-    return LatLngBounds(LatLng(south, west), LatLng(north, east));
+    return bounds;
   }
 
-  LatLngBounds _boundsAround(double lat, double lng, double delta) {
-    return LatLngBounds(
-      LatLng(lat - delta, lng - delta),
-      LatLng(lat + delta, lng + delta),
+  GeoBox _boundsAround(double lat, double lng, double delta) {
+    return GeoBox(
+      west: lng - delta,
+      south: lat - delta,
+      east: lng + delta,
+      north: lat + delta,
     );
+  }
+
+  List<RouteMapStation> _validStations() {
+    return [
+      for (final RouteMapStation station in widget.stations)
+        if (_validCoordinate(station.stop.lat, station.stop.lng)) station,
+    ];
   }
 
   Future<String> _loadStyle(bool zh) async {
@@ -1081,11 +1596,10 @@ class RouteMapState extends State<RouteMap>
     final Uri labelUri = Uri.parse(
       '$_labelStyleBase/$lang/WGS84/resources/styles/root.json',
     );
-    final List<http.Response> responses =
-        await Future.wait(<Future<http.Response>>[
-          http.get(baseUri).timeout(const Duration(seconds: 30)),
-          http.get(labelUri).timeout(const Duration(seconds: 30)),
-        ]);
+    final List<http.Response> responses = await Future.wait([
+      http.get(baseUri).timeout(const Duration(seconds: 30)),
+      http.get(labelUri).timeout(const Duration(seconds: 30)),
+    ]);
     if (responses.any((http.Response response) => response.statusCode != 200)) {
       throw Exception('Unable to load map style');
     }
@@ -1102,18 +1616,22 @@ class RouteMapState extends State<RouteMap>
     final Map<String, dynamic> baseSource = _map(baseSources['esri']);
     final Map<String, dynamic> labelSource = _map(labelSources['esri']);
 
-    baseSource['maxzoom'] = 15;
-    baseSource['attribution'] = zh
-        ? "<a href='https://api.portal.hkmapservice.gov.hk/disclaimer'>&copy; 地圖由地政總署提供</a>"
-        : "<a href='https://api.portal.hkmapservice.gov.hk/disclaimer'>&copy; Map provided by Lands Department</a>";
-    // The label service is a second host, and its TileJSON reference is
-    // relative to its own style: the merged document keeps an absolute one so
-    // the reader resolves its tiles from the label host rather than this one.
-    labelSource['url'] = '$_labelStyleBase/$lang/WGS84/';
-    labelSource['maxzoom'] = 15;
-    labelSource['attribution'] = zh
-        ? '&copy; 地圖標籤由 GeoData Hong Kong 提供'
-        : '&copy; Map labels by GeoData Hong Kong';
+    baseSource
+      ..remove('url')
+      ..['tiles'] = <String>[_basemapTiles]
+      ..['maxzoom'] = 15
+      ..['attribution'] = zh
+          ? "<a href='https://api.portal.hkmapservice.gov.hk/disclaimer'>&copy; 地圖由地政總署提供</a>"
+          : "<a href='https://api.portal.hkmapservice.gov.hk/disclaimer'>&copy; Map provided by Lands Department</a>";
+    labelSource
+      ..remove('url')
+      ..['tiles'] = <String>[
+        '$_labelTilesBase/$lang/WGS84/tile/{z}/{y}/{x}.pbf',
+      ]
+      ..['maxzoom'] = 15
+      ..['attribution'] = zh
+          ? '&copy; 地圖標籤由 GeoData Hong Kong 提供'
+          : '&copy; Map labels by GeoData Hong Kong';
 
     final List<dynamic> baseLayers = base['layers'] is List
         ? base['layers'] as List<dynamic>
@@ -1121,7 +1639,7 @@ class RouteMapState extends State<RouteMap>
     final List<dynamic> labelLayers = label['layers'] is List
         ? label['layers'] as List<dynamic>
         : const [];
-    final List<Map<String, dynamic>> layers = <Map<String, dynamic>>[
+    final List<Map<String, dynamic>> layers = [
       <String, dynamic>{
         'id': 'background',
         'type': 'background',
@@ -1169,15 +1687,10 @@ class RouteMapState extends State<RouteMap>
   void _retryStyle() {
     final bool zh = _isChinese ?? true;
     _styleCache.remove(zh ? 'tc' : 'en');
-    _style?.dispose();
-    _style = null;
-    _styleClient?.close();
-    _styleClient = null;
-    _layersReady = false;
-    _waypointsResolved = false;
-    _waypointsSnapshot = null;
+    final Future<String> styleFuture = _loadStyle(zh);
     setState(() {
-      _styleFuture = _readStyle(zh);
+      _styleFuture = styleFuture;
+      _mapFuture = _prepareMap(styleFuture);
     });
   }
 
@@ -1187,7 +1700,7 @@ class RouteMapState extends State<RouteMap>
     final AppSettings settings = context.watch<AppSettings>();
     final bool dimMap =
         theme.brightness == Brightness.dark && settings.dimMapInDarkMode;
-    final Future<tiles.Style>? styleFuture = _styleFuture;
+    final Future<String>? styleFuture = _mapFuture;
     return SizedBox(
       height: 256,
       child: ClipRRect(
@@ -1195,45 +1708,107 @@ class RouteMapState extends State<RouteMap>
           top: Radius.circular(24),
           bottom: Radius.circular(8),
         ),
-        child: FutureBuilder<tiles.Style>(
+        child: FutureBuilder<String>(
           future: styleFuture,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
-              return _errorState(theme, settings);
+              return ColoredBox(
+                color: theme.colorScheme.surfaceContainerHigh,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.map_outlined,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        context.read<AppSettings>().text(
+                          '無法載入地圖',
+                          'Unable to load map',
+                        ),
+                      ),
+                      M3EButton.text(
+                        onPressed: _retryStyle,
+                        child: Text(
+                          context.read<AppSettings>().text('重試', 'Retry'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
             }
-            final tiles.Style? style = snapshot.data;
+            final String? style = snapshot.data;
             if (style == null || !_stationsReady) {
               return ColoredBox(
                 color: theme.colorScheme.surfaceContainerHigh,
                 child: const Center(child: M3ELoadingIndicator()),
               );
             }
-            if (!_layersReady) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) unawaited(_onStyleReady(style));
-              });
-            }
             return Stack(
-              children: <Widget>[
-                FlutterMap(
+              children: [
+                MapLibreMap(
                   key: ValueKey<String>('route-map-${_isChinese == true}'),
-                  mapController: _mapController,
                   options: MapOptions(
-                    initialCenter: _initialCenter(),
-                    initialZoom: _initialZoom,
-                    minZoom: _minZoom,
-                    maxZoom: _maxZoom,
-                    backgroundColor: _mapBackground,
-                    // The map is never turned: every marker, the trail and the
-                    // arrows are read north-up, and a rotated basemap would
-                    // leave the compass as the only way back.
-                    interactionOptions: const InteractionOptions(
-                      flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                    style: MapStyle.json(style),
+                    initCamera: CameraUpdate.position(
+                      center: _initialCenter(),
+                      zoom: 11,
                     ),
-                    onTap: _onMapTap,
-                    onPositionChanged: _onPositionChanged,
+                    minZoom: 8,
+                    maxZoom: 17,
+                    // The compass shows the bearing, so rotation stays; the map
+                    // is never tilted.
+                    movements: const MapMovements(pitch: false),
                   ),
-                  children: _mapLayers(theme),
+                  onMapCreated: (MapController controller) {
+                    _mapController = controller;
+                  },
+                  onStyleLoaded: (StyleController style) {
+                    unawaited(_onStyleLoaded(style));
+                  },
+                  onClick: (MapEventClick event) =>
+                      _onMapClick(event.screenPoint),
+                  // A pan, a zoom or a fit moves the camera under a trail laid
+                  // out for the old one, so the band is dropped until the
+                  // camera settles. The dot stays: a point does not need the
+                  // camera to stay still.
+                  onCameraMoveStart: (MapEventCameraMoveStart event) =>
+                      _cameraMoved(),
+                  onCameraMove: _onCameraMove,
+                  onCameraMoveEnd: (MapEventCameraMoveEnd event) =>
+                      _cameraSettled(),
+                  onIdle: (MapEventIdle event) => _cameraSettled(),
+                  children: [
+                    MapCompass(
+                      hideIfRotatedNorth: true,
+                      alignment: Alignment.topLeft,
+                      padding: const EdgeInsets.all(12),
+                      radius: 18,
+                      rotationOffset: 0,
+                      child: Tooltip(
+                        message: settings.text('重置地圖方向', 'Reset north'),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surface.withValues(
+                              alpha: 0.92,
+                            ),
+                            shape: BoxShape.circle,
+                          ),
+                          child: SizedBox.square(
+                            dimension: 36,
+                            child: Icon(
+                              Icons.navigation,
+                              size: 20,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 Positioned.fill(
                   child: IgnorePointer(
@@ -1298,330 +1873,10 @@ class RouteMapState extends State<RouteMap>
     );
   }
 
-  Widget _errorState(ThemeData theme, AppSettings settings) {
-    return ColoredBox(
-      color: theme.colorScheme.surfaceContainerHigh,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(Icons.map_outlined, color: theme.colorScheme.onSurfaceVariant),
-            const SizedBox(height: 8),
-            Text(settings.text('無法載入地圖', 'Unable to load map')),
-            M3EButton.text(
-              onPressed: _retryStyle,
-              child: Text(settings.text('重試', 'Retry')),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _mapLayers(ThemeData theme) {
-    final tiles.Style? style = _style;
-    final ColorScheme scheme =
-        AppColorSchemes.lightOf(context) ?? theme.colorScheme;
-    final List<Widget> layers = <Widget>[
-      if (style != null)
-        tiles.VectorTileLayer(
-          theme: style.theme,
-          tileProviders: style.providers,
-          rasterSources: style.rasterSources,
-          sprites: style.sprites,
-          glyphs: style.glyphs,
-        ),
-    ];
-    if (!_layersReady) return layers;
-
-    final geo.Position? position = _showUserLocation ? _userPosition : null;
-    if (position != null) {
-      layers.addAll(_userLayers(position));
-    }
-
-    if (_routePoints.length > 1) {
-      layers.add(
-        PolylineLayer(
-          polylines: <Polyline<Object>>[
-            Polyline<Object>(
-              points: _routePoints,
-              strokeWidth: 4,
-              color: scheme.primary.withValues(alpha: 0.9),
-              strokeCap: StrokeCap.round,
-              strokeJoin: StrokeJoin.round,
-            ),
-          ],
-        ),
-      );
-    }
-
-    final ({RoutePath path, double start, double end, BusEta bus})? range =
-        _cameraMoving ? null : _busTrailRange();
-    if (range != null) {
-      layers.add(
-        AnimatedBuilder(
-          animation: _busTrailController,
-          builder: (BuildContext context, Widget? child) {
-            final ({
-              List<LatLng> points,
-              List<Color> colors,
-              List<double> stops,
-            })?
-            trail = _trailShape(range, scheme.surface);
-            final ({
-              List<LatLng> points,
-              List<Color> colors,
-              List<double> stops,
-            })?
-            band = _trailShape(
-              range,
-              busColorFor(
-                widget.route.brandOf(range.bus.company),
-                scheme.primary,
-              ),
-            );
-            if (trail == null || band == null) return const SizedBox.shrink();
-            return Stack(
-              children: <Widget>[
-                if (trail.points.length > 1)
-                  // The trail runs along the route line, so a halo underneath
-                  // separates it from both the route line and the map. Without
-                  // it the animated tail is only visible where its colour
-                  // happens to differ from the line.
-                  PolylineLayer(
-                    polylines: <Polyline<Object>>[
-                      Polyline<Object>(
-                        points: trail.points,
-                        strokeWidth: 10,
-                        gradientColors: trail.colors,
-                        colorsStop: trail.stops,
-                        strokeCap: StrokeCap.butt,
-                      ),
-                    ],
-                  ),
-                if (band.points.length > 1)
-                  PolylineLayer(
-                    polylines: <Polyline<Object>>[
-                      Polyline<Object>(
-                        points: band.points,
-                        strokeWidth: 6,
-                        gradientColors: band.colors,
-                        colorsStop: band.stops,
-                        strokeCap: StrokeCap.butt,
-                      ),
-                    ],
-                  ),
-              ],
-            );
-          },
-        ),
-      );
-    }
-
-    layers.add(MarkerLayer(markers: _arrowMarkers()));
-
-    layers.add(_stationLayer(scheme));
-    layers.add(_selectedStationLayer(scheme));
-
-    if (position != null) {
-      layers.add(
-        MarkerLayer(
-          markers: <Marker>[
-            Marker(
-              point: LatLng(position.latitude, position.longitude),
-              width: 18,
-              height: 18,
-              child: const DecoratedBox(
-                decoration: BoxDecoration(
-                  color: _userColor,
-                  shape: BoxShape.circle,
-                  border: Border.fromBorderSide(
-                    BorderSide(color: Colors.white, width: 2.5),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final RoutePoint? bus = _busPoint;
-    final BusEta? nextBus = widget.nextBus;
-    if (bus != null && nextBus != null) {
-      final Color brand = busColorFor(
-        widget.route.brandOf(nextBus.company),
-        scheme.primary,
-      );
-      layers.add(
-        MarkerLayer(
-          markers: <Marker>[
-            Marker(
-              point: LatLng(bus.lat, bus.lng),
-              width: 18,
-              height: 18,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: brand,
-                  shape: BoxShape.circle,
-                  // The outline keeps the dot apart from the route line and
-                  // the map.
-                  border: Border.all(color: busDotOutline(brand), width: 3),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    return layers;
-  }
-
-  List<Widget> _userLayers(geo.Position position) {
-    final List<Widget> layers = <Widget>[];
-    if (position.hasAccuracy && position.accuracy > 0) {
-      layers.add(
-        CircleLayer(
-          circles: <CircleMarker>[
-            CircleMarker(
-              point: LatLng(position.latitude, position.longitude),
-              radius: position.accuracy,
-              useRadiusInMeter: true,
-              color: _userColor.withValues(alpha: 0.16),
-              borderStrokeWidth: 1,
-              borderColor: _userColor,
-            ),
-          ],
-        ),
-      );
-    }
-    final double? heading = _effectiveHeading(position);
-    if (heading != null) {
-      final double length =
-          (position.hasAccuracy && position.accuracy > 0
-              ? position.accuracy
-              : 30.0) +
-          20.0;
-      final double spread = _effectiveHeadingSpread(position);
-      layers.add(
-        PolygonLayer(
-          polygons: <Polygon>[
-            Polygon(
-              points: <LatLng>[
-                LatLng(position.latitude, position.longitude),
-                _destinationPoint(
-                  position.latitude,
-                  position.longitude,
-                  length,
-                  heading - spread,
-                ),
-                _destinationPoint(
-                  position.latitude,
-                  position.longitude,
-                  length,
-                  heading + spread,
-                ),
-              ],
-              color: _userColor.withValues(alpha: 0.22),
-            ),
-          ],
-        ),
-      );
-    }
-    return layers;
-  }
-
-  /// The stop dots, built once per route and selection.
-  ///
-  /// The map redraws on every tick of a camera flight, and a list of markers
-  /// rebuilt on each one is what makes the flight stutter: the dots carry the
-  /// same widgets until the route or the open stop changes, so the frames
-  /// between only move them.
-  Widget _stationLayer(ColorScheme scheme) {
-    final List<Marker>? cached = _stationMarkers;
-    if (cached != null &&
-        _stationMarkersStations == widget.stations &&
-        _stationMarkersSelection == _selectedIndex &&
-        _stationMarkersColor == scheme.primary) {
-      return MarkerLayer(markers: cached);
-    }
-    final List<Marker> markers = <Marker>[
-      for (final RouteMapStation station in _validStations())
-        if (station.index != _selectedIndex)
-          _stationMarker(station, scheme.primary),
-    ];
-    _stationMarkers = markers;
-    _stationMarkersStations = widget.stations;
-    _stationMarkersSelection = _selectedIndex;
-    _stationMarkersColor = scheme.primary;
-    return MarkerLayer(markers: markers);
-  }
-
-  /// The open stop's dot, pulsing so it is found again after a flight.
-  Widget _selectedStationLayer(ColorScheme scheme) {
-    final int? selected = _selectedIndex;
-    final RouteMapStation? station = selected == null
-        ? null
-        : _stationAt(selected);
-    if (station == null) return const SizedBox.shrink();
-    return AnimatedBuilder(
-      animation: _pulseController,
-      builder: (BuildContext context, Widget? child) {
-        final double alpha = 0.2 + _pulseController.value * 0.8;
-        return MarkerLayer(
-          markers: <Marker>[
-            _stationMarker(station, scheme.primary.withValues(alpha: alpha)),
-          ],
-        );
-      },
-    );
-  }
-
-  Marker _stationMarker(RouteMapStation station, Color color) {
-    return Marker(
-      point: LatLng(station.stop.lat, station.stop.lng),
-      // A circle of radius 6 with a 1.5 stroke sat outside it, which is the dot
-      // the MapLibre style drew.
-      width: 13.5,
-      height: 13.5,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 1.5),
-        ),
-      ),
-    );
-  }
-
-  /// The direction arrows, built once per arrow set.
-  ///
-  /// They are spaced in pixels, so they are rebuilt when the camera settles and
-  /// not before: a flight that rebuilt two hundred rotated assets per tick is
-  /// what the arrows cost before this.
-  List<Marker> _arrowMarkers() {
-    return _arrowMarkerCache ??= <Marker>[
-      for (final ({LatLng point, double bearing}) arrow in _arrows)
-        Marker(
-          point: arrow.point,
-          width: _arrowSize,
-          height: _arrowSize,
-          child: Transform.rotate(
-            angle: (arrow.bearing + 90) * math.pi / 180,
-            child: Image.asset(
-              _arrowAsset,
-              fit: BoxFit.contain,
-              filterQuality: FilterQuality.high,
-            ),
-          ),
-        ),
-    ];
-  }
-
-  LatLng _initialCenter() {
+  Geographic _initialCenter() {
     final List<RouteMapStation> valid = _validStations();
     if (valid.isEmpty) {
-      return const LatLng(22.3193, 114.1694);
+      return const Geographic(lon: 114.1694, lat: 22.3193);
     }
     double lat = 0;
     double lng = 0;
@@ -1629,11 +1884,16 @@ class RouteMapState extends State<RouteMap>
       lat += station.stop.lat;
       lng += station.stop.lng;
     }
-    return LatLng(lat / valid.length, lng / valid.length);
+    return Geographic(lon: lng / valid.length, lat: lat / valid.length);
   }
 
   bool _validCoordinate(double lat, double lng) {
     return lat.abs() <= 90 && lng.abs() <= 180 && !(lat == 0 && lng == 0);
+  }
+
+  String _hex(Color color) {
+    final int value = color.toARGB32() & 0xFFFFFF;
+    return '#${value.toRadixString(16).padLeft(6, '0').toUpperCase()}';
   }
 
   Map<String, dynamic> _map(dynamic value) {
@@ -1641,43 +1901,5 @@ class RouteMapState extends State<RouteMap>
     return value.map(
       (dynamic key, dynamic value) => MapEntry(key.toString(), value),
     );
-  }
-}
-
-/// Serves the merged Hong Kong style to [tiles.StyleReader].
-///
-/// The basemap and the label service are two documents on two hosts, and the
-/// style the map draws is one document made of both. The reader fetches the
-/// style through this client, which answers with the merged one; everything it
-/// then asks for (the TileJSON of each source, sprites, glyphs) goes to the
-/// network untouched.
-class _MergedStyleClient extends http.BaseClient {
-  _MergedStyleClient(this._styleJson);
-
-  final String _styleJson;
-  final http.Client _inner = http.Client();
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (request.url.host == RouteMapState._styleHost &&
-        request.url.path.endsWith('/resources/styles/root.json')) {
-      final List<int> bytes = utf8.encode(_styleJson);
-      return Future<http.StreamedResponse>.value(
-        http.StreamedResponse(
-          Stream<List<int>>.value(bytes),
-          200,
-          contentLength: bytes.length,
-          request: request,
-          headers: const <String, String>{'content-type': 'application/json'},
-        ),
-      );
-    }
-    return _inner.send(request);
-  }
-
-  @override
-  void close() {
-    _inner.close();
-    super.close();
   }
 }
