@@ -62,6 +62,22 @@ class SettingsPage extends StatelessWidget {
             value: settings.dimMapInDarkMode,
             onChanged: settings.setDimMapInDarkMode,
           ),
+          _DropdownSetting<MapStyleChoice>(
+            icon: Icons.layers_outlined,
+            title: settings.text('地圖樣式', 'Map style'),
+            value: settings.mapStyle,
+            items: [
+              M3EDropdownItem(
+                label: settings.text('香港地政（預設）', 'Hong Kong Lands'),
+                value: MapStyleChoice.landsDepartment,
+              ),
+              M3EDropdownItem(
+                label: settings.text('Liberty（OpenStreetMap）', 'Liberty (OSM)'),
+                value: MapStyleChoice.liberty,
+              ),
+            ],
+            onChanged: settings.setMapStyle,
+          ),
           SwitchListTile(
             secondary: const Icon(Icons.my_location_outlined),
             title: Text(settings.text('使用定位服務', 'Use location')),

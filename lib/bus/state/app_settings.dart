@@ -5,6 +5,15 @@ enum EtaFormat { diff, exact, mixed }
 
 enum AutoUpdateNetwork { wifiOnly, wifiOrMobile }
 
+/// Which online style the route map draws under the route line.
+///
+/// [landsDepartment] is the Hong Kong map the app has always used: the Lands
+/// Department's vector tiles with their own labels. [liberty] is the Liberty
+/// style from OpenStreetMap data, served by OpenFreeMap, which covers the whole
+/// world at every zoom and names places in OpenStreetMap's own languages rather
+/// than following the app's language setting.
+enum MapStyleChoice { landsDepartment, liberty }
+
 extension AutoUpdateNetworkInfo on AutoUpdateNetwork {
   String label(String language) {
     final bool zh = language != 'en';
@@ -305,6 +314,7 @@ class AppSettings extends ChangeNotifier {
   int _textScalePercent = 110;
   bool _showJoyYouFare = false;
   bool _dimMapInDarkMode = true;
+  MapStyleChoice _mapStyle = MapStyleChoice.landsDepartment;
   bool _autoRenew = true;
   int _autoUpdateHours = 24;
   AutoUpdateNetwork _autoUpdateNetwork = AutoUpdateNetwork.wifiOrMobile;
@@ -327,6 +337,7 @@ class AppSettings extends ChangeNotifier {
   double get textScale => _textScalePercent / 100;
   bool get showJoyYouFare => _showJoyYouFare;
   bool get dimMapInDarkMode => _dimMapInDarkMode;
+  MapStyleChoice get mapStyle => _mapStyle;
   bool get autoRenew => _autoRenew;
   int get autoUpdateHours => _autoUpdateHours;
   AutoUpdateNetwork get autoUpdateNetwork => _autoUpdateNetwork;
@@ -374,6 +385,12 @@ class AppSettings extends ChangeNotifier {
     _textScalePercent = (sp.getInt('textScalePercent') ?? 110).clamp(80, 160);
     _showJoyYouFare = sp.getBool('showJoyYouFare') ?? false;
     _dimMapInDarkMode = sp.getBool('dimMapInDarkMode') ?? true;
+    final String storedMapStyle =
+        sp.getString('mapStyle') ?? MapStyleChoice.landsDepartment.name;
+    _mapStyle = MapStyleChoice.values.firstWhere(
+      (MapStyleChoice value) => value.name == storedMapStyle,
+      orElse: () => MapStyleChoice.landsDepartment,
+    );
     _autoRenew = sp.getBool('autoRenew') ?? true;
     _autoUpdateHours = (sp.getInt('autoUpdateHours') ?? 24).clamp(1, 168);
     final String storedNetwork =
@@ -493,6 +510,13 @@ class AppSettings extends ChangeNotifier {
     if (_showBusPosition == value) return;
     _showBusPosition = value;
     sp.setBool('showBusPosition', value);
+    notifyListeners();
+  }
+
+  void setMapStyle(MapStyleChoice value) {
+    if (_mapStyle == value) return;
+    _mapStyle = value;
+    sp.setString('mapStyle', value.name);
     notifyListeners();
   }
 

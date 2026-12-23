@@ -85,6 +85,15 @@ class RouteMapState extends State<RouteMap>
   static const String _labelTilesBase =
       'https://mapapi.geodata.gov.hk/gs/api/v1.0.0/vt/label/hk';
 
+  /// The Liberty style from OpenStreetMap data, served by OpenFreeMap.
+  ///
+  /// It carries its own glyphs, sprite and vector source, so it is used as it
+  /// arrives instead of being merged with the Lands Department layers. The
+  /// credit comes from the source's TileJSON, which the map reports once it
+  /// loads.
+  static const String _libertyStyleUrl =
+      'https://tiles.openfreemap.org/styles/liberty';
+
   static final Map<String, String> _styleCache = {};
   static const String _routeSourceId = 'route-path';
   static const String _routeLayerId = 'route-path-line';
@@ -128,6 +137,7 @@ class RouteMapState extends State<RouteMap>
   Future<String>? _mapFuture;
   Future<Map<String, dynamic>?>? _waypointsFuture;
   bool? _isChinese;
+  String? _styleKey;
   bool _layersReady = false;
   RoutePath? _routePath;
   RoutePoint? _busPoint;
@@ -289,14 +299,17 @@ class RouteMapState extends State<RouteMap>
       if (_layersReady) unawaited(_updateUserOverlaySources());
     }
     final bool zh = settings.isChinese;
-    if (_isChinese == zh) return;
+    final MapStyleChoice style = settings.mapStyle;
+    final String styleKey = '${style.name}:${zh ? 'tc' : 'en'}';
+    if (_styleKey == styleKey) return;
     _isChinese = zh;
+    _styleKey = styleKey;
     _layersReady = false;
     _styleController?.removeListener(_refreshAttributions);
     _styleController = null;
     _mapController = null;
     _attributions = const [];
-    _styleFuture = _loadStyle(zh);
+    _styleFuture = _loadStyle(zh, style);
     _mapFuture = _prepareMap(_styleFuture!);
   }
 
@@ -1590,10 +1603,23 @@ class RouteMapState extends State<RouteMap>
     ];
   }
 
-  Future<String> _loadStyle(bool zh) async {
+  Future<String> _loadStyle(bool zh, MapStyleChoice choice) async {
     final String lang = zh ? 'tc' : 'en';
-    final String? cached = _styleCache[lang];
+    final String cacheKey = '${choice.name}:$lang';
+    final String? cached = _styleCache[cacheKey];
     if (cached != null) return cached;
+
+    if (choice == MapStyleChoice.liberty) {
+      final http.Response response = await http
+          .get(Uri.parse(_libertyStyleUrl))
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        throw Exception('Unable to load map style');
+      }
+      final String style = utf8.decode(response.bodyBytes);
+      _styleCache[cacheKey] = style;
+      return style;
+    }
 
     final Uri baseUri = Uri.parse(_baseStyleUrl);
     final Uri labelUri = Uri.parse(
@@ -1683,14 +1709,15 @@ class RouteMapState extends State<RouteMap>
     }
     base['name'] = 'HKTransports';
     final String style = jsonEncode(base);
-    _styleCache[lang] = style;
+    _styleCache[cacheKey] = style;
     return style;
   }
 
   void _retryStyle() {
     final bool zh = _isChinese ?? true;
-    _styleCache.remove(zh ? 'tc' : 'en');
-    final Future<String> styleFuture = _loadStyle(zh);
+    final MapStyleChoice choice = context.read<AppSettings>().mapStyle;
+    _styleCache.remove('${choice.name}:${zh ? 'tc' : 'en'}');
+    final Future<String> styleFuture = _loadStyle(zh, choice);
     setState(() {
       _styleFuture = styleFuture;
       _mapFuture = _prepareMap(styleFuture);
@@ -1753,7 +1780,9 @@ class RouteMapState extends State<RouteMap>
             return Stack(
               children: [
                 MapLibreMap(
-                  key: ValueKey<String>('route-map-${_isChinese == true}'),
+                  key: ValueKey<String>(
+                    'route-map-${_isChinese == true}-${settings.mapStyle.name}',
+                  ),
                   options: MapOptions(
                     style: MapStyle.json(style),
                     initCamera: CameraUpdate.position(
@@ -1855,19 +1884,20 @@ class RouteMapState extends State<RouteMap>
                       ),
                     ),
                   ),
-                Positioned(
-                  left: 10,
-                  bottom: 10,
-                  child: IgnorePointer(
-                    child: Image.asset(
-                      'assets/images/landsd.png',
-                      width: 22,
-                      height: 21,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.high,
+                if (settings.mapStyle == MapStyleChoice.landsDepartment)
+                  Positioned(
+                    left: 10,
+                    bottom: 10,
+                    child: IgnorePointer(
+                      child: Image.asset(
+                        'assets/images/landsd.png',
+                        width: 22,
+                        height: 21,
+                        fit: BoxFit.contain,
+                        filterQuality: FilterQuality.high,
+                      ),
                     ),
                   ),
-                ),
               ],
             );
           },
