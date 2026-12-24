@@ -340,6 +340,11 @@ class RouteMapState extends State<RouteMap>
   bool _userMovedMap = false;
   bool _cameraMoveInProgress = false;
   bool _cameraMoving = false;
+
+  /// Whether the camera is framed on the bus and the stop together, which is
+  /// what the bus button asks for. A bus update reframes that view; a stop on
+  /// its own stays where it is.
+  bool _followsTheBus = false;
   StreamSubscription<CompassEvent>? _compassSubscription;
   double? _compassHeading;
   double? _compassAccuracy;
@@ -400,14 +405,30 @@ class RouteMapState extends State<RouteMap>
           ..stop()
           ..value = 0;
       }
-      if ((busBecameAvailable ||
-              busDisappeared ||
-              busTargetChanged ||
-              busMovedSignificantly) &&
-          widget.expandedStopIndex != null &&
-          !_userMovedMap) {
+      // The camera follows the bus only while the reader is looking at the bus
+      // and the stop together, and only when it is not already flying.
+      //
+      // Refitting unconditionally made two jumps out of one: expanding a stop
+      // flies there, the arrivals land a moment later, and that rebuild flew
+      // there again — a second glide over ground the camera had just crossed.
+      // The bus-and-stop view is the one whose framing depends on where the bus
+      // is, so that is the view a bus update reframes; a stop on its own does
+      // not move because the bus did.
+      final bool busChanged =
+          busBecameAvailable ||
+          busDisappeared ||
+          busTargetChanged ||
+          busMovedSignificantly;
+      final bool reframe =
+          busChanged &&
+          _followsTheBus &&
+          !_cameraMoveInProgress &&
+          !_cameraMoving &&
+          !_userMovedMap &&
+          widget.expandedStopIndex != null;
+      if (reframe) {
         unawaited(
-          _focusStationCamera(widget.expandedStopIndex!, withBus: false),
+          _focusStationCamera(widget.expandedStopIndex!, withBus: true),
         );
       } else {
         unawaited(_updateBusSource());
@@ -648,6 +669,7 @@ class RouteMapState extends State<RouteMap>
   /// into view when the reader asks for it with [focusBusAndStation].
   void focusStation(int index) {
     _userMovedMap = false;
+    _followsTheBus = false;
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
@@ -663,6 +685,7 @@ class RouteMapState extends State<RouteMap>
   /// still has to come rather than two dots in a rectangle.
   Future<bool> focusBusAndStation(int index) async {
     _userMovedMap = false;
+    _followsTheBus = true;
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
