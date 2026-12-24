@@ -849,10 +849,13 @@ class _CitybusSpecialNoticeBannerState
         settings.isProprietaryEnabled(
           ProprietaryEndpoint.citybusSpecialNotices,
         );
-    final List<ProprietaryNotice>? notices = _notices;
-    if (!enabled || notices == null || notices.isEmpty) {
-      return const SizedBox.shrink();
-    }
+    final List<ProprietaryNotice>? loaded = _notices;
+    if (!enabled || loaded == null) return const SizedBox.shrink();
+    final List<ProprietaryNotice> notices = citybusSpecialNoticesForBound(
+      loaded,
+      widget.route.dest,
+    );
+    if (notices.isEmpty) return const SizedBox.shrink();
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
     final String title = notices.length == 1
