@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:hktransports/app/notice_link.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/notice/bbi_service.dart';
 import 'package:hktransports/bus/notice/proprietary_notice_service.dart';
+import 'package:hktransports/bus/notice/route_notice_cache.dart';
+import 'package:hktransports/bus/notice/route_notice_rules.dart';
 import 'package:hktransports/bus/state/app_settings.dart';
 import 'package:hktransports/bus/nlb/nlb_timetable_service.dart';
 import 'package:hktransports/bus/ui/official_links.dart';
@@ -78,8 +82,16 @@ class ProprietaryNoticesTab extends StatelessWidget {
               '未能載入九巴路線最新消息',
               'Could not load KMB route news',
             ),
-            loader: () => const ProprietaryNoticeService()
-                .fetchKmbAnnouncements(route, zh: settings.isChinese),
+            // The page reads these as it opens, so this list costs no request.
+            loader: () => RouteNoticeCache.instance.kmbAnnouncements(
+              route,
+              zh: settings.isChinese,
+            ),
+            retryLoader: () => RouteNoticeCache.instance.kmbAnnouncements(
+              route,
+              zh: settings.isChinese,
+              refresh: true,
+            ),
           ),
         if (showCtbSpecial || showCtbRouteNotices)
           _CitybusNotices(
@@ -294,6 +306,7 @@ class _AsyncNoticeSection extends StatefulWidget {
     required this.title,
     required this.errorText,
     required this.loader,
+    this.retryLoader,
     this.creditHost,
     this.titleStyle,
     this.showTopDivider = false,
@@ -305,6 +318,13 @@ class _AsyncNoticeSection extends StatefulWidget {
   final String errorText;
   final TextStyle? titleStyle;
   final Future<List<ProprietaryNotice>> Function() loader;
+
+  /// What the retry reads, when it is not simply the loader again.
+  ///
+  /// A section fed from a memory hands out the answer it holds, and the answer
+  /// it holds when the reader presses retry is the one that failed, so the retry
+  /// asks the operator afresh instead.
+  final Future<List<ProprietaryNotice>> Function()? retryLoader;
   final String? creditHost;
   final bool showTopDivider;
   final EdgeInsetsGeometry? padding;
@@ -324,9 +344,11 @@ class _AsyncNoticeSectionState extends State<_AsyncNoticeSection> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool retry = false}) async {
     try {
-      final List<ProprietaryNotice> notices = await widget.loader();
+      final List<ProprietaryNotice> notices = retry
+          ? await (widget.retryLoader ?? widget.loader)()
+          : await widget.loader();
       if (!mounted) return;
       setState(() {
         _notices = notices;
@@ -348,7 +370,7 @@ class _AsyncNoticeSectionState extends State<_AsyncNoticeSection> {
       _notices = null;
       _failed = false;
     });
-    _load();
+    _load(retry: true);
   }
 
   @override
@@ -553,6 +575,224 @@ void _showNoticeDetails(BuildContext context, List<ProprietaryNotice> notices) {
       );
     },
   );
+}
+
+/// A KMB notice that changes how this route runs, pinned over the page.
+///
+/// Citybus answers with a special-notice page of its own; KMB's equivalent is a
+/// line in the ordinary announcement list with nothing to mark it out, so the
+/// line is named for what it is rather than for where it came from. Only a
+/// service change earns the spot: a stop relocation leaves the route running as
+/// before and is still only worth its line in the notices tab.
+class KmbServiceChangeBanner extends StatefulWidget {
+  const KmbServiceChangeBanner({super.key, required this.route});
+
+  final RouteEntry route;
+
+  @override
+  State<KmbServiceChangeBanner> createState() => _KmbServiceChangeBannerState();
+}
+
+class _KmbServiceChangeBannerState extends State<KmbServiceChangeBanner> {
+  List<ProprietaryNotice> _notices = const <ProprietaryNotice>[];
+  String? _loadKey;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final AppSettings settings = context.read<AppSettings>();
+    final bool enabled =
+        widget.route.companies.contains(BusCompany.kmb) &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements);
+    final String key = '${settings.language}|$enabled';
+    if (key == _loadKey) return;
+    _loadKey = key;
+    _notices = const <ProprietaryNotice>[];
+    if (enabled) unawaited(_load(settings));
+  }
+
+  Future<void> _load(AppSettings settings) async {
+    final String? key = _loadKey;
+    try {
+      final List<ProprietaryNotice> notices = kmbServiceChangeNotices(
+        await RouteNoticeCache.instance.kmbAnnouncements(
+          widget.route,
+          zh: settings.isChinese,
+        ),
+      );
+      if (!mounted || _loadKey != key) return;
+      setState(() => _notices = notices);
+    } catch (_) {
+      // The notices tab reports a failed read; a banner over the page has
+      // nothing to add to it, and a quiet page is what it looked like before.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AppSettings settings = context.watch<AppSettings>();
+    final bool enabled =
+        widget.route.companies.contains(BusCompany.kmb) &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements);
+    if (!enabled || _notices.isEmpty) return const SizedBox.shrink();
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    final String title = _notices.length == 1
+        ? settings.text('九巴服務調動', 'KMB service adjustments')
+        : settings.text(
+            '九巴服務調動 (${_notices.length})',
+            'KMB service adjustments (${_notices.length})',
+          );
+    final ProprietaryNotice notice = _notices.first;
+    final Uri? url = notice.url;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Material(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: url == null
+              ? null
+              : () => openNotice(
+                  context,
+                  url: url.toString(),
+                  title: notice.title,
+                ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.campaign_outlined,
+                  size: 20,
+                  color: colors.onSecondaryContainer,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSecondaryContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        notice.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSecondaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: colors.onSecondaryContainer,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The line under the last arrival that says the route sells short-hop fares.
+///
+/// KMB announces it as 八達通及電子支付分段收費 among its announcements and
+/// Citybus heads it 短途分段收費 inside its route remarks, so both feeds are read
+/// and either one is enough. What the reader gets is the same single line,
+/// because the app cannot price a hop without that operator's fare table: the
+/// line warns that a fare may apply, and the two feeds agree on that much.
+class SectionFareNote extends StatefulWidget {
+  const SectionFareNote({super.key, required this.route});
+
+  final RouteEntry route;
+
+  @override
+  State<SectionFareNote> createState() => _SectionFareNoteState();
+}
+
+class _SectionFareNoteState extends State<SectionFareNote> {
+  bool _announced = false;
+  String? _loadKey;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final AppSettings settings = context.read<AppSettings>();
+    final bool kmb =
+        widget.route.companies.contains(BusCompany.kmb) &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements);
+    final bool citybus =
+        widget.route.companies.contains(BusCompany.ctb) &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks);
+    final String key = '${settings.language}|$kmb|$citybus';
+    if (key == _loadKey) return;
+    _loadKey = key;
+    _announced = false;
+    if (kmb || citybus) unawaited(_load(settings, kmb: kmb, citybus: citybus));
+  }
+
+  Future<void> _load(
+    AppSettings settings, {
+    required bool kmb,
+    required bool citybus,
+  }) async {
+    final String? key = _loadKey;
+    bool announced = false;
+    if (kmb) {
+      try {
+        announced = kmbAnnouncesSectionFare(
+          await RouteNoticeCache.instance.kmbAnnouncements(
+            widget.route,
+            zh: settings.isChinese,
+          ),
+        );
+      } catch (_) {
+        // A failed read says nothing either way, so the line stays away.
+      }
+    }
+    if (!announced && citybus) {
+      try {
+        announced = citybusAnnouncesSectionFare(
+          await RouteNoticeCache.instance.citybusRemarks(
+            widget.route,
+            zh: settings.isChinese,
+          ),
+        );
+      } catch (_) {
+        // Same as above.
+      }
+    }
+    if (!mounted || _loadKey != key || announced == _announced) return;
+    setState(() => _announced = announced);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_announced) return const SizedBox.shrink();
+    final AppSettings settings = context.watch<AppSettings>();
+    final ThemeData theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 4),
+      child: Text(
+        settings.text('留意短途分段收費', 'Short-haul section fare may be available'),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
 }
 
 class CitybusSpecialNoticeBanner extends StatefulWidget {

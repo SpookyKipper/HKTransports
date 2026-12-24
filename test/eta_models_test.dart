@@ -180,6 +180,37 @@ void main() {
     expect(minibus.tripTypeLabel('zh'), isNull);
   });
 
+  test('only a diversion or a closed stop takes a stop off the route', () {
+    // The words the feeds use when the route stops calling at a stop.
+    expect(isRouteSkipRemark('Temporary diversion, ETA suspended', ''), isTrue);
+    expect(isRouteSkipRemark('', '臨時改道暫停預報'), isTrue);
+    expect(isRouteSkipRemark('', '臨時停用'), isTrue);
+    // A served stop with no more buses tonight, or a bus that dropped out of
+    // the feed, is still a stop the walk reads.
+    expect(isRouteSkipRemark('', '尾班車已過本站'), isFalse);
+    expect(isRouteSkipRemark('', '沒有預定班次'), isFalse);
+    expect(isRouteSkipRemark('Scheduled Bus', '原定班次'), isFalse);
+  });
+
+  test('a row that announces an arrival, and one that only carries words', () {
+    // The live KMB answer for a diverted route: every stop reads a notice and
+    // no time, so there is no arrival under which a fare note could sit.
+    final BusEta notice = busEta(
+      null,
+    ).copyWith(remarkZh: '臨時改道暫停預報', remarkEn: '');
+    final BusEta arrival = busEta(now);
+    final BusEta placeholder = busEta(now).copyWith(placeholderEta: true);
+    final BusEta citybusMinutes = busEta(
+      null,
+      company: BusCompany.ctb,
+    ).copyWith(proprietaryMinutes: '5');
+
+    expect(arrival.announcesArrival, isTrue);
+    expect(citybusMinutes.announcesArrival, isTrue);
+    expect(notice.announcesArrival, isFalse);
+    expect(placeholder.announcesArrival, isFalse);
+  });
+
   test('live status does not change the base ETA animation key', () {
     final BusEta base = busEta(now);
     final BusEta enriched = base.copyWith(

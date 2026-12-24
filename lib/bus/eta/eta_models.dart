@@ -230,6 +230,16 @@ class BusEta {
   /// Whether this row is a departure the app can display as a time.
   bool get hasUsableEta => usableEta != null;
 
+  /// Whether the row announces an arrival: a time of its own, or the
+  /// proprietary clock that stands in for one on a feed that sends minutes.
+  ///
+  /// A row that only carries a remark or a state — `臨時改道暫停預報`, `尾班車已過
+  /// 本站` — announces nothing, so it is still listed (the reader needs the words)
+  /// but a stop whose rows are all like that has no arrival to show.
+  bool get announcesArrival =>
+      !placeholderEta &&
+      (hasUsableEta || proprietaryTime != null || proprietaryMinutes != null);
+
   bool shouldShowScheduleIcon(DateTime now) {
     if (!isScheduledLike) return false;
     final DateTime? time = eta;
@@ -309,12 +319,45 @@ bool isNoDepartureRemark(String remarkEn, String remarkZh) {
       en.contains('no scheduled departure') ||
       en.contains('no scheduled bus') ||
       en.contains('last bus has departed') ||
+      en.contains('temporarily suspended') ||
       zh.contains('只於') ||
       zh.contains('只提供服務') ||
       zh.contains('沒有預定班次') ||
       zh.contains('没有预定班次') ||
       zh.contains('尾班車已過本站') ||
-      zh.contains('尾班车已过本站');
+      zh.contains('尾班车已过本站') ||
+      // The stop itself is out of use, so no bus calls there at all.
+      zh.contains('臨時停用') ||
+      // A temporary diversion with the feed's predictions suspended: the clock
+      // it still sends is the timetable, not an arrival.
+      zh.contains('臨時改道') ||
+      zh.contains('暫停預報');
+}
+
+/// Whether a remark says the route does not call at this stop at all.
+///
+/// These are the words the feeds use when a diversion or a closed stop takes a
+/// stop off the route: KMB 296D towards 九龍站 answered `臨時改道暫停預報` at seven
+/// stops in a row at 18:47, which is `Temporary diversion, ETA suspended` in
+/// English, and a stop put out of use reads `臨時停用`.
+///
+/// Only those words count. The other no-departure remarks are about the clock
+/// or the feed rather than the road: `尾班車已過本站` is a stop the route still
+/// serves with no more buses tonight, and `沒有預定班次` is a stop whose bus has
+/// dropped out of the feed. Those stops stay in the upstream walk, because the
+/// bus may still be coming to them.
+bool isRouteSkipRemark(String remarkEn, String remarkZh) {
+  final String en = remarkEn.toLowerCase();
+  final String zh = remarkZh;
+  return en.contains('diversion') ||
+      en.contains('diverted') ||
+      en.contains('stop suspended') ||
+      en.contains('temporarily suspended') ||
+      en.contains('temporarily closed') ||
+      zh.contains('臨時改道') ||
+      zh.contains('暫停預報') ||
+      zh.contains('臨時停用') ||
+      zh.contains('此站停用');
 }
 
 /// Whether a remark is a state the route page already has a place for.

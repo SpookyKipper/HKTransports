@@ -94,6 +94,43 @@ BusEta? firstDepartureRow(List<BusEta>? etas) {
   return null;
 }
 
+/// Whether the feed says this route does not call at a stop.
+///
+/// A diverted route leaves the stops it no longer calls at with a notice in
+/// place of a departure: 296D towards 九龍站 at 18:47 answered `臨時改道暫停預報`
+/// at seven stops between 唐明街公園 and 將軍澳隧道轉車站, which is `Temporary
+/// diversion, ETA suspended` in English. Those stops are not stops of the route
+/// while the diversion runs, so the walk passes over them instead of ending on
+/// them: ending there named 唐明街公園 as the stop the bus was heading for while
+/// the bus was really at 將軍澳隧道轉車站.
+///
+/// A stop the feed says nothing about at all is a different thing and is not
+/// skipped: nothing is known there, so the walk still ends on it rather than
+/// stepping over a stop it may be serving.
+bool stopIsSkipped(List<BusEta>? rows) {
+  for (final BusEta row in rows ?? const <BusEta>[]) {
+    if (isRouteSkipRemark(row.remarkEn, row.remarkZh)) return true;
+  }
+  return false;
+}
+
+/// [stopIsSkipped] for the stops a walk has already read.
+bool Function(int index) servedStops(Map<int, List<BusEta>> stopRows) {
+  return (int index) => !stopIsSkipped(stopRows[index]);
+}
+
+/// The nearest stop below [expandedIndex] that the route serves, or -1.
+///
+/// The pin and the imminent check compare the expanded stop with the stop
+/// above it, and a skip means that stop is one the route does not call at, so
+/// the comparison moves to the first stop it does.
+int nearestServedStopBelow(Map<int, List<BusEta>> stopRows, int expandedIndex) {
+  for (int index = expandedIndex - 1; index >= 0; index--) {
+    if (!stopIsSkipped(stopRows[index])) return index;
+  }
+  return -1;
+}
+
 /// The distance the rows at one stop report, read the way the marker reads
 /// them.
 ///
@@ -125,6 +162,7 @@ DistanceLadder? _columnLadder(
     expandedIndex: expandedIndex,
     lowest: lowest,
     rowsAt: (int index) => _columnRows(stopRows, index),
+    servedAt: servedStops(stopRows),
   );
 }
 
@@ -181,23 +219,29 @@ double? _reachedDistanceKm(
 /// short of the stop.
 const Duration imminentRowTolerance = Duration(minutes: 1);
 
-/// Whether a row still waits for its bus at the stop it is announcing: it
-/// reports a distance, so the bus has not reached that stop yet.
+/// Whether a row still waits for its bus at the stop it is announcing.
 ///
-/// The distance is what says the bus is coming, not the clock: a feed with a
-/// minute's resolution hands over a row that is already behind the clock while
-/// the bus is still on its way. A row served by another trip measured its
-/// distance on another road, and a row with no distance cannot place the bus, so
-/// neither says anything about a bus coming here.
+/// A distance is the strongest answer: a positive one says the bus is still on
+/// its way, and zero says it is standing there. A feed with a minute's
+/// resolution hands over a row that is already behind the clock while the bus
+/// is short of the stop, so within [imminentRowTolerance] the clock cannot be
+/// used against the distance.
+///
+/// A row with no distance is not evidence that its bus has arrived. A feed that
+/// reports distances reports one for every stop a bus is still to call at, so a
+/// row without one speaks of a bus whose distances are missing, not one that is
+/// here: there the clock decides, and a row still ahead is a bus still coming.
+/// A row served by another trip measured its distance on another road, so it
+/// says nothing about a bus coming here either way.
 bool etaWaitsForItsBus(BusEta? row, DateTime now) {
   if (row == null || row.otherServiceBus) return false;
-  final double? distance = etaDistanceKm(row);
-  if (distance == null || distance <= 0) return false;
   final DateTime? time = row.usableEta;
-  if (time != null && time.isBefore(now.subtract(imminentRowTolerance))) {
-    return false;
-  }
-  return true;
+  if (time == null) return false;
+  final bool stillToCome = !time.isBefore(now.subtract(imminentRowTolerance));
+  final double? distance = etaDistanceKm(row);
+  if (distance == null) return stillToCome;
+  if (distance <= 0) return false;
+  return stillToCome;
 }
 
 /// [etaWaitsForItsBus] for a stop the walk has already read.
@@ -278,9 +322,15 @@ bool ladderReachesTheOrigin({
   required Map<int, StopEtaRows> rows,
   required int expandedIndex,
   required DateTime now,
+
+  /// Whether the route serves a stop at all, see [stopIsServed]. A diverted
+  /// route has no row at the stops it skips, and that is not a hole in the
+  /// traceback.
+  bool Function(int index)? servedAt,
 }) {
   DateTime? below;
   for (int index = expandedIndex; index >= 0; index--) {
+    if (servedAt != null && !servedAt(index)) continue;
     final DateTime? time = rows[index]?.first;
     // A stop the walk could not read breaks the chain, so nothing is confirmed
     // past it.
@@ -404,13 +454,19 @@ UpstreamWalk? walkKmbRoute({
   for (int index = 0; index <= expandedIndex; index++) {
     // The app's indexes are 0-based route positions, the feed's are 1-based.
     final List<BusEta>? list = openRouteEtas[index + 1];
+    final List<BusEta>? proprietary = proprietaryRouteEtas?[index];
+    // Times come from open data, but the marker needs the proprietary row: it
+    // is the one that reports how far the bus still has to go. It is kept even
+    // where open data has no time for the stop, because the notice that takes a
+    // stop off the route arrives on the proprietary row and nowhere else.
+    final List<BusEta>? stopRow = list == null || list.isEmpty
+        ? proprietary
+        : proprietary ?? list;
+    if (stopRow != null && stopRow.isNotEmpty) stopRows[index] = stopRow;
     if (list == null) continue;
     final StopEtaRows? compared = stopRowsFromRouteEtas(list);
     if (compared == null) continue;
     rows[index] = compared;
-    // Times come from open data, but the marker needs the proprietary row: it
-    // is the one that reports how far the bus still has to go.
-    stopRows[index] = proprietaryRouteEtas?[index] ?? list;
   }
   rows[expandedIndex] ??=
       stopRowsFromRouteEtas(expandedRows) ?? const StopEtaRows();
@@ -418,6 +474,12 @@ UpstreamWalk? walkKmbRoute({
       proprietaryRouteEtas?[expandedIndex] ?? expandedRows;
 
   final DateTime clock = now ?? DateTime.now().toUtc();
+
+  // Stops this route does not serve are not stops of the walk at all. They are
+  // read once here so every rule below agrees on which stops the walk is made
+  // of.
+  final bool Function(int index) served = servedStops(stopRows);
+  final int previousIndex = nearestServedStopBelow(stopRows, expandedIndex);
 
   // The proprietary column reports a distance to every stop, so walking it
   // upward proves the stops the bus has already passed. A positive distance on
@@ -428,6 +490,7 @@ UpstreamWalk? walkKmbRoute({
       : furthestReachedStop(
           expandedIndex: expandedIndex,
           distanceAt: (int index) => _reachedDistanceKm(stopRows, index, clock),
+          servedAt: served,
         );
 
   // Every stop's distance is read the way the marker reads it, so the pin
@@ -443,6 +506,7 @@ UpstreamWalk? walkKmbRoute({
         rows: rows,
         expandedIndex: expandedIndex,
         now: clock,
+        servedAt: served,
       );
 
   // The column shows one bus's road from the stop that bus reaches first up to
@@ -460,6 +524,7 @@ UpstreamWalk? walkKmbRoute({
     arrivedAt: (int index) => reached >= 0 && index <= reached,
     tolerance: tolerance,
     ladder: ladder,
+    servedAt: served,
   );
   return UpstreamWalk(
     target: _pastArrivedStops(
@@ -470,7 +535,7 @@ UpstreamWalk? walkKmbRoute({
         previousArrived: previousArrived,
         previousGapMeters: previousGapMeters,
         expandedDistanceKm: expandedDistanceKm,
-        previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
+        previousDistanceKm: _stopDistanceKm(stopRows, previousIndex),
         expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
         expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
       ),
@@ -534,9 +599,19 @@ Future<UpstreamWalk?> walkStopByStop({
       : expandedIndex - maxStops;
   for (int index = expandedIndex - 1; index >= lowest; index--) {
     final List<BusEta>? list = await fetchStop(index);
-    if (list == null || list.isEmpty) break;
-    final StopEtaRows? compared = rowsOf(list);
-    if (compared == null) break;
+    // A failed read ends the walk, because nothing is known about that stop.
+    if (list == null) break;
+    // The rows are kept even when they carry no departure, because the notice
+    // that takes a stop off the route is one of them.
+    if (list.isNotEmpty) stopRows[index] = list;
+    final StopEtaRows? compared = list.isEmpty ? null : rowsOf(list);
+    if (compared == null) {
+      // A stop this route does not serve is no link in the chain, so the walk
+      // passes over it and compares the stop above with the last one it serves.
+      // A stop the feed says nothing about ends the walk instead.
+      if (!stopIsSkipped(list)) break;
+      continue;
+    }
     final StopEtaRows belowRows = rows[below]!;
     rows[index] = compared;
     stopRows[index] = list;
@@ -552,12 +627,19 @@ Future<UpstreamWalk?> walkStopByStop({
 
   final DateTime clock = now ?? DateTime.now().toUtc();
 
+  // Stops this route does not serve are not stops of the walk at all. They are
+  // read once here so every rule below agrees on which stops the walk is made
+  // of.
+  final bool Function(int index) served = servedStops(stopRows);
+  final int previousIndex = nearestServedStopBelow(stopRows, expandedIndex);
+
   final bool atOrigin =
       notDeparted &&
       ladderReachesTheOrigin(
         rows: rows,
         expandedIndex: expandedIndex,
         now: clock,
+        servedAt: served,
       );
 
   // Distances only exist where a proprietary feed reports them, so without one
@@ -566,6 +648,7 @@ Future<UpstreamWalk?> walkStopByStop({
       ? furthestReachedStop(
           expandedIndex: expandedIndex,
           distanceAt: (int index) => _reachedDistanceKm(stopRows, index, clock),
+          servedAt: served,
         )
       : -1;
 
@@ -584,6 +667,7 @@ Future<UpstreamWalk?> walkStopByStop({
     arrivedAt: (int index) => reached >= 0 && index <= reached,
     tolerance: tolerance,
     ladder: ladder,
+    servedAt: served,
   );
   return UpstreamWalk(
     target: _pastArrivedStops(
@@ -594,7 +678,7 @@ Future<UpstreamWalk?> walkStopByStop({
         previousArrived: previousArrived,
         previousGapMeters: previousGapMeters,
         expandedDistanceKm: expandedDistanceKm,
-        previousDistanceKm: _stopDistanceKm(stopRows, expandedIndex - 1),
+        previousDistanceKm: _stopDistanceKm(stopRows, previousIndex),
         expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
         expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
       ),

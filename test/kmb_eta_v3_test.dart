@@ -272,6 +272,90 @@ void main() {
     );
   });
 
+  test('keeps a temporary diversion as a notice, not a departure', () async {
+    final MockClient mock = MockClient((http.Request request) async {
+      return _json(<Object>[
+        <String, Object>{
+          'routeNo': '1',
+          'bound': 2,
+          'service_type': 1,
+          'seq': 0,
+          'responsecode': 0,
+          'eta': <Object>[
+            <String, dynamic>{
+              // A diversion on the whole route: 臨時改道暫停預報 at every stop,
+              // each with an `ex` clock and no distance.
+              't': '臨時改道暫停預報',
+              'ex': '2026-12-24 17:45:00',
+              'dis': null,
+              'bus_service_type': 1,
+            },
+            <String, dynamic>{
+              // The same status from a stop whose bus is still being tracked:
+              // the diversion is read from the words, never from a distance
+              // being missing.
+              't': '臨時改道暫停預報',
+              'ex': '2026-12-24 17:52:00',
+              'dis': 1400,
+              'bus_service_type': 1,
+            },
+          ],
+        },
+      ]);
+    });
+
+    final KmbRouteEtas? answer = await _client(
+      mock,
+    ).fetchRouteEtas(_route(stops: 1), language: 'zh');
+    final Map<int, List<BusEta>>? result = answer?.kmb;
+
+    expect(result, isNotNull);
+    expect(result![0], hasLength(2));
+    for (final BusEta row in result[0]!) {
+      expect(row.eta, isNull);
+      expect(row.remarkZh, '臨時改道暫停預報');
+      expect(row.remarkEn, 'Temporarily diverted, no ETA available');
+      expect(row.distanceKm, isNull);
+      expect(row.isNoDeparture, isTrue);
+    }
+  });
+
+  test('keeps a suspended stop as a notice, not a departure', () async {
+    final MockClient mock = MockClient((http.Request request) async {
+      return _json(<Object>[
+        <String, Object>{
+          'routeNo': '1',
+          'bound': 2,
+          'service_type': 1,
+          'seq': 0,
+          'responsecode': 0,
+          'eta': <Object>[
+            <String, dynamic>{
+              // 臨時停用, as route 1 towards 竹園邨 sent at 尖沙咀轉車站 - 中間道:
+              // no clock in the text, but a timestamp in `ex` all the same.
+              't': '臨時停用',
+              'ex': '2026-12-24 16:43:56',
+              'dis': null,
+              'bus_service_type': 1,
+            },
+          ],
+        },
+      ]);
+    });
+
+    final KmbRouteEtas? answer = await _client(
+      mock,
+    ).fetchRouteEtas(_route(stops: 1), language: 'zh');
+    final Map<int, List<BusEta>>? result = answer?.kmb;
+
+    expect(result, isNotNull);
+    expect(result![0], hasLength(1));
+    expect(result[0]!.single.eta, isNull);
+    expect(result[0]!.single.remarkZh, '臨時停用');
+    expect(result[0]!.single.remarkEn, 'This stop is temporarily suspended');
+    expect(result[0]!.single.isNoDeparture, isTrue);
+  });
+
   test('keeps a Citybus row apart, with the trip it runs', () async {
     final MockClient mock = MockClient((http.Request request) async {
       return _json(<Object>[

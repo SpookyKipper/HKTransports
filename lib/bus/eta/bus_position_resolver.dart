@@ -244,6 +244,9 @@ DistanceLadder? distanceLadder({
   required int expandedIndex,
   required List<ColumnRow> Function(int index) rowsAt,
   int lowest = 0,
+
+  /// Whether the route serves a stop at all, see [resolveUpstreamTarget].
+  bool Function(int index)? servedAt,
 }) {
   final ColumnRow? first = rowForTime(rowsAt(expandedIndex), null);
   if (first == null) return null;
@@ -251,6 +254,9 @@ DistanceLadder? distanceLadder({
   double bottomDistance = first.distanceKm!;
   int bottom = expandedIndex;
   for (int index = expandedIndex - 1; index >= lowest; index--) {
+    // A stop the route does not serve carries no rung, and the road runs past
+    // it, so the run continues at the stop above.
+    if (servedAt != null && !servedAt(index)) continue;
     final ColumnRow? above = rowForTime(rowsAt(index), rung.time);
     // A stop with no distance, or one already served, ends the run: the road the
     // bus still has to drive starts above it, not at it.
@@ -311,11 +317,24 @@ ColumnRow? rowForTime(List<ColumnRow> rows, DateTime? rungTime) {
 ///   across it, which means the next stop is between them;
 /// - the furthest stop the distance column proved reached, since the bus
 ///   cannot be heading for a stop before a stop it has already passed.
+///
+/// [servedAt] takes stops the route does not serve out of the walk entirely.
+/// A diversion leaves the stops it skips with no departure at all — 296D
+/// towards 九龍站 at 18:47 answered `臨時改道暫停預報` at seven stops in a row —
+/// and those stops are not stops of this route while the diversion runs:
+/// reading one as the end of the walk named the stop just below the block
+/// instead of the stop the bus was really heading for. The pair rule is
+/// unaffected, because it asks whether two rows are the same bus, and a bus
+/// that skips a stop still reaches the next one by the same clock.
 UpstreamTarget resolveUpstreamTarget({
   required int expandedIndex,
   required int stopCount,
   required StopEtaRows? Function(int index) rowsAt,
   required bool Function(int index) arrivedAt,
+
+  /// Whether the route serves the stop at all. Stops it does not serve are
+  /// passed over, so the stop above them is compared with the stop below.
+  bool Function(int index)? servedAt,
 
   /// The upstream scan toggle. When off, no stop is read at all and the
   /// expanded stop is the answer.
@@ -368,6 +387,9 @@ UpstreamTarget resolveUpstreamTarget({
     // Stop 0 is the origin, so the walk never reaches past it.
     final int lowest = math.max(reachedBound, 0);
     for (int i = expandedIndex - 1; i >= lowest; i--) {
+      // A stop the route does not serve is no link in the chain: the pair is
+      // compared with the last stop it does serve.
+      if (servedAt != null && !servedAt(i)) continue;
       final StopEtaRows? rows = rowsAt(i);
       // Nothing is known about the stop above, so the walk ends at the lowest
       // stop it has confirmed.
@@ -429,6 +451,9 @@ UpstreamTarget resolveUpstreamTarget({
 int furthestReachedStop({
   required int expandedIndex,
   required double? Function(int index) distanceAt,
+
+  /// Whether the route serves a stop at all, see [resolveUpstreamTarget].
+  bool Function(int index)? servedAt,
 }) {
   double? previous;
   int reached = -1;
@@ -436,6 +461,9 @@ int furthestReachedStop({
   // a smaller distance than the one below it. The first stop is free to be
   // anything positive, because there is nothing to compare it with.
   for (int i = expandedIndex - 1; i >= 0; i--) {
+    // A stop the route does not serve reports nothing, and reading that as the
+    // end of the walk would leave the bus short of a stop it has passed.
+    if (servedAt != null && !servedAt(i)) continue;
     final double? distance = distanceAt(i);
     if (distance == null || distance <= 0) break;
     if (previous != null && distance >= previous) break;

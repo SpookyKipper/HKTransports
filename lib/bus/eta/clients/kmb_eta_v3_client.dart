@@ -232,6 +232,45 @@ class KmbEtaV3Client {
         );
         continue;
       }
+      if (_isDiversionRow(display)) {
+        // `臨時改道暫停預報`: the route is on a temporary diversion and the feed
+        // has stopped predicting, yet every stop still carries an `ex` clock —
+        // route 1 towards 竹園邨 read the status at all 25 stops with clocks
+        // from 17:42 to 17:55 and no distances, so the page counted down to
+        // times that were never anybody's arrival.
+        result.add(
+          BusEta(
+            company: BusCompany.kmb,
+            eta: null,
+            remarkZh: '臨時改道暫停預報',
+            remarkEn: 'Temporarily diverted, no ETA available',
+            destZh: route.dest.zh,
+            destEn: route.dest.en,
+            etaSeq: index + 1,
+            kmbProprietary: true,
+          ),
+        );
+        continue;
+      }
+      if (_isStopSuspendedRow(display)) {
+        // `臨時停用`: the stop is out of use, and the feed still stamps the row
+        // with `ex` — a clock, but not a departure. Route 1 towards 竹園邨 at
+        // 尖沙咀轉車站 - 中間道 read `臨時停用` with `ex` 16:43:56, which the page
+        // showed as a bus `-1 分鐘` away from a stop that has no bus.
+        result.add(
+          BusEta(
+            company: BusCompany.kmb,
+            eta: null,
+            remarkZh: '臨時停用',
+            remarkEn: 'This stop is temporarily suspended',
+            destZh: route.dest.zh,
+            destEn: route.dest.en,
+            etaSeq: index + 1,
+            kmbProprietary: true,
+          ),
+        );
+        continue;
+      }
       if (_isServiceNoticeRow(display)) {
         // e.g. `此路線只於星期一至五提供服務`: the feed still sends
         // `ex = 23:59:59`, which must not be shown or used as an arrival.
@@ -346,6 +385,22 @@ class KmbEtaV3Client {
         lower.contains('no scheduled bus') ||
         display.contains('沒有預定班次') ||
         display.contains('没有预定班次');
+  }
+
+  /// Rows that say the route is running a temporary diversion, `臨時改道暫停預報`.
+  bool _isDiversionRow(String display) {
+    final String lower = display.toLowerCase();
+    return display.contains('臨時改道') ||
+        display.contains('暫停預報') ||
+        lower.contains('temporarily diverted') ||
+        lower.contains('prediction suspended');
+  }
+
+  bool _isStopSuspendedRow(String display) {
+    final String lower = display.toLowerCase();
+    return display.contains('臨時停用') ||
+        lower.contains('temporarily suspended') ||
+        lower.contains('stop suspended');
   }
 
   /// Rows that describe when the route runs rather than an arrival, such as

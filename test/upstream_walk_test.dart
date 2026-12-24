@@ -14,12 +14,14 @@ BusEta row(
   bool otherServiceBus = false,
   String? statusZh,
   bool kmbProprietary = false,
+  String remarkZh = '',
+  String remarkEn = '',
 }) {
   return BusEta(
     company: BusCompany.kmb,
     eta: eta,
-    remarkZh: '',
-    remarkEn: '',
+    remarkZh: remarkZh,
+    remarkEn: remarkEn,
     destZh: '',
     destEn: '',
     etaSeq: 1,
@@ -100,9 +102,15 @@ void main() {
       expect(etaWaitsForItsBus(row(at(12, 28), distanceKm: 1.4), now), isFalse);
     });
 
-    test('a row with nothing to place the bus does not wait', () {
+    test('a row with no distance is read from its clock', () {
       final DateTime now = at(12, 30);
-      expect(etaWaitsForItsBus(row(at(12, 35)), now), isFalse);
+      // A feed that reports no distance for one row reports none for that bus,
+      // so the clock decides: a row still ahead is a bus still coming.
+      expect(etaWaitsForItsBus(row(at(12, 35)), now), isTrue);
+      // A row whose minute has run out no longer waits for its bus.
+      expect(etaWaitsForItsBus(row(at(12, 28)), now), isFalse);
+      // Zero distance is the bus standing there, and another trip's row says
+      // nothing about a bus coming here.
       expect(etaWaitsForItsBus(row(at(12, 35), distanceKm: 0), now), isFalse);
       expect(
         etaWaitsForItsBus(
@@ -154,6 +162,45 @@ void main() {
       expect(result!.target.stopIndex, 0);
       expect(result.target.pinnedAtPrevious, isFalse);
       expect(result.target.reachedBound, -1);
+    });
+
+    test('a diverted route steps over the stops it does not serve', () {
+      // Live 296D towards 九龍站 at 18:47: seven stops answered
+      // `臨時改道暫停預報` between 唐明街公園 and 將軍澳隧道轉車站, and open data
+      // answered them a row with no time. Read as the end of the walk, the stop
+      // below the block was named as the next one while the bus was at the
+      // origin. The block is passed over, so the pair is compared with 尚德總站.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 1), at(12, 25)]),
+          1: rows(<DateTime?>[at(12, 3), at(12, 27)]),
+          2: rows(<DateTime?>[null]),
+          3: rows(<DateTime?>[null]),
+          4: rows(<DateTime?>[null]),
+          5: rows(<DateTime?>[at(12, 20), at(12, 44)]),
+        },
+        expanded: 5,
+        proprietary: <int, List<BusEta>>{
+          2: <BusEta>[row(null, remarkZh: '臨時改道暫停預報')],
+          3: <BusEta>[row(null, remarkZh: '臨時改道暫停預報')],
+          4: <BusEta>[row(null, remarkZh: '臨時改道暫停預報')],
+        },
+      );
+      expect(result!.target.stopIndex, 0);
+    });
+
+    test('without the notice the same block ends the walk', () {
+      // The same response without the diversion notices: nothing is known about
+      // those stops, so the walk does not step over them.
+      final UpstreamWalk? result = walk(<int, List<BusEta>>{
+        0: rows(<DateTime?>[at(12, 1), at(12, 25)]),
+        1: rows(<DateTime?>[at(12, 3), at(12, 27)]),
+        2: rows(<DateTime?>[null]),
+        3: rows(<DateTime?>[null]),
+        4: rows(<DateTime?>[null]),
+        5: rows(<DateTime?>[at(12, 20), at(12, 44)]),
+      }, expanded: 5);
+      expect(result!.target.stopIndex, 5);
     });
 
     test('a stop the feed does not answer ends the walk below it', () {

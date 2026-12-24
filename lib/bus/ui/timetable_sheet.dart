@@ -5,6 +5,7 @@ import 'package:hktransports/bus/journey/journey_time.dart';
 import 'package:hktransports/bus/journey/journey_time_service.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/notice/citybus_remarks_service.dart';
+import 'package:hktransports/bus/notice/route_notice_cache.dart';
 import 'package:hktransports/bus/state/app_settings.dart';
 import 'package:hktransports/bus/ui/nlb_timetable_panel.dart';
 import 'package:hktransports/bus/ui/official_links.dart';
@@ -493,8 +494,6 @@ class _RemarksTab extends StatefulWidget {
 }
 
 class _RemarksTabState extends State<_RemarksTab> {
-  static const CitybusRemarksService _service = CitybusRemarksService();
-
   Future<List<CitybusRemarkLine>?>? _future;
   bool _lastEnabled = false;
   String _lastLanguage = '';
@@ -512,16 +511,25 @@ class _RemarksTabState extends State<_RemarksTab> {
     _future = _load(settings);
   }
 
-  Future<List<CitybusRemarkLine>?>? _load(AppSettings settings) {
+  Future<List<CitybusRemarkLine>?>? _load(
+    AppSettings settings, {
+    bool refresh = false,
+  }) {
     if (!settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks)) {
       return null;
     }
-    return _service.fetchRemarks(widget.route, zh: settings.isChinese);
+    // The route page reads these as it opens for its section-fare line, so the
+    // tab shows what that read brought back instead of asking Citybus again.
+    return RouteNoticeCache.instance.citybusRemarks(
+      widget.route,
+      zh: settings.isChinese,
+      refresh: refresh,
+    );
   }
 
   void _retry() {
     final AppSettings settings = context.read<AppSettings>();
-    setState(() => _future = _load(settings));
+    setState(() => _future = _load(settings, refresh: true));
   }
 
   @override

@@ -126,6 +126,31 @@ there is no floor at all.
 
 Index 0 bounds the walk at the origin.
 
+## Stops the route does not serve
+
+A diversion takes stops off the route, and the feeds say so in place of a
+departure: `臨時改道暫停預報` (`Temporary diversion, ETA suspended`) or
+`臨時停用` (`This stop is temporarily suspended`). Those stops are not stops of
+the route while it lasts, so the walk steps over them — the pair above them is
+compared with the last stop the route does serve, and they are left out of the
+ladder, the reached walk and the origin traceback alike, through one rule,
+`stopIsSkipped`.
+
+Live 296D towards 九龍站 at 18:47: seven stops from 將軍澳隧道轉車站 answered
+`臨時改道暫停預報`, open data answered them a row with no time, and the walk read
+that row as the end of the chain. Expanding a stop below the block named the
+stop just above it as the next one while the bus was still at 尚德總站.
+
+Skipping is safe for the pair rule because that rule asks whether two rows are
+one bus, and one bus reaches two stops by the same clock whether or not a third
+stop lies between them.
+
+Only the diversion and closed-stop words do it. `尾班車已過本站` is a stop the
+route still serves with no more buses tonight, and `沒有預定班次` is a stop whose
+bus dropped out of the feed; both stay in the walk. A stop the feed says nothing
+about at all is not skipped either — nothing is known there, so the walk still
+ends on it rather than stepping over a stop that may be served.
+
 ## One walk per operator
 
 `upstream_walk.dart` owns how the rows arrive; everything after that is shared,
@@ -140,7 +165,8 @@ so the two operators cannot apply different rules.
 `walkKmbRoute` and `walkStopByStop` both end with the same four steps: pair the
 stops, apply the distance bound, resolve with `resolveUpstreamTarget`, and apply
 the previous-stop pin. The per-stop walk stops reading as soon as a pair
-disagrees or a stop answers empty, and reads at most `maxUpstreamStops` stops.
+disagrees or a stop answers nothing at all, steps over a stop the route skips,
+and reads at most `maxUpstreamStops` stops.
 
 The banner, the notice's ETA and the map marker all read the one answer, so a
 pinned bus is named by all three instead of the banner pointing at a stop the
@@ -338,10 +364,14 @@ KMB's route-wide response already holds every stop.
 ## Previous-stop pin
 
 The pin is a fallback for a stop whose own row cannot say the bus is coming.
-`_stopWaitsForItsBus` reads that row: a distance and a time that has not passed
-means the bus is on its way to `N`, so `pinnedAtPreviousStop` returns false
-whatever the stop above reports. A row already past, a row with no distance, and
-a row served by another trip do not count, and the pin may hold the bus above.
+`_stopWaitsForItsBus` reads that row: a positive distance and a time that has not
+passed means the bus is on its way to `N`, so `pinnedAtPreviousStop` returns
+false whatever the stop above reports. A row with no distance at all is read
+from its clock instead — a feed that reports distances reports one at every stop
+its bus is still to call at, so a row without one is a times-only row, not a bus
+that has arrived, and one still ahead keeps the pin. A row already past, a row
+with a zero distance, and a row served by another trip do not count, and the pin
+may hold the bus above.
 
 KMB 290A at 銀澳路·新寶城 read `16:21 · 5 分鐘 · 1.4 公里` while 將軍澳廣場, the
 stop above, still reported its own earlier bus arrived. The feeds keep a row at

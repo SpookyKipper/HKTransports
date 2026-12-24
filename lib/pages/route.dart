@@ -24,6 +24,7 @@ import 'package:hktransports/bus/kmb/kmb_stop_codes.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
 import 'package:hktransports/bus/nlb/nlb_timetable_service.dart';
+import 'package:hktransports/bus/notice/route_notice_cache.dart';
 import 'package:hktransports/bus/state/app_settings.dart';
 import 'package:hktransports/bus/state/pinned_stops.dart';
 import 'package:hktransports/bus/ui/citybus_fare_label.dart';
@@ -131,6 +132,10 @@ class _RoutePageState extends State<_RoutePage> {
   bool _kmbStopCodesEnabled = false;
   bool _disposed = false;
 
+  /// What the last notice prefetch was for, so a rebuild asks again only when
+  /// the route, the language or one of the two feeds behind it has changed.
+  String? _routeNoticePrefetchKey;
+
   @override
   void initState() {
     super.initState();
@@ -150,6 +155,7 @@ class _RoutePageState extends State<_RoutePage> {
     );
     _statusSubscription = _etaService.statusUpdates.listen(_onStatusUpdate);
     _prefetchNlbPage(settings);
+    _prefetchRouteNotices(settings);
     _loadKmbStopCodes();
     final int initialIndex = widget.route.primaryStops.indexOf(
       widget.initialStopId ?? '',
@@ -264,6 +270,7 @@ class _RoutePageState extends State<_RoutePage> {
     final AppSettings settings = context.read<AppSettings>();
     _etaService.setLanguage(settings.language);
     _prefetchNlbPage(settings);
+    _prefetchRouteNotices(settings);
   }
 
   void _prefetchNlbPage(AppSettings settings) {
@@ -276,6 +283,43 @@ class _RoutePageState extends State<_RoutePage> {
     unawaited(
       NlbTimetableService.instance.prefetchPage(route, settings.language),
     );
+  }
+
+  /// Starts the two operator reads the page shows above and below the arrivals.
+  ///
+  /// The service-change banner above the map and the section-fare line under the
+  /// last arrival both wait on a feed that answers a second later, and so does
+  /// the notices tab. Reading them as the page opens puts the banner there with
+  /// the map instead of letting it drop in underneath, and lets the tab show
+  /// what this read brought back rather than asking the operator again.
+  void _prefetchRouteNotices(AppSettings settings) {
+    final RouteEntry route = widget.route;
+    final bool kmb =
+        route.companies.contains(BusCompany.kmb) &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements);
+    final bool citybus =
+        route.companies.contains(BusCompany.ctb) &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks);
+    final String key = '${route.key}|${settings.language}|$kmb|$citybus';
+    if (key == _routeNoticePrefetchKey) return;
+    _routeNoticePrefetchKey = key;
+    // The banner, the note and the tab all read this same future and report its
+    // failure in their own way; this call only sets it running, so its error is
+    // taken here rather than left to surface as an unhandled one.
+    if (kmb) {
+      unawaited(
+        RouteNoticeCache.instance
+            .kmbAnnouncements(route, zh: settings.isChinese)
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
+    if (citybus) {
+      unawaited(
+        RouteNoticeCache.instance
+            .citybusRemarks(route, zh: settings.isChinese)
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
   }
 
   @override
@@ -291,6 +335,7 @@ class _RoutePageState extends State<_RoutePage> {
 
   void _onSettingsChanged() {
     if (!mounted || _disposed) return;
+    _prefetchRouteNotices(_settings);
     unawaited(_resolveMapBusTarget());
     if (_settings.isProprietaryEnabled(ProprietaryEndpoint.kmbRouteDatabase) !=
         _kmbStopCodesEnabled) {
@@ -1247,6 +1292,7 @@ class _RoutePageState extends State<_RoutePage> {
       body: Column(
         children: [
           CitybusSpecialNoticeBanner(route: route),
+          KmbServiceChangeBanner(route: route),
           RouteServiceDescription(
             route: route,
             language: settings.language,
@@ -1497,6 +1543,14 @@ class _RoutePageState extends State<_RoutePage> {
       }
     }
     final UpstreamEtaNotice? notice = _upstreamEtaNotice;
+    final List<BusEta>? etas = _etasWithoutPlaceholder(index);
+    // A fare note sits under an arrival, at a stop a short hop can still be
+    // taken from. A terminus ends the line, so nothing is boarded there, and a
+    // stop the feed answers with nothing but notices has no last entry to sit
+    // under either.
+    final bool hasArrival =
+        etas?.any((BusEta eta) => eta.announcesArrival) ?? false;
+    final bool showSectionFare = hasArrival && index < stopIds.length - 1;
     // The banner follows the resolved stop, which already excludes a stop the
     // bus has left, so it does not depend on the expanded stop's own time.
     final bool showNotice =
@@ -1551,13 +1605,14 @@ class _RoutePageState extends State<_RoutePage> {
           route: route,
           loading: _loading.contains(index),
           failed: _etaFailed.contains(index),
-          etas: _etasWithoutPlaceholder(index),
+          etas: etas,
           showCompany: route.companies.length > 1,
           showTripType: showTripType,
           atOrigin: index == 0,
           stopIndex: index,
           stopIndexByCode: stopIndexByCode,
         ),
+        if (showSectionFare) SectionFareNote(route: route),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -1859,10 +1914,7 @@ class _EtaList extends StatelessWidget {
     final List<BusEta> visible = (etas ?? const [])
         .where(
           (eta) =>
-              (!eta.placeholderEta &&
-                  (eta.hasUsableEta ||
-                      eta.proprietaryTime != null ||
-                      eta.proprietaryMinutes != null)) ||
+              eta.announcesArrival ||
               eta.remark(settings.language).isNotEmpty ||
               eta.status(settings.language) != null,
         )
