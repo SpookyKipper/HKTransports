@@ -136,6 +136,7 @@ void main() {
       bool previousArrived = false,
       bool upstreamScan = true,
       DateTime? now,
+      Map<int, List<BusEta>>? relayed,
     }) {
       final Map<int, List<BusEta>> open = routeEtas(byIndex);
       return walkKmbRoute(
@@ -145,6 +146,7 @@ void main() {
         openRouteEtas: open,
         // The proprietary response is keyed 0-based, like the app.
         proprietaryRouteEtas: proprietary,
+        relayedRouteEtas: relayed,
         upstreamScan: upstreamScan,
         previousArrived: previousArrived,
         previousGapMeters: 500,
@@ -221,6 +223,60 @@ void main() {
         2: rows(<DateTime?>[at(12, 48, 9), at(12, 52, 36)]),
       }, expanded: 2);
       expect(result!.target.stopIndex, 2);
+    });
+
+    test('a bus KMB relays is the bus the walk follows', () {
+      // 690 towards 康盛花園 at 22:02, as the feeds had it. Open data answers one
+      // KMB trip at stops 1 to 13 — 22:10 leaving 交易廣場 and later — while a 城巴
+      // bus reaches 中環街市 through 鵝頸橋 at 22:03 to 22:08. The relayed rows are
+      // that bus's clock, and the walk has to follow it: the timetable alone said
+      // every one of those stops waited for a departure from the terminus with a
+      // bus two stops away.
+      final Map<int, List<BusEta>> open = <int, List<BusEta>>{
+        0: rows(<DateTime?>[at(22, 10)]),
+        1: rows(<DateTime?>[at(22, 11, 1)]),
+        2: rows(<DateTime?>[at(22, 12, 47)]),
+        3: rows(<DateTime?>[at(22, 14, 43)]),
+        4: rows(<DateTime?>[at(22, 15, 29)]),
+        5: rows(<DateTime?>[at(22, 16, 46)]),
+        6: rows(<DateTime?>[at(22, 17, 58)]),
+        7: rows(<DateTime?>[at(22, 19, 3)]),
+        8: rows(<DateTime?>[at(22, 21, 36)]),
+        9: rows(<DateTime?>[at(22, 22, 51)]),
+        10: rows(<DateTime?>[at(22, 23, 58)]),
+        11: rows(<DateTime?>[at(22, 27, 41)]),
+        12: rows(<DateTime?>[at(22, 29, 39)]),
+      };
+      final Map<int, List<BusEta>> relayed = <int, List<BusEta>>{
+        9: rows(<DateTime?>[at(22, 3), at(22, 22)]),
+        10: rows(<DateTime?>[at(22, 6), at(22, 24)]),
+        11: rows(<DateTime?>[at(22, 7), at(22, 26)]),
+        12: rows(<DateTime?>[at(22, 8), at(22, 27)]),
+      };
+      // That bus is before 中環街市, so 中環街市 is where it calls next — not the
+      // terminus twenty stops away, and not the stop the reader is looking at.
+      for (final int expanded in <int>[9, 10, 11]) {
+        expect(
+          walk(
+            open,
+            expanded: expanded,
+            now: at(22, 2),
+            relayed: relayed,
+          )!.target.stopIndex,
+          9,
+          reason: 'expanded $expanded',
+        );
+      }
+      // Above it there is no nearer bus, so the terminus departure is the answer.
+      expect(
+        walk(
+          open,
+          expanded: 5,
+          now: at(22, 2),
+          relayed: relayed,
+        )!.target.stopIndex,
+        0,
+      );
     });
 
     test('proprietary distances prove a stop the bus has passed', () {
@@ -473,8 +529,12 @@ void main() {
     });
 
     test('a row five minutes out leaves the walk to the times', () {
-      // The same ladder with the bus further off: nothing here says it has
-      // reached this stop's leg yet, so the times still decide.
+      // The same ladder with the bus further off: the column places nothing, so
+      // the times decide, and they stop where the clock says the bus is. The
+      // stop above 3 is 30 s behind `now`, so the bus has left it and 2 is the
+      // stop it calls at next. KMB 290A towards 彩明 at 23:12 read 23:11:47 one
+      // stop above the one it was heading for, and a walk that only compared
+      // rows carried the answer past it.
       final UpstreamWalk? result = walk(
         <int, List<BusEta>>{
           0: rows(<DateTime?>[at(12, 10)]),
@@ -486,7 +546,7 @@ void main() {
         proprietary: <int, List<BusEta>>{3: measured(at(12, 19), 1.2)},
         now: at(12, 14, 30),
       );
-      expect(result!.target.stopIndex, 0);
+      expect(result!.target.stopIndex, 2);
     });
 
     test('a row that has passed cannot keep the bus coming', () {
@@ -665,9 +725,9 @@ void main() {
       previousArrived: false,
       previousGapMeters: null,
     );
-    // The second rows move 3 minutes where the first move 2, so the ten
-    // second rule breaks the walk at stop 2 instead of reaching stop 1.
-    expect(strict!.target.stopIndex, 2);
+    // One bus's clock is followed rather than two rows compared, so the pace of
+    // the second row no longer splits it and both tolerances reach stop 1.
+    expect(strict!.target.stopIndex, 1);
   });
 
   group('per-stop walk', () {

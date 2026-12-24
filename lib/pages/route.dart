@@ -877,9 +877,17 @@ class _RoutePageState extends State<_RoutePage> {
       final Map<int, List<BusEta>>? open = await _etaService
           .fetchKmbOpenRouteEtas(widget.route);
       if (open != null) {
-        final Map<int, List<BusEta>>? proprietary =
-            _settings.isProprietaryEnabled(ProprietaryEndpoint.kmbEtaStatus)
+        final bool proprietaryOn = _settings.isProprietaryEnabled(
+          ProprietaryEndpoint.kmbEtaStatus,
+        );
+        final Map<int, List<BusEta>>? proprietary = proprietaryOn
             ? await _etaService.fetchKmbProprietaryRouteEtas(widget.route)
+            : null;
+        // On a jointly operated line open data answers the Citybus buses with a
+        // null `eta`, so those stops carry no time for the walk to read. KMB's
+        // answer holds their clock, and it arrives with the rows above.
+        final Map<int, List<BusEta>>? relayed = proprietaryOn
+            ? await _etaService.fetchKmbJointCitybusRouteEtas(widget.route)
             : null;
         return walkKmbRoute(
           expandedIndex: index,
@@ -887,6 +895,7 @@ class _RoutePageState extends State<_RoutePage> {
           expandedRows: expandedRows,
           openRouteEtas: open,
           proprietaryRouteEtas: proprietary,
+          relayedRouteEtas: relayed,
           upstreamScan: _settings.upstreamEtaScan,
           previousArrived: _rowReportsAtStop(
             proprietary?[index - 1] ?? open[index],
@@ -978,8 +987,8 @@ class _RoutePageState extends State<_RoutePage> {
         target: walk.target,
         etaAtStop: walk.rows[walk.target.stopIndex]?.first,
         scheduled: current?.isScheduledLike ?? false,
-        // A row that still reports a distance at this stop is a bus on its way
-        // here, so the banner has the wording for it.
+        // A row that still waits for its bus is one to wave at; a row the feed
+        // has left behind is the bus that has gone.
         viewedStopWaits: etaWaitsForItsBus(current, DateTime.now().toUtc()),
         busAtPrevious: busAtPreviousStop,
       ),

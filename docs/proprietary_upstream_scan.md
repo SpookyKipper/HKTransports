@@ -115,7 +115,9 @@ That is what holds a pairing to the row the list shows.
 pair of neighbouring stops belongs to the same bus. The answer is:
 
 - **the stop below a stop with no rows** - nothing is known about the stop
-  above, so the low end of the confirmed run is the next stop;
+  above, so the low end of the confirmed run is the next stop. With nothing
+  confirmed at all the answer falls on `N` itself, which is not a bus coming:
+  `UpstreamTarget.placed` is false and the banner stays away;
 - **the stop below a disagreeing pair** - the next stop lies between them;
 - **never below a stop the distance column proved reached** - the bus cannot be
   heading for a stop before one it has already passed.
@@ -125,6 +127,54 @@ The last rule is a floor, not a guess: the answer is
 there is no floor at all.
 
 Index 0 bounds the walk at the origin.
+
+### The bus the walk follows
+
+The pair rule asks whether two stops hold one bus. When the caller can also give
+every arrival at every stop (`arrivalsAt`, one `DateTime` per answer, sorted) the
+walk follows **one bus by its own clock** instead, and the pair rule is what
+answers a stop the clocks cannot:
+
+```text
+followed:   the first arrival at N the clock has not left behind
+each stop:  the latest arrival at that stop that is not after the rung below it
+break:      no arrival that early - the bus does not call there
+            or the rung is at most a minute behind the wall clock while the row
+            above this stop is further behind it - the bus has left that stop
+```
+
+The clock only breaks a hop when the stop below it is still at the clock; a walk
+holding rows hours old - a stopped feed, a test fixture - is not judged against
+the wall clock at all, and the pair rule answers instead.
+
+KMB answers the whole route from one request, so a per-stop pair is not the only
+way to identify a bus: `690` towards 康盛花園 at 22:26 ran one to three minutes a
+stop while the timetable behind it ran two to four, which the pair rule read as
+two different buses at every stop and answered "the bus is coming here" for the
+whole route.
+
+The clock has a granularity of its own, `clockTolerance`, which is not the pair
+rule's ten seconds. The KMB proprietary answer and the rows it relays for
+Citybus are `HH:mm`, so each stop rounds on its own and one bus can be read a
+minute apart from itself. `690` towards 康盛花園 at 22:53 read `23:00` at
+景林邨景榕樓 for the Citybus bus and `22:59` for the same bus a stop above; with
+ten seconds the first step failed and the walk jumped onto another bus twelve
+kilometres back, naming 杜老誌道. A walk reading a minute-rounded answer passes
+`minuteRowTolerance`.
+
+`imminentRowTolerance` is the other clock allowance: a row a minute behind the
+wall clock is a bus rolling up to its stop, not one that has gone.
+
+### The rows KMB relays for Citybus
+
+On a jointly operated line KMB lists the 城巴 buses it answers for, with the clock
+it was told, and open data answers those stops with a null `eta`. `690` towards
+康盛花園 at 22:02 had no time at all at stops 20 to 28 in either KMB answer -
+its own rows there are 城巴's - so the walk found nothing above and named every
+one of those stops the bus's next stop. `walkKmbRoute` therefore takes
+`relayedRouteEtas` (from the same proprietary request) as a third time source
+next to open data and the proprietary rows, and a stop's arrivals are the merge
+of all three.
 
 ## Stops the route does not serve
 
@@ -207,6 +257,17 @@ column also confirms the pairs the times alone split.
 
 A stop the reached rule already proved served starts nothing: its row belongs to
 whatever bus is next there, and its distance was measured on that bus's road.
+
+The column belongs to the bus the walk follows, so `distanceLadder` starts from
+the departure the walk anchors on (`from`) rather than from whichever row the
+list happens to open with, and a row within `imminentRowTolerance` of that
+departure counts as its own because open data carries seconds and the
+proprietary answer the minute. `690` towards 康盛花園 at 22:57 showed a Citybus
+departure three minutes out and, behind it, a KMB trip 24 minutes out whose rows
+are the only ones carrying distances. Read from the row the list opened with,
+the ladder's lowest stop was 11 and every stop down to 4 named 11 while the
+Citybus bus was already at 20; read from the bus the walk follows there is no
+column at all, and the clocks answer 21.
 
 The lowest stop is a **ceiling**, unless it reads zero. A bus standing there has
 left it, so the answer is the next stop, which is a floor as well, next to the

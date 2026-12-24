@@ -51,6 +51,51 @@ class UpstreamWalk {
 /// the stop, so it must not come back.
 double? etaDistanceKm(BusEta? eta) => eta?.distanceKm;
 
+/// The earliest two arrivals among the rows each answer holds for a stop.
+///
+/// The feeds overlap and none of them is the whole list: open data answers a KMB
+/// trip, the proprietary answer adds the clock of the bus KMB is tracking, and
+/// the relayed rows carry the Citybus buses KMB answers for. The walk follows
+/// the bus the list opens with, and that bus may come from any of the three.
+StopEtaRows? _earliestArrivals(Iterable<List<BusEta>?> answers) {
+  final List<DateTime> times = <DateTime>[
+    for (final List<BusEta>? rows in answers)
+      for (final BusEta row in rows ?? const <BusEta>[])
+        if (row.usableEta case final DateTime time) time,
+  ]..sort();
+  if (times.isEmpty) return null;
+  return StopEtaRows(
+    first: times.first,
+    second: times.length > 1 ? times[1] : null,
+  );
+}
+
+/// Every arrival at a stop, in the order the buses reach it.
+///
+/// A stop's rows are not in that order: KMB lists a trip at a time, and 690 read
+/// 柯布連道 as `21:49:34` before `20:59:40`. The walk follows the bus the list
+/// opens with, so it reads them sorted.
+List<DateTime> arrivalsAt(List<BusEta>? etas) {
+  return <DateTime>[
+    for (final BusEta row in etas ?? const <BusEta>[])
+      if (row.usableEta case final DateTime time) time,
+  ]..sort();
+}
+
+/// The arrival the walk follows at a stop: the earliest one still to come.
+///
+/// A row the feed leaves a minute behind the clock is a bus rolling up to the
+/// stop, not one that has gone, so [imminentRowTolerance] keeps it. When every
+/// row at the stop is behind the clock, the earliest is still the row the list
+/// opens with.
+DateTime? followedArrival(List<DateTime> arrivals, DateTime now) {
+  final DateTime cutoff = now.subtract(imminentRowTolerance);
+  for (final DateTime arrival in arrivals) {
+    if (!arrival.isBefore(cutoff)) return arrival;
+  }
+  return arrivals.isEmpty ? null : arrivals.first;
+}
+
 /// The two rows the walk compares at a stop, from one route-wide ETA list.
 ///
 /// A row that carries no departure time is not a time at all, so it takes no
@@ -157,12 +202,14 @@ DistanceLadder? _columnLadder(
   Map<int, List<BusEta>> stopRows,
   int expandedIndex, {
   int lowest = 0,
+  DateTime? from,
 }) {
   return distanceLadder(
     expandedIndex: expandedIndex,
     lowest: lowest,
     rowsAt: (int index) => _columnRows(stopRows, index),
     servedAt: servedStops(stopRows),
+    from: from,
   );
 }
 
@@ -209,15 +256,6 @@ double? _reachedDistanceKm(
   if (time != null && time.isAfter(now)) return null;
   return etaDistanceKm(row);
 }
-
-/// How far behind the clock a row may read and still describe a bus that has
-/// not arrived.
-///
-/// The KMB proprietary feed answers `HH:mm`, so a row the page shows as
-/// `<1 分鐘` carries the minute it was published in. By the time the walk has
-/// run, that minute is up to sixty seconds in the past while the bus is still
-/// short of the stop.
-const Duration imminentRowTolerance = Duration(minutes: 1);
 
 /// Whether a row still waits for its bus at the stop it is announcing.
 ///
@@ -285,6 +323,7 @@ UpstreamTarget _pastArrivedStops({
     stopIndex: stopIndex,
     reachedBound: target.reachedBound,
     pinnedAtPrevious: target.pinnedAtPrevious,
+    placed: target.placed,
   );
 }
 
@@ -380,6 +419,7 @@ UpstreamTarget _settleTarget({
     return UpstreamTarget(
       stopIndex: expandedIndex,
       reachedBound: target.reachedBound,
+      placed: target.placed,
     );
   }
   if (expandedStopImminent) {
@@ -393,10 +433,15 @@ UpstreamTarget _settleTarget({
     return UpstreamTarget(
       stopIndex: previousNearer ? expandedIndex - 1 : expandedIndex,
       reachedBound: target.reachedBound,
+      placed: target.placed,
     );
   }
   if (atOrigin) {
-    return UpstreamTarget(stopIndex: 0, reachedBound: target.reachedBound);
+    return UpstreamTarget(
+      stopIndex: 0,
+      reachedBound: target.reachedBound,
+      placed: target.placed,
+    );
   }
   if (expandedStopIsNearest(
     previousDistanceKm: previousDistanceKm,
@@ -405,6 +450,7 @@ UpstreamTarget _settleTarget({
     return UpstreamTarget(
       stopIndex: expandedIndex,
       reachedBound: target.reachedBound,
+      placed: target.placed,
     );
   }
   final bool pinned = pinnedAtPreviousStop(
@@ -419,6 +465,7 @@ UpstreamTarget _settleTarget({
     stopIndex: expandedIndex,
     reachedBound: target.reachedBound,
     pinnedAtPrevious: true,
+    placed: target.placed,
   );
 }
 
@@ -434,6 +481,16 @@ UpstreamWalk? walkKmbRoute({
   required List<BusEta> expandedRows,
   required Map<int, List<BusEta>>? openRouteEtas,
   required Map<int, List<BusEta>>? proprietaryRouteEtas,
+
+  /// The Citybus departures KMB's answer relays, by route stop index.
+  ///
+  /// On a jointly operated line KMB lists the buses 城巴 runs with the clock it
+  /// was told, and open data answers those stops with a null `eta`. 690 towards
+  /// 康盛花園 had no time at all at stops 20 to 28 in either KMB answer the walk
+  /// reads — its own rows there are 城巴's — so the walk found nothing above and
+  /// named every one of those stops the bus's next stop. These rows are that
+  /// clock, and they come from the same request as the proprietary rows.
+  Map<int, List<BusEta>>? relayedRouteEtas,
   required bool upstreamScan,
   required bool previousArrived,
   required double? previousGapMeters,
@@ -448,6 +505,10 @@ UpstreamWalk? walkKmbRoute({
   if (openRouteEtas == null) return null;
 
   final Map<int, StopEtaRows> rows = <int, StopEtaRows>{};
+  // Every arrival at a stop, from every answer that holds one. The walk follows
+  // one bus by its own clock, and that bus may be KMB's, Citybus', or a row KMB
+  // relays for Citybus, so no single source is the list.
+  final Map<int, List<DateTime>> times = <int, List<DateTime>>{};
   final Map<int, List<BusEta>> stopRows = <int, List<BusEta>>{
     expandedIndex: expandedRows,
   };
@@ -455,23 +516,46 @@ UpstreamWalk? walkKmbRoute({
     // The app's indexes are 0-based route positions, the feed's are 1-based.
     final List<BusEta>? list = openRouteEtas[index + 1];
     final List<BusEta>? proprietary = proprietaryRouteEtas?[index];
+    final List<BusEta>? relayed = relayedRouteEtas == null
+        ? null
+        : relayedRouteEtas[index];
     // Times come from open data, but the marker needs the proprietary row: it
     // is the one that reports how far the bus still has to go. It is kept even
     // where open data has no time for the stop, because the notice that takes a
     // stop off the route arrives on the proprietary row and nowhere else.
     final List<BusEta>? stopRow = list == null || list.isEmpty
-        ? proprietary
+        ? proprietary ?? relayed
         : proprietary ?? list;
     if (stopRow != null && stopRow.isNotEmpty) stopRows[index] = stopRow;
-    if (list == null) continue;
-    final StopEtaRows? compared = stopRowsFromRouteEtas(list);
+    // The earliest two arrivals among every answer for this stop. Open data
+    // alone is not the list: it carries KMB's own trips and leaves empty the
+    // stops it has nothing for, and on a jointly operated line the Citybus buses
+    // reach it through the rows KMB relays. 690 towards 康盛花園 listed only the
+    // 22:05 departure at stops 10 to 15 while a 城巴 bus was due at them within
+    // the minute, so the walk read the timetable and said the next bus started
+    // from 交易廣場 with a bus two stops away.
+    final StopEtaRows? compared = _earliestArrivals(<List<BusEta>?>[
+      list,
+      proprietary,
+      relayed,
+    ]);
     if (compared == null) continue;
     rows[index] = compared;
+    times[index] = <DateTime>[
+      ...arrivalsAt(list),
+      ...arrivalsAt(proprietary),
+      ...arrivalsAt(relayed),
+    ]..sort();
   }
   rows[expandedIndex] ??=
       stopRowsFromRouteEtas(expandedRows) ?? const StopEtaRows();
   stopRows[expandedIndex] =
       proprietaryRouteEtas?[expandedIndex] ?? expandedRows;
+  times[expandedIndex] = <DateTime>[
+    ...arrivalsAt(expandedRows),
+    ...arrivalsAt(proprietaryRouteEtas?[expandedIndex]),
+    ...arrivalsAt(relayedRouteEtas?[expandedIndex]),
+  ]..sort();
 
   final DateTime clock = now ?? DateTime.now().toUtc();
 
@@ -513,9 +597,15 @@ UpstreamWalk? walkKmbRoute({
   // the expanded stop, so it settles the answer even where the second rows drift
   // apart and the times alone would stop short. Without the proprietary feed
   // there is no distance at all, so the walk is times only.
+  // The departure the walk follows: the earliest answer this stop has that the
+  // clock has not left behind.
+  final DateTime? anchor = followedArrival(
+    times[expandedIndex] ?? const <DateTime>[],
+    clock,
+  );
   final DistanceLadder? ladder = proprietaryRouteEtas == null
       ? null
-      : _columnLadder(stopRows, expandedIndex);
+      : _columnLadder(stopRows, expandedIndex, from: anchor);
   final UpstreamTarget resolved = resolveUpstreamTarget(
     expandedIndex: expandedIndex,
     stopCount: stopCount,
@@ -525,6 +615,17 @@ UpstreamWalk? walkKmbRoute({
     tolerance: tolerance,
     ladder: ladder,
     servedAt: served,
+    // Every answer's clock for a stop, so the walk follows the bus the list
+    // opens with even when that bus is a Citybus one KMB only relays.
+    arrivalsAt: (int index) => times[index] ?? const <DateTime>[],
+    anchor: anchor,
+    now: clock,
+    // The proprietary answer and the rows KMB relays for Citybus are `HH:mm`,
+    // so a walk reading them can only ask whether two stops hold one bus to the
+    // minute.
+    clockTolerance: proprietaryRouteEtas == null && relayedRouteEtas == null
+        ? null
+        : minuteRowTolerance,
   );
   return UpstreamWalk(
     target: _pastArrivedStops(
@@ -668,6 +769,12 @@ Future<UpstreamWalk?> walkStopByStop({
     tolerance: tolerance,
     ladder: ladder,
     servedAt: served,
+    // This walk reads one stop at a time, so the rows it holds for a stop are
+    // that stop's answer and nothing else.
+    arrivalsAt: (int index) => arrivalsAt(stopRows[index]),
+    anchor: followedArrival(arrivalsAt(expandedRows), clock),
+    now: clock,
+    clockTolerance: readDistances ? minuteRowTolerance : null,
   );
   return UpstreamWalk(
     target: _pastArrivedStops(

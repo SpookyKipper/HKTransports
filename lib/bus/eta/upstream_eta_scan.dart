@@ -80,21 +80,25 @@ class UpstreamEtaNotice {
 /// than the one the marker uses.
 ///
 /// The viewed stop can be the answer itself: the bus then lies between the stop
-/// above and this one, the distance column puts it nearer this stop, or it is
-/// rolling up to it. The banner has a wording for that (`準備揚手啦`), so it is
-/// made whenever the viewed stop's own row still waits for its bus
-/// ([etaWaitsForItsBus]), or whenever the bus is standing at the stop above
-/// ([busAtPrevious]), which makes this stop the next one it calls at whatever
-/// this stop's own row says. A row with no distance, or one the feed has left
-/// behind, is refused: the banner could only repeat a bus that is not coming.
+/// above and this one, or the distance column puts it nearer this stop. The
+/// banner has a wording for that (`準備揚手啦`), and the answer is what earns it.
+///
+/// An answer that only fell here because the stop above could not be read is not
+/// a bus coming ([UpstreamTarget.placed]): 690 towards 康盛花園 has no time at all
+/// at stops 20 to 28 in open data, so the walk ended on each of them in turn and
+/// the banner waved at the whole route. The arrivals underneath already count
+/// down whatever is on its way. A bus standing at the stop above
+/// ([busAtPrevious]) is the exception: it makes this stop the next one that bus
+/// calls at whatever this stop's own row says.
 UpstreamEtaNotice? upstreamEtaNoticeFrom({
   required int currentIndex,
   required UpstreamTarget target,
   required DateTime? etaAtStop,
   required bool scheduled,
 
-  /// Whether the viewed stop's own row still waits for its bus, which is what
-  /// the banner's `準備揚手啦` says.
+  /// Whether the viewed stop's own row still waits for its bus, which is false
+  /// for a row the feed has left behind: that bus has gone, and there is nothing
+  /// to wave at.
   bool viewedStopWaits = false,
 
   /// Whether the bus holds the stop above this one, so this stop is where it
@@ -104,7 +108,9 @@ UpstreamEtaNotice? upstreamEtaNoticeFrom({
   final int stopIndex = target.stopIndex;
   final DateTime? eta = etaAtStop;
   if (stopIndex > currentIndex || eta == null) return null;
-  if (stopIndex == currentIndex && !viewedStopWaits && !busAtPrevious) {
+  if (stopIndex == currentIndex &&
+      !busAtPrevious &&
+      (!target.placed || !viewedStopWaits)) {
     return null;
   }
   return UpstreamEtaNotice(

@@ -11,6 +11,15 @@ import 'dart:math' as math;
 /// stops before the two rows describe different buses.
 const Duration etaRowTolerance = Duration(seconds: 10);
 
+/// How far behind the clock a row may read and still describe a bus that has not
+/// left its stop.
+///
+/// The KMB proprietary feed answers `HH:mm`, so a row the page shows as
+/// `<1 分鐘` carries the minute it was published in: by the time the walk runs,
+/// that minute is up to sixty seconds old while the bus is still short of the
+/// stop.
+const Duration imminentRowTolerance = Duration(minutes: 1);
+
 /// The rows the resolver compares at one stop.
 class StopEtaRows {
   const StopEtaRows({this.first, this.second});
@@ -97,6 +106,7 @@ class UpstreamTarget {
     required this.stopIndex,
     required this.reachedBound,
     this.pinnedAtPrevious = false,
+    this.placed = true,
   });
 
   /// The stop the bus is heading for, counted from the origin.
@@ -110,6 +120,17 @@ class UpstreamTarget {
   /// rather than at [stopIndex]. The answer stays on the stop that bus calls at
   /// next, because a stop the bus is standing on cannot be its next one.
   final bool pinnedAtPrevious;
+
+  /// Whether the walk read the stop above the expanded one at all.
+  ///
+  /// The answer falls on the expanded stop when the pair above it breaks, when
+  /// the column puts the bus nearer this stop, and when the stop above holds it
+  /// — all of them the bus. It falls there too when the stop above answered
+  /// with nothing at all, which is not the bus: the walk ends on the lowest stop
+  /// it confirmed, and with nothing confirmed that is the stop being looked at.
+  /// 690 towards 康盛花園 read `準備揚手啦` at every stop from 柯士甸道 down for
+  /// that reason.
+  final bool placed;
 }
 
 /// Whether the distance column puts the bus nearer the expanded stop than the
@@ -247,8 +268,26 @@ DistanceLadder? distanceLadder({
 
   /// Whether the route serves a stop at all, see [resolveUpstreamTarget].
   bool Function(int index)? servedAt,
+
+  /// The departure the column describes: the bus the walk follows, as its own
+  /// clock reaches the expanded stop.
+  ///
+  /// The column is read for one bus, and the row the list opens with is not
+  /// always that bus. 690 towards 康盛花園 at 22:57 showed a Citybus departure
+  /// three minutes out and, behind it, a KMB trip 24 minutes out whose rows are
+  /// the only ones carrying distances; reading the column from the KMB row built
+  /// a ladder whose lowest stop was 11, and the answer was pinned there for every
+  /// stop above a Citybus bus that was already at 20.
+  ///
+  /// The two answers round differently, so a row within [imminentRowTolerance] of
+  /// the departure counts as that departure's own: open data carries seconds and
+  /// the proprietary answer the minute, and one bus cannot be read twice.
+  DateTime? from,
 }) {
-  final ColumnRow? first = rowForTime(rowsAt(expandedIndex), null);
+  final ColumnRow? first = rowForTime(
+    rowsAt(expandedIndex),
+    from?.add(imminentRowTolerance),
+  );
   if (first == null) return null;
   ColumnRow rung = first;
   double bottomDistance = first.distanceKm!;
@@ -280,6 +319,39 @@ DistanceLadder? distanceLadder({
   }
   if (bottom == expandedIndex) return null;
   return DistanceLadder(headingFor: bottom, standing: bottomDistance == 0);
+}
+
+/// The arrival at a stop above that belongs to the bus reaching [rung].
+///
+/// Going towards the origin a bus arrives earlier than at the stop below, and
+/// every bus ahead of it arrives earlier still, so the bus being followed is the
+/// last row at the stop above that is not after [rung]. A stop with nothing that
+/// early is a stop that bus does not reach — the feed has already cleared its row
+/// because the bus passed.
+///
+/// This is what identifies the bus, rather than comparing how far each of a
+/// stop's two rows moved: a live bus keeps its own pace, and 690 towards 康盛花園
+/// at 22:26 ran 1 to 3 minutes a stop where the timetable behind it ran 2 to 4,
+/// which the pair rule read as two different buses at every stop and answered
+/// "the bus is coming here" for the whole route.
+///
+/// [tolerance] decides whether a stop may read the same clock as the one below: a
+/// feed that rounds to the minute can only be read loosely, or two stops in the
+/// same minute split one bus in two.
+DateTime? latestArrivalBefore(
+  List<DateTime> arrivals,
+  DateTime rung, {
+  Duration tolerance = Duration.zero,
+}) {
+  final bool sameClockCounts = tolerance >= const Duration(minutes: 1);
+  final DateTime limit = rung.add(tolerance);
+  DateTime? best;
+  for (final DateTime arrival in arrivals) {
+    if (arrival.isAfter(limit)) continue;
+    if (!sameClockCounts && !arrival.isBefore(rung)) continue;
+    if (best == null || arrival.isAfter(best)) best = arrival;
+  }
+  return best;
 }
 
 /// The row at a stop that belongs to the bus whose rung above sits at [rungTime].
@@ -351,6 +423,30 @@ UpstreamTarget resolveUpstreamTarget({
   /// The ladder the distance column shows above the expanded stop, see
   /// [distanceLadder], or null when it shows none.
   DistanceLadder? ladder,
+
+  /// Every arrival at a stop, in arrival order, or null when the caller cannot
+  /// say. With this the walk follows one bus by its own clock instead of asking
+  /// whether two stops' rows moved by the same amount.
+  List<DateTime> Function(int index)? arrivalsAt,
+
+  /// The arrival at the expanded stop that the walk follows: the one the list
+  /// opens with, which is the earliest still to come.
+  DateTime? anchor,
+
+  /// The clock the arrivals are judged against, so a stop the bus has already
+  /// left is not the stop it is heading for.
+  DateTime? now,
+
+  /// How far two clocks at neighbouring stops may disagree and still be one bus.
+  ///
+  /// This is the granularity of the answer the clocks came from, not the pair
+  /// rule's ten seconds: a feed that answers `HH:mm` rounds each stop on its own
+  /// and a bus can only be read a minute apart from itself, so a walk reading
+  /// such a feed passes a minute. 690 towards 康盛花園 at 22:53 read `23:00` for
+  /// the Citybus bus at 景林邨景榕樓 and `22:59` for the same bus a stop above,
+  /// which the ten second rule refused — the walk then jumped onto another bus
+  /// twelve kilometres back and named 杜老誌道.
+  Duration? clockTolerance,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -378,6 +474,10 @@ UpstreamTarget resolveUpstreamTarget({
   bool columnKeepsThePair(int above) =>
       ladderStart >= 0 && above >= ladderStart;
 
+  /// Set when the walk stopped on the expanded stop because the stop above it
+  /// could not be read, rather than because the bus is on the leg above it.
+  bool placedNothing = false;
+
   int resolve() {
     // The expanded stop is the furthest stop the bus can be heading for. Each
     // confirmed pair moves the answer one stop towards the origin. The walk
@@ -386,14 +486,53 @@ UpstreamTarget resolveUpstreamTarget({
     int below = expandedIndex;
     // Stop 0 is the origin, so the walk never reaches past it.
     final int lowest = math.max(reachedBound, 0);
+    DateTime? followed = anchor;
     for (int i = expandedIndex - 1; i >= lowest; i--) {
       // A stop the route does not serve is no link in the chain: the pair is
       // compared with the last stop it does serve.
       if (servedAt != null && !servedAt(i)) continue;
+      final List<DateTime>? arrivals = arrivalsAt?.call(i);
+      final DateTime? rung = followed;
+      if (arrivals != null && arrivals.isNotEmpty && rung != null) {
+        // The walk knows which bus it is following, so it asks that bus's own
+        // clock at the stop above. Nothing that early means the bus does not
+        // reach that far; an arrival it has already passed means the bus left
+        // that stop, and the stop below it is where it calls next.
+        final DateTime? above = latestArrivalBefore(
+          arrivals,
+          rung,
+          tolerance: clockTolerance ?? tolerance,
+        );
+        if (above == null) return next;
+        // The bus's own clock at the stop above has passed while the stop below
+        // is only just behind it, so the bus has left the stop above: the stop
+        // below it is the one it calls at next. The allowance is the same one the
+        // list uses for a row the feed leaves behind the clock, so a bus a few
+        // seconds late is still the bus coming to that stop, and a walk holding
+        // rows hours old — a stopped feed, a test fixture — is not judged against
+        // the wall clock at all. KMB 290A towards 彩明 at 23:12 read 23:11:47 a
+        // stop above and 23:09:58 above that, and the walk took the second one
+        // too: the answer came back one stop further from the bus.
+        final DateTime? cutoff = now?.subtract(imminentRowTolerance);
+        if (cutoff != null &&
+            !rung.isBefore(cutoff) &&
+            above.isBefore(cutoff)) {
+          return next;
+        }
+        next = i;
+        below = i;
+        followed = above;
+        continue;
+      }
       final StopEtaRows? rows = rowsAt(i);
       // Nothing is known about the stop above, so the walk ends at the lowest
-      // stop it has confirmed.
-      if (rows == null || rows.isEmpty) return next;
+      // stop it has confirmed. With none confirmed that is the expanded stop,
+      // and reading that as "the bus is coming here" is what waved at a whole
+      // route, so the answer says it placed nothing.
+      if (rows == null || rows.isEmpty) {
+        if (next == expandedIndex) placedNothing = true;
+        return next;
+      }
       final StopEtaRows? belowRows = rowsAt(below);
       if (belowRows == null) return next;
       // Different buses: the next stop is the stop just below the break.
@@ -435,6 +574,9 @@ UpstreamTarget resolveUpstreamTarget({
   return UpstreamTarget(
     stopIndex: math.min(math.max(next, floor), columnAnswer),
     reachedBound: reachedBound,
+    // Anything the walk confirmed, or anything the column moved the answer past,
+    // places the bus.
+    placed: !placedNothing || next != expandedIndex,
   );
 }
 
