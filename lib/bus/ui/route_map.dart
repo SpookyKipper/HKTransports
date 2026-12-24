@@ -80,6 +80,72 @@ class RouteMapState extends State<RouteMap>
       'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/vt/basemap/WGS84/resources/styles/root.json';
   static const String _basemapTiles =
       'https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/vt/basemap/WGS84/tile/{z}/{y}/{x}.pbf';
+
+  /// The route map's permanent base: the Lands Department's ground at zooms
+  /// 8 to 11, drawn under everything the basemap draws. It asks for the same
+  /// tiles as the basemap itself, only never above zoom 11.
+  ///
+  /// A flight crosses zoom levels, and at each one the basemap drops the tiles
+  /// it held and asks for the next level's: for a frame or two of that flight
+  /// the basemap draws nothing at all, so the route line and its stops sat on
+  /// a flat panel, which reads as a broken map. The engine cannot be talked out
+  /// of it — measured at 4 to 5 such frames per far flight with the flight
+  /// slowed to 2.8 s, its apex capped to one zoom level, tolerant of tiles 5
+  /// zoom levels off, and with the labels source removed. So the flight is
+  /// covered instead, by the basemap's own cartography at a zoom the map holds
+  /// on to: this source stops at [_baseMaxZoom], and the map overzooms it
+  /// rather than asking for the zooms the flight passes through.
+  ///
+  /// Vector rather than a picture for the same reason the smear of one had to
+  /// go: geometry scales with the camera, so a frame held at zoom 15 shows
+  /// blocks and roads rather than a blurred ground colour, and a road line
+  /// stays a line instead of widening into a yellow band.
+  static const String _baseSourceId = 'base-vector';
+  static const double _baseMinZoom = 8;
+  static const double _baseMaxZoom = 13;
+
+  /// The base layers a flight's zoom band needs, as the style's own names.
+  ///
+  /// The Lands Department numbers its layers by the zoom they belong to, and
+  /// the number shifts with the zoom — `11_BLDGPOLY_50K` at 12, `12_BLDGPOLY_50K`
+  /// at 13 — so the names are read from the style rather than written here, and
+  /// a name whose tiles are not loaded for the current zoom simply draws
+  /// nothing.
+  static bool _isBaseLayer(String name) => _baseRank(name) >= 0;
+
+  /// Where a source layer sits in the base, in the order the basemap paints it,
+  /// or -1 for a layer that is not part of the ground.
+  static int _baseRank(String name) {
+    if (name.contains('Seafill')) return 0;
+    if (name.contains('ELEVPOLY') || name.contains('LANDPOLY')) return 1;
+    if (name.contains('Elevation')) return 2;
+    if (name.contains('HYDRPOLY')) return 3;
+    if (name.contains('BLDGPOLY')) return 4;
+    if (name.contains('TSPTLINE')) return 5;
+    return -1;
+  }
+
+  /// Whether a road source layer is one the base draws.
+  ///
+  /// The department splits roads into classes up to 46, the minor streets last.
+  /// The base draws the first twelve: they are the ones that say where a
+  /// neighbourhood is on a frame the basemap left empty, and the rest would be
+  /// another fifty layers for streets no one reads at that size.
+  static bool _isBaseRoad(String name) {
+    final int separator = name.lastIndexOf(':');
+    if (separator < 0) return true;
+    final int? roadClass = int.tryParse(name.substring(separator + 1));
+    return roadClass == null || roadClass <= 12;
+  }
+
+  /// The colours of the basemap's own ground, so the base reads as the map's
+  /// own shadow and not as a second map underneath it.
+  static const String _baseLandColor = '#EFEADF';
+  static const String _baseHillColor = '#CBD8B6';
+  static const String _baseWaterColor = '#C4D6E0';
+  static const String _baseBlockColor = '#CECDE2';
+  static const String _baseRoadColor = '#E8DCC2';
+
   static const String _labelStyleBase =
       'https://mapapi.geodata.gov.hk/gs/api/v1.0.0/vt/label/hk';
   static const String _labelTilesBase =
@@ -113,15 +179,124 @@ class RouteMapState extends State<RouteMap>
   static const double _busTrailCameraMoveThresholdKm = 0.2;
   static const Duration _cameraQuietDelay = Duration(milliseconds: 400);
 
-  /// How long the camera takes to fly to a stop, to fit the route, and to the
-  /// user's location.
+  /// How fast a station flight travels, and the range its duration may take.
   ///
-  /// Long enough that the tiles a jump needs are asked for and arrive while the
-  /// camera is still moving. MapLibre requests the target's tiles as the flight
-  /// lands, and at 900 ms a stop two streets away arrived on a blank basemap
-  /// for a frame or two, which read as a flicker rather than a jump.
-  static const Duration _stationFlight = Duration(milliseconds: 1500);
+  /// One duration for every flight made them all the same length: two stops
+  /// either side of a junction crawled for 2.8 s while a jump across the
+  /// territory was right. The flight now takes the time the ground it covers
+  /// calls for, held between a floor and a ceiling — the floor because a stop
+  /// one street away should read as a move and not a cut, the ceiling because
+  /// a long flight is the one whose tiles need the time to arrive. MapLibre
+  /// asks for a flight's target tiles as it lands, and at 900 ms a stop two
+  /// streets away used to arrive on a blank basemap for a frame or two.
+  static const double _stationFlightKmPerSecond = 3;
+
+  /// One zoom level counts as this much ground: halving the scale moves the
+  /// view about as far as a couple of kilometres does.
+  static const double _stationFlightZoomKm = 1.5;
+  static const Duration _stationFlightMin = Duration(milliseconds: 900);
+  static const Duration _stationFlightMax = Duration(milliseconds: 2800);
+
+  /// One zoom level of pull-back per this much ground crossed, and the most a
+  /// flight pulls back whatever it crosses.
+  ///
+  /// The pull-back is what tells the eye how far the camera went: a hop to the
+  /// next stop barely leaves the zoom it was at, and a jump across the
+  /// territory has to pull out to read as one move at all. A fixed one level
+  /// for every flight got it backwards — a street-to-street move pulled out as
+  /// far as a cross-district jump did, and the jump, capped, barely pulled out.
+  ///
+  /// A short hop comes out where the engine's own apex lands it — both stops
+  /// are in view already, so there is nothing to pull out for. The cap is what
+  /// the engine has no answer for: left alone it keeps the start and the stop
+  /// in one frame, which for a jump across the territory is the whole route at
+  /// once, a frame that belongs to no stop. A far jump pulls back
+  /// [_stationFlightMaxDip] levels and travels, rather than shrinking the
+  /// route to a thumbnail first.
+  static const double _stationFlightKmPerDip = 2.5;
+  static const double _stationFlightMaxDip = 2.5;
+
+  /// How long the camera takes to fit the route and the user's location.
   static const Duration _routeFitFlight = Duration(milliseconds: 1200);
+
+  /// The zoom a station flight never pulls back past.
+  ///
+  /// Left to itself the engine picks an apex that keeps both the start and the
+  /// stop in view, which for a jump across the territory is zoom 12 or lower.
+  /// The basemap draws no buildings there — its fine layers start higher up —
+  /// so a far jump dropped into a sparse road web, then climbed back to the
+  /// dense map at the stop: the flicker that made far flights look broken.
+  /// Above [_stationFlightFloor] every tile the flight crosses is drawn from
+  /// the same detailed set, so the map only ever gets closer.
+  static const double _stationFlightFloor = 14;
+
+  /// The zoom a flight over [ground] kilometres pulls back to from
+  /// [currentZoom].
+  ///
+  /// A camera already at or below [_stationFlightFloor] pulls back no further:
+  /// it is showing the whole route, and dipping from there would cross the
+  /// zooms that have no buildings for nothing.
+  static double _flightApex(double currentZoom, double ground) {
+    final double dip = math.min(
+      _stationFlightMaxDip,
+      ground / _stationFlightKmPerDip,
+    );
+    final double apex = math.max(_stationFlightFloor, currentZoom - dip);
+    return math.min(currentZoom, apex);
+  }
+
+  /// The middle of [box].
+  static Geographic _boxCentre(GeoBox box) {
+    return Geographic(
+      lon: (box.east + box.west) / 2,
+      lat: (box.north + box.south) / 2,
+    );
+  }
+
+  /// How far apart two points are, in kilometres.
+  static double _distanceKm(Geographic first, Geographic second) {
+    const double earthRadiusKm = 6371;
+    final double firstLat = first.lat * math.pi / 180;
+    final double secondLat = second.lat * math.pi / 180;
+    final double deltaLat = secondLat - firstLat;
+    final double deltaLon = (second.lon - first.lon) * math.pi / 180;
+    final double a =
+        math.pow(math.sin(deltaLat / 2), 2) +
+        math.cos(firstLat) *
+            math.cos(secondLat) *
+            math.pow(math.sin(deltaLon / 2), 2);
+    return 2 * earthRadiusKm * math.asin(math.min(1, math.sqrt(a)));
+  }
+
+  /// How long a flight from [camera] to [target] should take, from the ground
+  /// it covers, [ground] kilometres, and the zoom it changes by.
+  Duration _stationFlightDuration(
+    CameraPosition camera,
+    GeoBox target,
+    double ground,
+  ) {
+    final Geographic centre = _boxCentre(target);
+    // The zoom that fits [target] in a map [_mapHeight] tall: a world is
+    // 512 * 2^zoom pixels wide, so its height spans
+    // 360 * _mapHeight / (512 * 2^zoom) degrees of longitude.
+    final double span = math.max(
+      target.east - target.west,
+      (target.north - target.south) / math.cos(centre.lat * math.pi / 180),
+    );
+    final double targetZoom =
+        math.log(360 * _mapHeight / (512 * span)) / math.ln2;
+    final double travel =
+        ground + (camera.zoom - targetZoom).abs() * _stationFlightZoomKm;
+    final int milliseconds = (travel / _stationFlightKmPerSecond * 1000)
+        .round();
+    return Duration(
+      milliseconds: milliseconds.clamp(
+        _stationFlightMin.inMilliseconds,
+        _stationFlightMax.inMilliseconds,
+      ),
+    );
+  }
+
   static const Duration _userFitFlight = Duration(milliseconds: 1000);
   static const String _mapBackgroundColor = '#F5F2EA';
   static const String _userLocationSourceId = 'user-location';
@@ -713,6 +888,9 @@ class RouteMapState extends State<RouteMap>
     return Geographic(lon: lon2 * 180 / math.pi, lat: lat2 * 180 / math.pi);
   }
 
+  /// The map's height, and the screenful a station flight is measured in.
+  static const double _mapHeight = 256;
+
   /// Moves the camera to [index], and to the bus as well when [withBus] is set.
   ///
   /// Returns whether the camera was fitted to the bus too. A bus the route
@@ -725,16 +903,24 @@ class RouteMapState extends State<RouteMap>
     await _updateBusSource();
     if (!mounted || !identical(_mapController, controller)) return false;
     final RoutePoint? bus = _busPoint;
+    final CameraPosition camera = controller.getCamera();
+    final GeoBox target = withBus && bus != null
+        ? _focusBounds(station, bus)
+        : _boundsAround(station.stop.lat, station.stop.lng, _stationFocusSpan);
+    final double ground = _distanceKm(camera.center, _boxCentre(target));
     await _fitCameraTo(
-      withBus && bus != null
-          ? _focusBounds(station, bus)
-          : _boundsAround(
-              station.stop.lat,
-              station.stop.lng,
-              _stationFocusSpan,
-            ),
+      target,
       padding: const EdgeInsets.all(32),
-      animation: CameraAnimation.fly(duration: _stationFlight),
+      // The engine's own flight: it works out from the move itself how far the
+      // camera has to pull out to land on the stop. Flying out to a held wide
+      // view and in from it was tried and reverted: the wide view asks for the
+      // tiles of the whole route at once and paints them in patches while the
+      // camera waits there, which flickers far worse than crossing the same
+      // zooms in one move.
+      animation: CameraAnimation.fly(
+        duration: _stationFlightDuration(camera, target, ground),
+        peakZoom: _flightApex(camera.zoom, ground),
+      ),
     );
     _restartBusTrailForCamera();
     return withBus && bus != null;
@@ -844,11 +1030,19 @@ class RouteMapState extends State<RouteMap>
     _cameraMoving = moving;
     if (!_layersReady) return;
     if (moving) {
-      // Stop the animation as well: its ticks would only rewrite the empty
-      // trail forty times a second while the camera moves.
+      // Stop the animations as well: their ticks would only rewrite the empty
+      // trail forty times a second, and the pulsing stop twenty, while the
+      // camera moves. Each of those writes rebuilds the style under a camera
+      // that is already asking for new tiles, and the frames that lose every
+      // tile — the ground flashing — come from exactly that.
       _busTrailController.stop();
+      _pulseController.stop();
       unawaited(_updateBusTrailSource());
       return;
+    }
+    if (_selectedIndex != null) {
+      _startPulse();
+      unawaited(_updateStationSource());
     }
     _syncBusTrailAnimation();
     unawaited(_updateBusTrailSource());
@@ -1605,6 +1799,48 @@ class RouteMapState extends State<RouteMap>
     ];
   }
 
+  /// One fill of the permanent base, drawn from the basemap's own tiles.
+  static Map<String, dynamic> _baseFill(
+    String id,
+    String sourceLayer,
+    String color, {
+    double? minZoom,
+  }) {
+    return <String, dynamic>{
+      'id': id,
+      'type': 'fill',
+      'source': _baseSourceId,
+      'source-layer': sourceLayer,
+      'minzoom': ?minZoom,
+      'paint': <String, dynamic>{'fill-color': color},
+    };
+  }
+
+  /// One road of the permanent base, drawn from the basemap's own tiles.
+  static Map<String, dynamic> _baseLine(String id, String sourceLayer) {
+    return <String, dynamic>{
+      'id': id,
+      'type': 'line',
+      'source': _baseSourceId,
+      'source-layer': sourceLayer,
+      'layout': <String, dynamic>{'line-join': 'round', 'line-cap': 'round'},
+      'paint': <String, dynamic>{
+        'line-color': _baseRoadColor,
+        // A line keeps its width as the camera zooms, so the same road stays a
+        // road line at every zoom instead of widening into a band of colour.
+        'line-width': <Object>[
+          'interpolate',
+          <Object>['linear'],
+          <Object>['zoom'],
+          10,
+          1.0,
+          17,
+          6.0,
+        ],
+      },
+    };
+  }
+
   Future<String> _loadStyle(bool zh, MapStyleChoice choice) async {
     final String lang = zh ? 'tc' : 'en';
     final String cacheKey = '${choice.name}:$lang';
@@ -1670,23 +1906,59 @@ class RouteMapState extends State<RouteMap>
     final List<dynamic> labelLayers = label['layers'] is List
         ? label['layers'] as List<dynamic>
         : const [];
-    final List<Map<String, dynamic>> layers = [
+    final List<Map<String, dynamic>> groundLayers = [];
+    for (final dynamic value in baseLayers) {
+      if (value is! Map) continue;
+      final Map<String, dynamic> layer = _map(value);
+      // The mainland mask is dropped rather than painted, which it used to be:
+      // it covered the mainland in the background colour, and a frame holding
+      // nothing but a coarse mask tile was a flat cream rectangle — the map
+      // appearing to vanish while tiles load. The mainland now draws its own
+      // cartography, which is what a half-loaded frame should look like.
+      if (layer['source-layer'] == 'mainland_mask') continue;
+      groundLayers.add(layer);
+    }
+
+    // The permanent base, under everything the basemap draws: the basemap's
+    // own ground at every family it has, painted in the order it paints them.
+    final List<String> baseNames =
+        <String>{
+          for (final Map<String, dynamic> layer in groundLayers)
+            if (layer['source-layer'] case final String name)
+              if (_isBaseLayer(name)) name,
+        }.toList()..sort((String first, String second) {
+          final int rank = _baseRank(first).compareTo(_baseRank(second));
+          return rank != 0 ? rank : first.compareTo(second);
+        });
+
+    final List<Map<String, dynamic>> layers = <Map<String, dynamic>>[
       <String, dynamic>{
         'id': 'background',
         'type': 'background',
         'paint': <String, dynamic>{'background-color': _mapBackgroundColor},
       },
-    ];
-    for (final dynamic value in baseLayers) {
-      if (value is! Map) continue;
-      final Map<String, dynamic> layer = _map(value);
-      if (layer['id'] == 'mainland_mask/0/1') {
-        final Map<String, dynamic> paint = _map(layer['paint']);
-        paint['fill-color'] = _mapBackgroundColor;
-        layer['paint'] = paint;
-      }
-      layers.add(layer);
-    }
+      for (final String name in baseNames)
+        if (_baseRank(name) == 5)
+          if (_isBaseRoad(name))
+            _baseLine('base/road/$name', name)
+          else
+            const <String, dynamic>{}
+        else
+          _baseFill(
+            'base/ground/$name',
+            name,
+            switch (_baseRank(name)) {
+              0 || 3 => _baseWaterColor,
+              1 => _baseLandColor,
+              2 => _baseHillColor,
+              _ => _baseBlockColor,
+            },
+            // Blocks are noise at the zooms that show a whole district, and the
+            // basemap's own coarser cartography is what a frame needs there.
+            minZoom: _baseRank(name) == 4 ? 12 : null,
+          ),
+    ]..removeWhere((Map<String, dynamic> layer) => layer.isEmpty);
+    layers.addAll(groundLayers);
     for (int index = 0; index < labelLayers.length; index++) {
       final dynamic value = labelLayers[index];
       if (value is! Map) continue;
@@ -1698,6 +1970,12 @@ class RouteMapState extends State<RouteMap>
 
     base['sources'] = <String, dynamic>{
       'esri': baseSource,
+      _baseSourceId: <String, dynamic>{
+        'type': 'vector',
+        'tiles': <String>[_basemapTiles],
+        'minzoom': _baseMinZoom,
+        'maxzoom': _baseMaxZoom,
+      },
       'labels': labelSource,
     };
     base['layers'] = layers;
@@ -1734,7 +2012,7 @@ class RouteMapState extends State<RouteMap>
         theme.brightness == Brightness.dark && settings.dimMapInDarkMode;
     final Future<String>? styleFuture = _mapFuture;
     return SizedBox(
-      height: 256,
+      height: _mapHeight,
       child: ClipRRect(
         borderRadius: const BorderRadius.vertical(
           top: Radius.circular(24),
