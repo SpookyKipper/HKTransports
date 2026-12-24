@@ -8,14 +8,22 @@ import 'package:http/http.dart' as http;
 class ProprietaryNotice {
   const ProprietaryNotice({
     required this.title,
-    this.direction,
+    this.special = false,
     this.date,
     this.detail,
     this.url,
   });
 
   final String title;
-  final String? direction;
+
+  /// Whether this is a Citybus route service condition.
+  ///
+  /// The page answers one notice for the route, carrying the arrangements for
+  /// both directions when both are affected (796P on Christmas Eve read the last
+  /// departure from each end), so it is read as one notice with one text and
+  /// never split by direction.
+  final bool special;
+
   final String? date;
   final String? detail;
   final Uri? url;
@@ -87,8 +95,8 @@ class ProprietaryNoticeService {
     return <ProprietaryNotice>[
       for (final ProprietaryNotice notice in notices)
         ProprietaryNotice(
-          title: notice.direction == null ? notice.title : label,
-          direction: notice.direction,
+          title: notice.special ? label : notice.title,
+          special: notice.special,
           date: notice.date,
           detail: notice.detail,
           url: notice.url ?? uri,
@@ -209,25 +217,20 @@ List<ProprietaryNotice> parseCitybusSpecialNoticeHtml(String source) {
     for (final dom.Element row in table.querySelectorAll('tr')) {
       url ??= _citybusLinkFromRow(row);
     }
-    for (final List<MapEntry<String, String>> block in _citybusSpecialBlocks(
-      fields,
-    )) {
-      final String route = _fieldValue(block, _isRouteLabel);
-      final String direction = _fieldValue(block, _isDirectionLabel);
-      final List<String> details = [
-        for (final MapEntry<String, String> field in block)
-          if (!_isRouteLabel(field.key) && !_isDirectionLabel(field.key))
-            '${field.key}: ${field.value}',
-      ];
-      structured.add(
-        ProprietaryNotice(
-          title: route.isEmpty ? '路線服務狀況' : route,
-          direction: direction.isEmpty ? null : direction,
-          detail: details.isEmpty ? null : details.join('\n'),
-          url: url,
-        ),
-      );
-    }
+    final String route = _fieldValue(fields, _isRouteLabel);
+    final List<String> details = [
+      for (final MapEntry<String, String> field in fields)
+        if (!_isRouteLabel(field.key) && !_isDirectionLabel(field.key))
+          '${field.key}: ${field.value}',
+    ];
+    structured.add(
+      ProprietaryNotice(
+        title: route.isEmpty ? '路線服務狀況' : route,
+        special: true,
+        detail: details.isEmpty ? null : details.join('\n'),
+        url: url,
+      ),
+    );
   }
   if (structured.isNotEmpty) return structured;
 
@@ -256,64 +259,6 @@ List<ProprietaryNotice> parseCitybusSpecialNoticeHtml(String source) {
     );
   }
   return notices;
-}
-
-/// The special notices that speak for one bound of a route.
-///
-/// Citybus answers one block per direction on a route-wide change, and a route
-/// page is one direction. 796P on Christmas Eve answered twice in one table, and
-/// the page towards 尖沙咀東 was shown the `將軍澳站` block because it came first,
-/// carrying the last departure from the other end. A block's 方向 is the
-/// terminal its trip runs to, so it is matched against the destination the page
-/// shows: `將軍澳站 Tseung Kwan O Station` matches 往將軍澳站 and not 往尖沙咀東.
-///
-/// A page whose destination matches no block keeps every notice, because
-/// dropping a real one is worse than showing both.
-List<ProprietaryNotice> citybusSpecialNoticesForBound(
-  List<ProprietaryNotice> notices,
-  Terminal destination,
-) {
-  final List<String> names = <String>[
-    destination.zh,
-    destination.en,
-  ].map(_bareName).where((String name) => name.isNotEmpty).toList();
-  if (names.isEmpty) return notices;
-  final List<ProprietaryNotice> matched = <ProprietaryNotice>[
-    for (final ProprietaryNotice notice in notices)
-      if (notice.direction == null ||
-          names.any(_bareName(notice.direction!).contains))
-        notice,
-  ];
-  return matched.isEmpty ? notices : matched;
-}
-
-/// A station name without the spacing or brackets that separate the two
-/// languages, so `尖沙咀 (東)` and `尖沙咀東 Tsim Sha Tsui East` compare equal.
-String _bareName(String text) =>
-    text.replaceAll(RegExp(r'[\s()（）]'), '').toLowerCase();
-
-/// One table's fields, split where a new route label starts.
-///
-/// A route-wide change answers once per bound, both blocks inside one table:
-/// 796P on Christmas Eve read `796P / 將軍澳站 / 由尖沙咀 (東) 開出…` and then
-/// `796P / 尖沙咀東 / 由將軍澳站開出…`. Read as one block, the app showed the first
-/// direction's label with both arrangements under it, so the page towards
-/// 尖沙咀東 was told the other bound's last departure. Each 路線 / Route label
-/// opens a block, and the block runs until the next one.
-List<List<MapEntry<String, String>>> _citybusSpecialBlocks(
-  List<MapEntry<String, String>> fields,
-) {
-  final List<List<MapEntry<String, String>>> blocks =
-      <List<MapEntry<String, String>>>[];
-  for (final MapEntry<String, String> field in fields) {
-    // A table whose first label is not a route still describes one notice, so
-    // the first field opens a block whatever it says.
-    if (blocks.isEmpty || _isRouteLabel(field.key)) {
-      blocks.add(<MapEntry<String, String>>[]);
-    }
-    blocks.last.add(field);
-  }
-  return blocks;
 }
 
 bool _isRouteLabel(String label) =>

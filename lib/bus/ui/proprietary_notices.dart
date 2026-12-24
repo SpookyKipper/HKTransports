@@ -431,18 +431,8 @@ class _AsyncNoticeSectionState extends State<_AsyncNoticeSection> {
   }
 }
 
-String _directionLabel(AppSettings settings, String direction) {
-  final String value = direction.trim();
-  if (value.isEmpty) return '';
-  if (value.startsWith('往') || value.toLowerCase().startsWith('to ')) {
-    return value;
-  }
-  return settings.isChinese ? '往$value' : 'to $value';
-}
-
 String _noticeDisplayTitle(AppSettings settings, ProprietaryNotice notice) {
-  final String direction = _directionLabel(settings, notice.direction ?? '');
-  return direction.isEmpty ? notice.title : '${notice.title} · $direction';
+  return notice.title;
 }
 
 class _NoticeCard extends StatelessWidget {
@@ -453,7 +443,7 @@ class _NoticeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppSettings settings = context.watch<AppSettings>();
-    final bool special = (notice.direction?.trim().isNotEmpty ?? false);
+    final bool special = notice.special;
     final String? detail = special ? null : notice.detail?.trim();
     final String meta = <String>[
       if (notice.date != null) notice.date!,
@@ -849,23 +839,16 @@ class _CitybusSpecialNoticeBannerState
         settings.isProprietaryEnabled(
           ProprietaryEndpoint.citybusSpecialNotices,
         );
-    final List<ProprietaryNotice>? loaded = _notices;
-    if (!enabled || loaded == null) return const SizedBox.shrink();
-    final List<ProprietaryNotice> notices = citybusSpecialNoticesForBound(
-      loaded,
-      widget.route.dest,
-    );
-    if (notices.isEmpty) return const SizedBox.shrink();
+    final List<ProprietaryNotice>? notices = _notices;
+    if (!enabled || notices == null || notices.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    final String title = notices.length == 1
-        ? settings.text('城巴特別通告', 'Citybus special notice')
-        : settings.text(
-            '城巴特別通告 (${notices.length})',
-            'Citybus special notices (${notices.length})',
-          );
+    // The notice answers for the whole route, both directions in one text, so
+    // there is nothing to name beyond the label itself.
+    final String title = settings.text('城巴特別通告', 'Citybus special notice');
     final ProprietaryNotice notice = notices.first;
-    final String direction = _directionLabel(settings, notice.direction ?? '');
     final Uri? url = notice.url;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -900,15 +883,6 @@ class _CitybusSpecialNoticeBannerState
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: colors.onSecondaryContainer,
                           fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        direction.isEmpty ? notice.title : direction,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSecondaryContainer,
                         ),
                       ),
                     ],

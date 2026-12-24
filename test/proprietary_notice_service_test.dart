@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/notice/proprietary_notice_service.dart';
 
 void main() {
@@ -121,7 +120,7 @@ void main() {
 
     expect(notices, hasLength(1));
     expect(notices.single.title, 'E11B');
-    expect(notices.single.direction, '天后站 Tin Hau Station');
+    expect(notices.single.special, isTrue);
     expect(notices.single.detail, contains('服務安排 Service Arrangement:'));
     expect(notices.single.detail, contains('停用巴士站 Suspended Bus Stop:'));
     expect(notices.single.detail, contains('臨時巴士站 Temporary Bus Stop:'));
@@ -130,9 +129,9 @@ void main() {
     expect(notices.single.detail, isNot(contains('方向 Direction:')));
   });
 
-  test('parses one notice per direction from one table', () {
-    // Live 796P on Christmas Eve: one table, two 路線 blocks, one per bound,
-    // each carrying the last departure from its own end.
+  test('one notice carries both directions', () {
+    // Live 796P on Christmas Eve: one notice for the route, two 路線 blocks in
+    // one table, each carrying the last departure from its own end.
     const String html = '''
 <div id="specialnotelist">
   <table>
@@ -154,52 +153,11 @@ void main() {
 
     final List<ProprietaryNotice> notices = parseCitybusSpecialNoticeHtml(html);
 
-    expect(notices, hasLength(2));
-    expect(notices.first.direction, '將軍澳站 Tseung Kwan O Station');
-    expect(notices.first.detail, contains('17:30'));
-    expect(notices.first.detail, isNot(contains('16:10')));
-    expect(notices.last.direction, '尖沙咀東 Tsim Sha Tsui East');
-    expect(notices.last.detail, contains('16:10'));
-  });
-
-  test('a direction gets the notice for its own bound', () {
-    const Terminal toTseungKwanO = Terminal(
-      en: 'Tseung Kwan O Station',
-      zh: '將軍澳站',
-    );
-    const Terminal toTsimShaTsui = Terminal(
-      en: 'Tsim Sha Tsui (East)',
-      zh: '尖沙咀(東)',
-    );
-    final List<ProprietaryNotice> notices = <ProprietaryNotice>[
-      const ProprietaryNotice(
-        title: '796P',
-        direction: '將軍澳站 Tseung Kwan O Station',
-        detail: '由 尖沙咀 (東) 開出之尾班車提早至 17:30 開出',
-      ),
-      const ProprietaryNotice(
-        title: '796P',
-        direction: '尖沙咀東 Tsim Sha Tsui East',
-        detail: '由 將軍澳站 開出之尾班車提早至 16:10 開出',
-      ),
-    ];
-
-    expect(
-      citybusSpecialNoticesForBound(notices, toTsimShaTsui).single.detail,
-      contains('16:10'),
-    );
-    expect(
-      citybusSpecialNoticesForBound(notices, toTseungKwanO).single.detail,
-      contains('17:30'),
-    );
-    // A page whose destination names neither block keeps both.
-    expect(
-      citybusSpecialNoticesForBound(
-        notices,
-        const Terminal(en: 'Central', zh: '中環'),
-      ),
-      hasLength(2),
-    );
+    expect(notices, hasLength(1));
+    expect(notices.single.title, '796P');
+    expect(notices.single.special, isTrue);
+    expect(notices.single.detail, contains('17:30'));
+    expect(notices.single.detail, contains('16:10'));
   });
 
   test('returns no notices for the Citybus empty state', () {
