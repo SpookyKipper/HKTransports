@@ -1,5 +1,11 @@
 # AGENTS
 
+## Following the request
+
+- Do what the request says, exactly. Never widen it, narrow it, or replace it with a rule you think is better: a rule that names one operator, one page, one field or one case applies there and nowhere else.
+- Ask before building on a gap. If the request is unclear, two requests conflict, or the live data or the screen does not match what I describe, stop and ask which reading is right — do not pick one and implement it.
+- Check the case I named. When I point at a route, a stop or a screen, verify that exact one before saying it works.
+
 ## Building
 
 Build release APKs with the repository script:
