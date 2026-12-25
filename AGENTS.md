@@ -81,6 +81,11 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 - With the toggle off, the expanded stop's own row and distance are the only inputs.
 - MTR never scans upstream.
 
+### Refresh cycles
+
+- The countdown promises that everything on screen was read for the cycle it belongs to. No fetched answer may be reused past it: `cycleCacheTtl` (one cycle less a second, so the next tick never reuses an answer its own request stored after it) is the one rule for every memory — KMB route ETAs, the Citybus popup, the MTR Bus schedule — and the route page drops the KMB and Citybus answers outright when a cycle starts.
+- The Citybus popup memory was a flat 90 seconds, so at the default 30 second interval two cycles out of three redrew the same rows behind a countdown that had run out. It still exists, because one scan reads a stop for both the banner and the marker; it just no longer outlives the cycle.
+
 ### Toggles
 
 - Upstream scanning and the proprietary endpoints are independent.

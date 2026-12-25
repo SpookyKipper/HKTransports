@@ -559,19 +559,31 @@ at 將軍澳廣場 with a bus six minutes out resolved to the viewed stop, the n
 was thrown away, and nothing was drawn above the rows. Suppressing it again on
 an arrival took the banner off a stop whose bus was standing there.
 
-## The reload press
+## The reload press and the cycle
 
-The refresh cycle and the reload button both re-read the expanded stop, but only
-the press is allowed to read nothing from before it: `_fetch` takes
-`manualReload`, which drops the Citybus popup memory and this page's own stop
-memory, and it hands the same `useUpstreamCache: false` to `_resolveMapBusTarget`
-so the marker's walk cannot be placed from rows fetched before the press. The
-cycle keeps both memories, because re-reading nine upstream stops every thirty
-seconds is what the popup memory exists to prevent.
+The refresh cycle and the reload button both re-read the expanded stop, and both
+read nothing from before them: `_fetch` drops the KMB route answer and the
+Citybus popup memory whenever it is asked for a cycle's rows, and hands the same
+`useUpstreamCache: false` to `_resolveMapBusTarget` so the marker's walk cannot be
+placed from rows fetched before it. A press also clears this page's own memory of
+a stop.
+
+The popup memory used to outlive the cycle, on a flat ninety seconds: at the
+default thirty second interval two cycles out of three redrew the same rows, so
+the countdown ran out and the list did not move. Every memory now follows
+`cycleCacheTtl`, one cycle less a second — the tick lands a request's latency
+after the answer was stored, so an answer kept for a whole interval is still
+inside it when the next tick asks. That memory is still what keeps the banner and
+the marker from reading one stop twice, because a scan reads a stop within a
+second or two of itself.
 
 The banner follows the same fetch: `_scanUpstreamEta` runs after the rows are in
-hand, so a press recalculates the answer from the route-wide KMB response and
-the Citybus popup as they stand now.
+hand, so a press or a cycle recalculates the answer from the route-wide KMB
+response and the Citybus popup as they stand now.
+
+Answers with no memory are always this cycle's: Citybus and KMB open data, NLB,
+GMB, MTR and the ferries keep nothing between reads. The MTR Bus schedule is the
+one client with a memory of its own, and it is handed the same cycle length.
 
 ## Stale first row
 

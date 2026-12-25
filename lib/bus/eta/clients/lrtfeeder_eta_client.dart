@@ -17,6 +17,14 @@ class LrtFeederEtaClient implements EtaClient {
     required BusCompany company,
     required int seq,
     required String language,
+
+    /// How long the schedule this client read may be reused, in the caller's
+    /// own refresh cycle terms.
+    ///
+    /// One MTR Bus request answers the whole route, so the answer is kept for
+    /// the page's own refresh cycle and no longer: a schedule kept past the
+    /// cycle redraws the same arrival behind a countdown that has run out.
+    Duration cacheTtl = const Duration(seconds: 30),
   }) async {
     final String? stopId = route.stopIdAt(company, seq);
     if (stopId == null || stopId.isEmpty) return const [];
@@ -24,8 +32,7 @@ class LrtFeederEtaClient implements EtaClient {
     final _ScheduleCache? cached = _cache[route.route];
     final DateTime now = DateTime.now();
     Map<String, dynamic>? decoded;
-    if (cached != null &&
-        now.difference(cached.fetchedAt) < const Duration(seconds: 30)) {
+    if (cached != null && now.difference(cached.fetchedAt) < cacheTtl) {
       decoded = cached.data;
     } else {
       final http.Response response = await _client

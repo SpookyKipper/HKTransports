@@ -18,6 +18,25 @@ import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/state/app_settings.dart';
 
+/// How long an answer this service fetched may be reused, given the interval
+/// the page refreshes at.
+///
+/// One cycle, less a second. A page's countdown promises that everything on it
+/// was read for the cycle the countdown belongs to, so no memory may outlive
+/// one: a row kept from the cycle before makes the countdown run out with
+/// nothing changing on screen. The Citybus proprietary popup was kept for a
+/// flat 90 seconds, which is three cycles at the default interval.
+///
+/// A second is taken off because the tick lands one request's latency after the
+/// answer was stored: an answer kept for a whole interval is still inside it at
+/// the next tick, and would be reused on every tick after that.
+///
+/// The memory still spans one scan, which is what keeps the banner and the
+/// marker from reading the same stop twice.
+Duration cycleCacheTtl(int refreshSeconds) =>
+    Duration(seconds: refreshSeconds.clamp(5, 120)) -
+    const Duration(seconds: 1);
+
 class EtaService {
   EtaService({
     String language = 'zh',
@@ -46,7 +65,9 @@ class EtaService {
   final LightRailEtaClient _lightRail = LightRailEtaClient();
   final FerryEtaClient _ferry = FerryEtaClient();
   final CitybusEtaStatusClient _ctbStatus = CitybusEtaStatusClient();
-  static const Duration _statusCacheTtl = Duration(seconds: 90);
+
+  /// The memory every cached answer gets, see [cycleCacheTtl].
+  Duration get _cacheTtl => cycleCacheTtl(_settings?.refreshSeconds ?? 30);
 
   final StreamController<EtaStatusUpdate> _statusUpdates =
       StreamController<EtaStatusUpdate>.broadcast();
@@ -192,6 +213,7 @@ class EtaService {
           company: company,
           seq: seq,
           language: _language,
+          cacheTtl: _cacheTtl,
         );
       case BusCompany.mtr:
         return _mtr.fetch(
@@ -220,11 +242,6 @@ class EtaService {
   }
 
   bool get _kmbRouteCacheEnabled => _settings?.upstreamEtaScan ?? false;
-
-  Duration get _kmbRouteEtaCacheTtl {
-    final int seconds = _settings?.refreshSeconds ?? 30;
-    return Duration(seconds: seconds.clamp(5, 120));
-  }
 
   bool get _kmbV3Enabled =>
       _settings?.isProprietaryEnabled(ProprietaryEndpoint.kmbEtaStatus) ==
@@ -294,7 +311,7 @@ class EtaService {
   Future<KmbRouteEtas?> _kmbV3RouteEtas(RouteEntry route, String key) async {
     final _CachedKmbV3RouteEtas? cached = _kmbV3RouteCache[key];
     if (cached != null) {
-      if (DateTime.now().difference(cached.fetchedAt) <= _kmbRouteEtaCacheTtl) {
+      if (DateTime.now().difference(cached.fetchedAt) <= _cacheTtl) {
         return cached.etas;
       }
       _kmbV3RouteCache.remove(key);
@@ -335,7 +352,7 @@ class EtaService {
   ) async {
     final _CachedKmbRouteEtas? cached = _kmbRouteCache[key];
     if (cached != null) {
-      if (DateTime.now().difference(cached.fetchedAt) <= _kmbRouteEtaCacheTtl) {
+      if (DateTime.now().difference(cached.fetchedAt) <= _cacheTtl) {
         return cached.bySeq;
       }
       _kmbRouteCache.remove(key);
@@ -503,7 +520,7 @@ class EtaService {
   List<CitybusEtaStatus>? _cachedStatuses(String key) {
     final _CachedCitybusStatus? cached = _statusCache[key];
     if (cached == null) return null;
-    if (DateTime.now().difference(cached.fetchedAt) > _statusCacheTtl) {
+    if (DateTime.now().difference(cached.fetchedAt) > _cacheTtl) {
       _statusCache.remove(key);
       return null;
     }

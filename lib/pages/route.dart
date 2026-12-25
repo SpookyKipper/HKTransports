@@ -89,7 +89,6 @@ class _RoutePageState extends State<_RoutePage> {
   static const double _stationGap = 3;
   static const double _stationInnerRadius = 8;
   static const double _autoFocusMaxDistanceMeters = 2000;
-  static const Duration _upstreamEtaCacheTtl = Duration(seconds: 60);
 
   late final AppSettings _settings;
   late final EtaService _etaService;
@@ -503,16 +502,15 @@ class _RoutePageState extends State<_RoutePage> {
   }) async {
     if (_loading.contains(index)) return;
     if (!useUpstreamCache) {
+      // A cycle reads nothing from before it, so the countdown running out
+      // really does redraw the list: the KMB route answer and the Citybus popup
+      // memory both go, and the banner and the marker are worked out from rows
+      // fetched after this point.
       _etaService.invalidateKmbRouteCache(widget.route);
-    }
-    // A press is the one refresh that reads nothing from before it: the Citybus
-    // popup memory and this page's own stop memory go, so the banner and the
-    // marker are both recalculated from rows fetched after the press. The
-    // refresh cycle only passes `useUpstreamCache: false` every 30 seconds, and
-    // clearing the popup there would re-read every upstream stop on every cycle
-    // instead of once per scan.
-    if (manualReload) {
       _etaService.invalidateCitybusStatuses();
+    }
+    // A press also reads nothing from this page's own memory of a stop.
+    if (manualReload) {
       _routeStopEtaCache.clear();
     }
     setState(() => _loading.add(index));
@@ -598,7 +596,11 @@ class _RoutePageState extends State<_RoutePage> {
   List<BusEta>? _cachedRouteStopEtas(int index) {
     final _CachedRouteStopEtas? cached = _routeStopEtaCache[index];
     if (cached == null) return null;
-    if (DateTime.now().difference(cached.fetchedAt) > _upstreamEtaCacheTtl) {
+    // A stop this page read is kept for the cycle it read it in and no longer:
+    // a row older than the countdown would describe a bus this cycle has not
+    // asked about.
+    if (DateTime.now().difference(cached.fetchedAt) >
+        cycleCacheTtl(_settings.refreshSeconds)) {
       _routeStopEtaCache.remove(index);
       return null;
     }
