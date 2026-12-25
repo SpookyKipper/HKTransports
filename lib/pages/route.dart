@@ -1013,9 +1013,7 @@ class _RoutePageState extends State<_RoutePage> {
     UpstreamWalk walk,
     AppSettings settings,
   ) {
-    final int stopIndex = walk.target.pinnedAtPrevious
-        ? walk.target.stopIndex - 1
-        : walk.target.stopIndex;
+    final int stopIndex = walk.target.heldAt ?? walk.target.stopIndex;
     if (stopIndex < 0) return null;
     final BusEta? row = firstRowWithTime(walk.stopRows[stopIndex]);
     if (row == null) return null;
@@ -1023,7 +1021,7 @@ class _RoutePageState extends State<_RoutePage> {
       row,
       stopIndex,
       settings,
-      forceAtStop: stopIndex == 0 || walk.target.pinnedAtPrevious,
+      forceAtStop: stopIndex == 0 || walk.target.heldAt != null,
     );
   }
 

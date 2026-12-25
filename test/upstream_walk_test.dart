@@ -162,7 +162,7 @@ void main() {
         3: rows(<DateTime?>[at(12, 7), at(12, 26)]),
       }, expanded: 3);
       expect(result!.target.stopIndex, 0);
-      expect(result.target.pinnedAtPrevious, isFalse);
+      expect(result.target.heldAt, isNull);
       expect(result.target.reachedBound, -1);
     });
 
@@ -307,9 +307,8 @@ void main() {
         1: rows(<DateTime?>[at(11, 55)]),
         2: rows(<DateTime?>[at(12, 0)]),
       };
-      // 0.05 km is shorter than the 500 m gap, which on its own holds the bus at
-      // stop 1. The stop above reads 0.9 km, so the column puts the bus nearer
-      // stop 2 and stop 2 is the stop it is heading for.
+      // 0.05 km is inside the 500 m leg from stop 1, which is where the distance
+      // itself draws the bus: the dot is not moved.
       final UpstreamWalk? nearer = walk(
         times,
         expanded: 2,
@@ -319,22 +318,22 @@ void main() {
         },
       );
       expect(nearer!.target.stopIndex, 2);
-      expect(nearer.target.pinnedAtPrevious, isFalse);
+      expect(nearer.target.heldAt, isNull);
 
-      // The same short distance, but the stop above reads shorter still, so the
-      // gap rule stands and the bus is held there. Stop 1 is where the bus is,
-      // not where it is going: the answer is stop 2, the stop it calls at next,
-      // and the pin is what keeps the dot on stop 1.
+      // More road left to stop 2 than the leg between the two stops can hold, so
+      // the bus is at or behind stop 1 and the dot is drawn on it. Stop 1 is
+      // where the bus is, not where it is going: the answer is stop 2, the stop
+      // it calls at next, and the hold is what keeps the dot on stop 1.
       final UpstreamWalk? held = walk(
         times,
         expanded: 2,
         proprietary: <int, List<BusEta>>{
-          1: measured(at(11, 55), 0.02),
-          2: measured(at(12, 0), 0.05),
+          1: measured(at(11, 55), 1.0),
+          2: measured(at(12, 0), 1.4),
         },
       );
       expect(held!.target.stopIndex, 2);
-      expect(held.target.pinnedAtPrevious, isTrue);
+      expect(held.target.heldAt, 1);
     });
 
     test('a distance from another trip proves nothing here', () {
@@ -427,7 +426,7 @@ void main() {
         previousArrived: true,
       );
       expect(result!.target.stopIndex, 2);
-      expect(result.target.pinnedAtPrevious, isTrue);
+      expect(result.target.heldAt, isNotNull);
     });
 
     test('a stop whose row says the bus is there is not the next stop', () {
@@ -466,7 +465,7 @@ void main() {
         now: at(12, 4),
       );
       expect(result!.target.stopIndex, 3);
-      expect(result.target.pinnedAtPrevious, isFalse);
+      expect(result.target.heldAt, isNull);
     });
 
     test('a row a minute out makes the expanded stop the answer', () {
@@ -568,7 +567,7 @@ void main() {
         now: at(12, 10),
       );
       expect(result!.target.stopIndex, 3);
-      expect(result.target.pinnedAtPrevious, isTrue);
+      expect(result.target.heldAt, isNotNull);
     });
 
     test('the toggle off starts no walk', () {
@@ -781,7 +780,7 @@ void main() {
       // The pairs repeat their clock, so the times alone stop at stop 2. The
       // traceback to the origin is what confirms the bus is still there.
       expect(result!.target.stopIndex, 0);
-      expect(result.target.pinnedAtPrevious, isFalse);
+      expect(result.target.heldAt, isNull);
       expect(result.stopRows.containsKey(0), isTrue);
       expect(read, contains(0));
     });
@@ -936,7 +935,7 @@ void main() {
         previousArrived: true,
       );
       expect(result!.target.stopIndex, 3);
-      expect(result.target.pinnedAtPrevious, isTrue);
+      expect(result.target.heldAt, isNotNull);
     });
 
     test('a Citybus stop that says arrived is not the next stop', () async {
@@ -955,7 +954,7 @@ void main() {
         now: at(12, 1),
       );
       expect(result!.target.stopIndex, 2);
-      expect(result.target.pinnedAtPrevious, isFalse);
+      expect(result.target.heldAt, isNull);
     });
 
     test('a failed read ends the walk rather than inventing a stop', () async {

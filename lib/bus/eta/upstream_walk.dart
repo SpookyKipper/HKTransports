@@ -322,7 +322,7 @@ UpstreamTarget _pastArrivedStops({
   return UpstreamTarget(
     stopIndex: stopIndex,
     reachedBound: target.reachedBound,
-    pinnedAtPrevious: target.pinnedAtPrevious,
+    heldAt: target.heldAt,
     placed: target.placed,
   );
 }
@@ -393,10 +393,12 @@ bool ladderReachesTheOrigin({
 ///   [ladderReachesTheOrigin]);
 /// - a shorter distance at the expanded stop than at the stop above makes this
 ///   stop the one it is heading for, because the column puts the bus nearer it;
-/// - otherwise the stop above holds the bus when it reports arrived, or when
-///   the road to the expanded stop is longer than the distance left to it, and
-///   this stop is the one that bus calls at next ([pinnedAtPrevious] then says
-///   where the bus stands).
+/// - otherwise the stop above holds the bus when it reports arrived, and this
+///   stop is the one that bus calls at next ([heldAt] then says where the bus
+///   stands);
+/// - or, when the distance left to this stop is longer than the road from the
+///   stop above, the bus is at or behind that stop and the dot is drawn there
+///   without moving the answer ([distanceOverflowsTheLeg]).
 ///
 /// [expandedStopWaits] is the expanded stop's own row saying a bus is coming;
 /// it keeps the stop above from moving the answer back.
@@ -455,18 +457,38 @@ UpstreamTarget _settleTarget({
   }
   final bool pinned = pinnedAtPreviousStop(
     previousArrived: previousArrived,
-    gapMeters: previousGapMeters,
-    expandedDistanceKm: expandedDistanceKm,
     previousDistanceKm: previousDistanceKm,
+    expandedDistanceKm: expandedDistanceKm,
     expandedStopWaits: expandedStopWaits,
   );
-  if (!pinned) return target;
-  return UpstreamTarget(
-    stopIndex: expandedIndex,
-    reachedBound: target.reachedBound,
-    pinnedAtPrevious: true,
-    placed: target.placed,
-  );
+  if (pinned) {
+    // The bus stands on the stop above, so this stop is the one it calls at next
+    // and the dot is held where the bus is.
+    return UpstreamTarget(
+      stopIndex: expandedIndex,
+      reachedBound: target.reachedBound,
+      heldAt: expandedIndex - 1,
+      placed: target.placed,
+    );
+  }
+  // More road left to this stop than the leg from the stop above can hold: the
+  // bus is at or behind that stop, so the dot is drawn on it. The answer the walk
+  // reached is what the times said and does not move, and a walk that placed the
+  // bus further back keeps the dot its distance draws.
+  if (target.stopIndex >= expandedIndex - 1 &&
+      !expandedStopWaits &&
+      distanceOverflowsTheLeg(
+        gapMeters: previousGapMeters,
+        expandedDistanceKm: expandedDistanceKm,
+      )) {
+    return UpstreamTarget(
+      stopIndex: target.stopIndex,
+      reachedBound: target.reachedBound,
+      heldAt: expandedIndex - 1,
+      placed: target.placed,
+    );
+  }
+  return target;
 }
 
 /// Walks one KMB route from its route-wide open-data response.
@@ -754,8 +776,11 @@ Future<UpstreamWalk?> walkStopByStop({
       : -1;
 
   // Every stop's distance is read the way the marker reads it, so the pin
-  // compares one row with another instead of two different rows of one stop.
-  final double? expandedDistanceKm = _stopDistanceKm(stopRows, expandedIndex);
+  // compares one row with another instead of two different rows of one stop. A
+  // walk that does not read distances has none to hold the dot with either.
+  final double? expandedDistanceKm = readDistances
+      ? _stopDistanceKm(stopRows, expandedIndex)
+      : null;
 
   final DistanceLadder? ladder = readDistances
       ? _columnLadder(stopRows, expandedIndex)

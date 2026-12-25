@@ -105,7 +105,7 @@ class UpstreamTarget {
   const UpstreamTarget({
     required this.stopIndex,
     required this.reachedBound,
-    this.pinnedAtPrevious = false,
+    this.heldAt,
     this.placed = true,
   });
 
@@ -116,10 +116,17 @@ class UpstreamTarget {
   /// or -1 when none did.
   final int reachedBound;
 
-  /// The stop above [stopIndex] holds the bus, so the marker belongs there
-  /// rather than at [stopIndex]. The answer stays on the stop that bus calls at
-  /// next, because a stop the bus is standing on cannot be its next one.
-  final bool pinnedAtPrevious;
+  /// The stop the marker is drawn on, when the distance cannot place the bus
+  /// between its stop and the one above.
+  ///
+  /// The bus reaches the expanded stop `N` from `N-1`, so a row reporting more
+  /// road than that leg puts the bus at or behind `N-1`: the dot goes on `N-1`
+  /// and is drawn at-stop rather than interpolated somewhere the walk has not
+  /// placed it. Null when the distance places the bus normally, the usual case.
+  ///
+  /// The answer is not moved: [stopIndex] is the stop the bus calls at next, and
+  /// a stop the bus is standing on cannot be its next one.
+  final int? heldAt;
 
   /// Whether the walk read the stop above the expanded one at all.
   ///
@@ -169,46 +176,55 @@ bool previousStopIsNearer({
   return expandedDistanceKm > previousDistanceKm;
 }
 
-/// Whether the stop above the expanded stop should hold the bus.
+/// Whether the stop above the expanded stop is where the bus is standing.
 ///
 /// This is a fallback for a stop whose own row cannot say the bus is coming.
 /// When that row still waits for its bus (see [expandedStopWaits]), the bus is
-/// on its way here and no distance at the stop above moves the answer back: the
-/// feed keeps a positive distance at stops already served, so the stop above
+/// on its way here and no row at the stop above moves the answer back: the feed
+/// keeps a positive distance at stops already served, so the stop above
 /// reporting arrived is usually an earlier bus, not this one. KMB 290A at
 /// 銀澳路·新寶城: the row read `16:21 · 5 分鐘 · 1.4 公里` while 將軍澳廣場, the
 /// stop above, still reported its own earlier bus arrived, and the pin named a
 /// stop this bus had already left.
 ///
-/// With nothing to say the bus is coming, the stop above holds it when that
-/// stop reports arrived, or when the distance left to the expanded stop is
-/// shorter than the road between the two stops, because the bus cannot cover
-/// that road instantly.
-///
 /// Neither applies while the expanded stop is the nearer of the two (see
 /// [expandedStopIsNearest]): the column then puts the bus closer to this stop
 /// than to the stop above, so nothing is pulled back.
-///
-/// [gapMeters] is the along-route distance from the stop above to the expanded
-/// stop, and [expandedDistanceKm] the proprietary distance to the expanded
-/// stop. A null gap leaves only the arrived check.
 bool pinnedAtPreviousStop({
   required bool previousArrived,
-  required double? gapMeters,
-  required double? expandedDistanceKm,
   required double? previousDistanceKm,
+  required double? expandedDistanceKm,
   required bool expandedStopWaits,
 }) {
   if (expandedStopWaits) return false;
-  if (previousArrived) return true;
   if (expandedStopIsNearest(
     previousDistanceKm: previousDistanceKm,
     expandedDistanceKm: expandedDistanceKm,
   )) {
     return false;
   }
+  return previousArrived;
+}
+
+/// Whether the distance the expanded stop still reports cannot be a position on
+/// the leg from the stop above.
+///
+/// The bus reaches the expanded stop `N` from `N-1`, so the road it has left to
+/// `N` is that leg. A row asking for **more** road than the leg puts the bus at
+/// or behind `N-1`, so the marker is drawn on `N-1` and marked at-stop instead
+/// of being interpolated somewhere up the route the walk has not placed it. A
+/// row asking for less is a bus inside the leg, and the distance draws it there
+/// on its own.
+///
+/// [gapMeters] is the along-route distance from the stop above to the expanded
+/// stop, and [expandedDistanceKm] the proprietary distance to the expanded stop.
+/// A missing number leaves the dot where the distance put it.
+bool distanceOverflowsTheLeg({
+  required double? gapMeters,
+  required double? expandedDistanceKm,
+}) {
   if (gapMeters == null || expandedDistanceKm == null) return false;
-  return expandedDistanceKm * 1000 < gapMeters;
+  return expandedDistanceKm * 1000 > gapMeters;
 }
 
 /// One row of the distance column: when the bus reaches a stop, and how far it

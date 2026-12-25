@@ -415,7 +415,6 @@ void main() {
       expect(
         pinnedAtPreviousStop(
           previousArrived: true,
-          gapMeters: 300,
           expandedDistanceKm: 1.0,
           previousDistanceKm: 0.05,
           expandedStopWaits: false,
@@ -424,67 +423,27 @@ void main() {
       );
     });
 
-    test('a distance shorter than the gap holds the bus above', () {
-      // g(N, N-1) is 300 m but only 50 m are left to the expanded stop, which
-      // is still further off than the stop above reads.
+    test('a stop that does not report arrived is not pinned', () {
       expect(
         pinnedAtPreviousStop(
           previousArrived: false,
-          gapMeters: 300,
-          expandedDistanceKm: 0.05,
-          previousDistanceKm: 0.02,
-          expandedStopWaits: false,
-        ),
-        isTrue,
-      );
-    });
-
-    test('a distance longer than the gap keeps the bus approaching', () {
-      expect(
-        pinnedAtPreviousStop(
-          previousArrived: false,
-          gapMeters: 300,
           expandedDistanceKm: 0.9,
           previousDistanceKm: null,
           expandedStopWaits: false,
         ),
         isFalse,
-      );
-    });
-
-    test('without a gap only the arrived flag decides', () {
-      expect(
-        pinnedAtPreviousStop(
-          previousArrived: false,
-          gapMeters: null,
-          expandedDistanceKm: 0.05,
-          previousDistanceKm: 0.9,
-          expandedStopWaits: false,
-        ),
-        isFalse,
-      );
-      expect(
-        pinnedAtPreviousStop(
-          previousArrived: true,
-          gapMeters: null,
-          expandedDistanceKm: 0.9,
-          previousDistanceKm: null,
-          expandedStopWaits: false,
-        ),
-        isTrue,
       );
     });
 
     test('a stop nearer than the one above is not pinned back', () {
-      // The column reports 0.9 km to the stop above and 0.05 km to the expanded
-      // stop, so the bus is nearer this stop even though the gap rule on its own
-      // would hold it a stop back.
+      // The column reports 5 km to the stop above and 0.05 km to the expanded
+      // stop, so the bus is nearer this stop even though the stop above reports
+      // its own bus arrived.
       expect(
         pinnedAtPreviousStop(
-          previousArrived: false,
-          gapMeters: 300,
+          previousArrived: true,
           expandedDistanceKm: 0.05,
-          previousDistanceKm: 0.9,
+          previousDistanceKm: 5.0,
           expandedStopWaits: false,
         ),
         isFalse,
@@ -498,7 +457,6 @@ void main() {
       expect(
         pinnedAtPreviousStop(
           previousArrived: true,
-          gapMeters: 300,
           expandedDistanceKm: 1.4,
           previousDistanceKm: 0.0,
           expandedStopWaits: true,
@@ -506,7 +464,40 @@ void main() {
         isFalse,
       );
     });
+  });
 
+  group('distance overflow', () {
+    test('a distance longer than the leg puts the bus at the stop above', () {
+      // g(N, N-1) is 300 m and the expanded stop still asks for 900 m, so the
+      // bus has not left the stop above and the dot is drawn there.
+      expect(
+        distanceOverflowsTheLeg(gapMeters: 300, expandedDistanceKm: 0.9),
+        isTrue,
+      );
+    });
+
+    test('a distance inside the leg leaves the dot to the distance', () {
+      // 50 m left along a 300 m leg is a bus inside that leg, which is where the
+      // distance itself draws it.
+      expect(
+        distanceOverflowsTheLeg(gapMeters: 300, expandedDistanceKm: 0.05),
+        isFalse,
+      );
+    });
+
+    test('a missing number decides nothing', () {
+      expect(
+        distanceOverflowsTheLeg(gapMeters: null, expandedDistanceKm: 0.9),
+        isFalse,
+      );
+      expect(
+        distanceOverflowsTheLeg(gapMeters: 300, expandedDistanceKm: null),
+        isFalse,
+      );
+    });
+  });
+
+  group('the nearer stop', () {
     test('only a strictly shorter distance makes the stop nearest', () {
       expect(
         expandedStopIsNearest(previousDistanceKm: 0.4, expandedDistanceKm: 0.4),

@@ -449,24 +449,31 @@ minute. That row is this stop's own bus rolling up to it, so the answer becomes
 is still short of the stop, which is why the clock alone is not the test
 (`etaWaitsForItsBus`).
 
-`pinnedAtPreviousStop` holds the bus at `N-1` when either:
+Two rules hold the bus, and they differ in what they move.
+
+`pinnedAtPreviousStop` is the answer's: when `N-1` reports arrived and nothing at
+`N` says a bus is coming, the bus stands on `N-1`, so `N` is the stop it calls at
+next. The answer is `N` and the banner reads it as `準備揚手啦`; the dot goes to
+`N-1` and is drawn marked at-stop, because a stop the bus is standing on cannot
+be its next one.
+
+`distanceOverflowsTheLeg` is the marker's alone:
 
 ```text
-N-1 reports arrived
-OR
-d(N) * 1000 < g(N, N-1)
+d(N) * 1000 > g(N, N-1)
 ```
 
-The second case is the inconsistent one: the expanded stop still reads a
-distance, but it is shorter than the road between the two stops, which the bus
-cannot cover instantly. The expanded stop's own distance is ignored in every
-other case because, again, a positive distance proves nothing.
+The bus reaches `N` from `N-1`, so the road it has left to `N` is that leg. A row
+asking for more road than the leg puts the bus at or behind `N-1`, and the dot is
+drawn on `N-1`, marked at-stop, instead of being interpolated somewhere up the
+route the walk has not placed it. A row asking for less is a bus inside the leg,
+and the distance draws it there on its own. The answer the walk reached is what
+the times said and does not move; a walk that placed the bus further back than
+`N-1` keeps its own answer and the dot the distance draws.
 
-The hold is the marker's: it says where the bus is, so the dot goes to `N-1` and
-is drawn marked at-stop. The answer is still `N`, because `N` is the stop that
-bus calls at next, and the banner reads it as `準備揚手啦`. Naming `N-1` would
-put the bus behind the stop it has already left, and for an arrival it would
-announce a stop whose own row reads `已到達`.
+Neither rule applies while the expanded stop's own row still waits for its bus
+([`_stopWaitsForItsBus`](#a-stop-still-waiting-for-its-bus)), and neither applies
+while the expanded stop is the nearer of the two.
 
 Neither case applies while the expanded stop is the nearer of the two:
 
