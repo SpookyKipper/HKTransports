@@ -211,6 +211,9 @@ class _RoutePageState extends State<_RoutePage> {
     if (_autoFocusAttempted || _userSelectedStation || !mounted) return;
     _autoFocusAttempted = true;
     if (!context.read<AppSettings>().locationEnabled) return;
+    // The camera's first move is the flight to that stop, so the map holds the
+    // whole-route view back until it is known.
+    _mapKey.currentState?.deferOpeningCamera();
     final LocationController location = context.read<LocationController>();
     unawaited(_focusNearestWhenPositionReady(location));
   }
@@ -223,6 +226,7 @@ class _RoutePageState extends State<_RoutePage> {
         position == null ||
         _userSelectedStation ||
         !context.read<AppSettings>().locationEnabled) {
+      _mapKey.currentState?.fitWholeRoute();
       return;
     }
     final ({int index, double distance})? nearest = _nearestStation(
@@ -230,9 +234,12 @@ class _RoutePageState extends State<_RoutePage> {
       context.read<BusRepository>(),
     );
     if (nearest == null || nearest.distance > _autoFocusMaxDistanceMeters) {
+      _mapKey.currentState?.fitWholeRoute();
       return;
     }
-    _applyStationFocus(nearest.index);
+    // The page opens on this stop, so the camera has no other move to match:
+    // the engine's own flight is the one that reads right here.
+    _applyStationFocus(nearest.index, nativeFlight: true);
   }
 
   ({int index, double distance})? _nearestStation(
@@ -255,11 +262,11 @@ class _RoutePageState extends State<_RoutePage> {
     return (index: nearestIndex, distance: nearestDistance);
   }
 
-  void _applyStationFocus(int index) {
+  void _applyStationFocus(int index, {bool nativeFlight = false}) {
     if (!mounted) return;
     setState(() => _expandedIndex = index);
     _startRefresh(index);
-    _mapKey.currentState?.focusStation(index);
+    _mapKey.currentState?.focusStation(index, nativeFlight: nativeFlight);
     _scrollToStation(index);
   }
 

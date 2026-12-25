@@ -343,9 +343,17 @@ class RouteMapState extends State<RouteMap>
   bool? _isChinese;
   String? _styleKey;
   bool _layersReady = false;
+
+  /// Whether the page's own focus is expected to be the camera's first move.
+  ///
+  /// The page opens on the stop nearest the reader. Fitting the whole route
+  /// first put a second flight in front of that one, so the opening camera is
+  /// left where the map started and the flight to the stop becomes the first
+  /// thing the reader sees.
+  bool _openingFitDeferred = false;
   RoutePath? _routePath;
   RoutePoint? _busPoint;
-  ({int index, bool withBus})? _pendingFocus;
+  ({int index, bool withBus, bool nativeFlight})? _pendingFocus;
   int? _selectedIndex;
   late final AnimationController _pulseController;
   late final AnimationController _busTrailController;
@@ -694,16 +702,45 @@ class RouteMapState extends State<RouteMap>
   /// This is what expanding a stop does, so the map shows the stop that was
   /// opened rather than zooming out to wherever the bus is. The bus only comes
   /// into view when the reader asks for it with [focusBusAndStation].
-  void focusStation(int index) {
+  /// Holds the opening camera where the map started, so the flight the page
+  /// makes next is the first move the reader sees.
+  void deferOpeningCamera() {
+    _openingFitDeferred = true;
+  }
+
+  /// Fits the whole route, for a page whose own focus never arrived.
+  void fitWholeRoute() {
+    if (!_openingFitDeferred) return;
+    _openingFitDeferred = false;
+    if (!_layersReady) return;
+    final List<Geographic> points = <Geographic>[
+      for (final RouteMapStation station in _validStations())
+        Geographic(lon: station.stop.lng, lat: station.stop.lat),
+    ];
+    unawaited(_fitCamera(points));
+  }
+
+  /// [nativeFlight] hands the flight to the engine, which works out its own
+  /// pacing and apex. The page asks for that when it opens on the stop nearest
+  /// the reader: that camera starts wherever the map was initialised and has
+  /// the whole flight to itself, so it has no neighbouring move to match.
+  void focusStation(int index, {bool nativeFlight = false}) {
+    _openingFitDeferred = false;
     _userMovedMap = false;
     _followsTheBus = false;
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
-      _pendingFocus = (index: index, withBus: false);
+      _pendingFocus = (
+        index: index,
+        withBus: false,
+        nativeFlight: nativeFlight,
+      );
       return;
     }
-    unawaited(_focusStationCamera(index, withBus: false));
+    unawaited(
+      _focusStationCamera(index, withBus: false, nativeFlight: nativeFlight),
+    );
   }
 
   /// Fits the camera to the stop and the bus together.
@@ -716,7 +753,7 @@ class RouteMapState extends State<RouteMap>
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
-      _pendingFocus = (index: index, withBus: true);
+      _pendingFocus = (index: index, withBus: true, nativeFlight: false);
       return true;
     }
     return _focusStationCamera(index, withBus: true);
@@ -945,7 +982,11 @@ class RouteMapState extends State<RouteMap>
   ///
   /// Returns whether the camera was fitted to the bus too. A bus the route
   /// cannot place has no point to fit, and the caller then has nothing to show.
-  Future<bool> _focusStationCamera(int index, {required bool withBus}) async {
+  Future<bool> _focusStationCamera(
+    int index, {
+    required bool withBus,
+    bool nativeFlight = false,
+  }) async {
     final MapController? controller = _mapController;
     final RouteMapStation? station = _stationAt(index);
     if (controller == null || station == null) return false;
@@ -967,10 +1008,16 @@ class RouteMapState extends State<RouteMap>
       // tiles of the whole route at once and paints them in patches while the
       // camera waits there, which flickers far worse than crossing the same
       // zooms in one move.
-      animation: CameraAnimation.fly(
-        duration: _stationFlightDuration(camera, target, ground),
-        peakZoom: stationFlightPeakZoom(camera.zoom, _fitZoom(target), ground),
-      ),
+      animation: nativeFlight
+          ? const CameraAnimation.fly()
+          : CameraAnimation.fly(
+              duration: _stationFlightDuration(camera, target, ground),
+              peakZoom: stationFlightPeakZoom(
+                camera.zoom,
+                _fitZoom(target),
+                ground,
+              ),
+            ),
     );
     _restartBusTrailForCamera();
     return withBus && bus != null;
@@ -1202,10 +1249,21 @@ class RouteMapState extends State<RouteMap>
       return;
     }
 
-    final ({int index, bool withBus})? pending = _pendingFocus;
+    final ({int index, bool withBus, bool nativeFlight})? pending =
+        _pendingFocus;
     if (pending != null) {
       _pendingFocus = null;
-      await _focusStationCamera(pending.index, withBus: pending.withBus);
+      await _focusStationCamera(
+        pending.index,
+        withBus: pending.withBus,
+        nativeFlight: pending.nativeFlight,
+      );
+    } else if (_openingFitDeferred) {
+      // The page's own focus is still on its way; the camera stays where the
+      // map opened until it lands.
+      if (_selectedIndex != null) {
+        await _updateStationSource();
+      }
     } else {
       await _fitCamera(points);
       if (_selectedIndex != null) {
