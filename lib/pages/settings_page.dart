@@ -68,11 +68,11 @@ class SettingsPage extends StatelessWidget {
             value: settings.mapStyle,
             items: [
               M3EDropdownItem(
-                label: settings.text('香港地政（預設）', 'Hong Kong Lands'),
+                label: settings.text('地政總署 (2D)', 'Lands Department (2D)'),
                 value: MapStyleChoice.landsDepartment,
               ),
               M3EDropdownItem(
-                label: settings.text('Liberty（OpenStreetMap）', 'Liberty (OSM)'),
+                label: 'OpenStreetMap Liberty (3D)',
                 value: MapStyleChoice.liberty,
               ),
             ],
