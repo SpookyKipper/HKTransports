@@ -29,16 +29,15 @@ import 'package:hktransports/bus/state/app_settings.dart';
 import 'package:hktransports/bus/state/pinned_stops.dart';
 import 'package:hktransports/bus/ui/citybus_fare_label.dart';
 import 'package:hktransports/bus/ui/route_name_subtitle.dart';
-import 'package:hktransports/bus/ui/citybus_stop_landmark.dart';
 import 'package:hktransports/bus/ui/eta_text.dart';
 import 'package:hktransports/bus/ui/route_service_description.dart';
-import 'package:hktransports/bus/ui/kmb_stop_landmark.dart';
 import 'package:hktransports/bus/ui/fade_in.dart';
 import 'package:hktransports/bus/ui/nlb_fare_label.dart';
 import 'package:hktransports/bus/ui/nlb_route_special_tag.dart';
 import 'package:hktransports/bus/ui/nlb_stop_landmark.dart';
 import 'package:hktransports/bus/ui/proprietary_notices.dart';
 import 'package:hktransports/bus/ui/route_map.dart';
+import 'package:hktransports/bus/ui/stop_landmark.dart';
 import 'package:hktransports/bus/ui/route_group_sheet.dart';
 import 'package:hktransports/bus/ui/timetable_sheet.dart';
 import 'package:hktransports/location/location_controller.dart';
@@ -1584,19 +1583,14 @@ class _RoutePageState extends State<_RoutePage> {
               ProprietaryEndpoint.nlbProprietaryData,
             ),
           ),
-        KmbStopLandmark(
+        StopLandmark(
           route: route,
           stopIndex: index,
           language: settings.language,
-          enabled: settings.isProprietaryEnabled(
+          kmbEnabled: settings.isProprietaryEnabled(
             ProprietaryEndpoint.kmbRouteDatabase,
           ),
-        ),
-        CitybusStopLandmark(
-          route: route,
-          stopIndex: index,
-          language: settings.language,
-          enabled: settings.isProprietaryEnabled(
+          citybusEnabled: settings.isProprietaryEnabled(
             ProprietaryEndpoint.citybusDatabase,
           ),
         ),
