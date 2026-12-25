@@ -42,7 +42,7 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-/android/app/apksignkey.jks
+/android/app/appsignkey.jks
 /android/app/key.properties
 
 # Route DB

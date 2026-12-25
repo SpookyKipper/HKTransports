@@ -19,6 +19,7 @@ Do not call `flutter build apk --release` directly; the script applies the requi
 - `full` and `gplay` read the KMB secret from `secrets/kmb_eta.json` (overridable with `KMB_ETA_SECRET_FILE`). `foss` builds without it.
 - The KMB proprietary seed reaches Dart as `--dart-define=KMB_ETA_SEED`; it is never committed.
 - Version and build number come from `version:` in `pubspec.yaml`. Debug builds must pass `APP_VERSION`/`APP_BUILD` at or above that, or the app shows the "update required" gate.
+- The script signs the APK a second time for APK Signature Scheme v3.2: Gradle signs with the `rotation` key alone, then `apksigner` adds the hybrid `classic` + `pqc` (ML-DSA) block. It needs build-tools 37.0.0 or later and JDK 24 or later, and it fails the build unless `apksigner verify` reads `Verified using v3.2 scheme: true`. Both hybrid lineages grant `ROLLBACK` to `rotation` while `allowRollback` is true, which is what lets a build signed by that key alone replace a hybrid one. Aliases, lineages and that command line are in `docs/apk_signing.md`.
 
 ## Testing
 

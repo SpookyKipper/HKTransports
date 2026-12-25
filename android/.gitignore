@@ -12,6 +12,9 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+**/*.p12
+# The hybrid signers' lineages are generated next to the keystore from it.
+app/signing/
 
 # Gradle root build reports
 /build

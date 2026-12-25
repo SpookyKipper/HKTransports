@@ -75,10 +75,19 @@ android {
 
     signingConfigs {
         create("release") {
+            // The app's existing signing key, which is the `rotation` entry of the
+            // release keystore. This signature is the classical v3.0 block that
+            // Android 16 and lower verify; the v3.2 hybrid block is applied after
+            // the build by buildRelease.sh, because the Android Gradle Plugin has
+            // no setting for it. See docs/apk_signing.md.
             keyAlias = keystoreProperties["keyAlias"] as String
             keyPassword = keystoreProperties["keyPassword"] as String
             storeFile = file(keystoreProperties["storeFile"] as String)
             storePassword = keystoreProperties["storePassword"] as String
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = false
         }
     }
 
