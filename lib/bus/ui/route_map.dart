@@ -245,6 +245,42 @@ class RouteMapState extends State<RouteMap>
     return math.min(currentZoom, apex);
   }
 
+  /// The zoom that fits [box] in a map [_mapHeight] tall.
+  ///
+  /// A world is 512 * 2^zoom pixels wide, so its height spans
+  /// 360 * _mapHeight / (512 * 2^zoom) degrees of longitude. This is the zoom a
+  /// station flight lands on, which decides both how long it takes and whether
+  /// it dips on the way.
+  static double _fitZoom(GeoBox box) {
+    final Geographic centre = _boxCentre(box);
+    final double span = math.max(
+      box.east - box.west,
+      (box.north - box.south) / math.cos(centre.lat * math.pi / 180),
+    );
+    return math.log(360 * _mapHeight / (512 * span)) / math.ln2;
+  }
+
+  /// How far the zoom a flight lands on may sit from the one it leaves and
+  /// still be the same view of the map.
+  static const double _stationFlightSameZoom = 0.1;
+
+  /// The zoom a station flight pulls out to, or null when it should not.
+  ///
+  /// Only a flight that lands on the zoom it left pulls out and comes back: that
+  /// move would otherwise read as a pan, and the dip is what makes it read as a
+  /// jump. A flight that changes zoom already reads as one, and pulling the
+  /// camera further out first only puts more tiles between the two views, so the
+  /// engine's own apex is left to it there.
+  @visibleForTesting
+  static double? stationFlightPeakZoom(
+    double currentZoom,
+    double fitZoom,
+    double ground,
+  ) {
+    if ((currentZoom - fitZoom).abs() > _stationFlightSameZoom) return null;
+    return _flightApex(currentZoom, ground);
+  }
+
   /// The middle of [box].
   static Geographic _boxCentre(GeoBox box) {
     return Geographic(
@@ -275,16 +311,7 @@ class RouteMapState extends State<RouteMap>
     GeoBox target,
     double ground,
   ) {
-    final Geographic centre = _boxCentre(target);
-    // The zoom that fits [target] in a map [_mapHeight] tall: a world is
-    // 512 * 2^zoom pixels wide, so its height spans
-    // 360 * _mapHeight / (512 * 2^zoom) degrees of longitude.
-    final double span = math.max(
-      target.east - target.west,
-      (target.north - target.south) / math.cos(centre.lat * math.pi / 180),
-    );
-    final double targetZoom =
-        math.log(360 * _mapHeight / (512 * span)) / math.ln2;
+    final double targetZoom = _fitZoom(target);
     final double travel =
         ground + (camera.zoom - targetZoom).abs() * _stationFlightZoomKm;
     final int milliseconds = (travel / _stationFlightKmPerSecond * 1000)
@@ -942,7 +969,7 @@ class RouteMapState extends State<RouteMap>
       // zooms in one move.
       animation: CameraAnimation.fly(
         duration: _stationFlightDuration(camera, target, ground),
-        peakZoom: _flightApex(camera.zoom, ground),
+        peakZoom: stationFlightPeakZoom(camera.zoom, _fitZoom(target), ground),
       ),
     );
     _restartBusTrailForCamera();
