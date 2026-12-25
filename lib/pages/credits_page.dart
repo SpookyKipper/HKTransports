@@ -16,19 +16,10 @@ class CreditsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
-          _SectionTitle(settings.text('原項目', 'Original project')),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              settings.text(
-                'HK Bus ETA（hkbus.app）由 Law Wai Chun（chunlaw）發起，並由一眾貢獻者共同開發。本應用程式的路線資料、到站時間邏輯及使用體驗均受該項目啟發。',
-                'HK Bus ETA (hkbus.app) was started by Law Wai Chun (chunlaw) and built with many contributors. This app is inspired by its route data, arrival logic and user experience.',
-              ),
-            ),
-          ),
+          _SectionTitle(settings.text('項目啓發', 'Original project')),
           _LinkTile(
             icon: Icons.code,
-            title: settings.text('HK Bus ETA 原始碼', 'HK Bus ETA source code'),
+            title: 'HKBus.app',
             subtitle: 'github.com/hkbus/hk-independent-bus-eta',
             url: 'https://github.com/hkbus/hk-independent-bus-eta',
           ),
