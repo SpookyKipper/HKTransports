@@ -16,7 +16,7 @@ class CreditsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
-          _SectionTitle(settings.text('項目啓發', 'Original project')),
+          _SectionTitle(settings.text('項目啟發', 'Original project')),
           _LinkTile(
             icon: Icons.code,
             title: 'HKBus.app',
