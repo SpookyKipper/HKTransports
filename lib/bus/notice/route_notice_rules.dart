@@ -36,6 +36,16 @@ const List<String> _citybusSectionFareWords = <String>[
   'short-haul section fare',
 ];
 
+/// NLB writes the same thing as the whole note above its fare table.
+///
+/// Route 1 reads 所有班次均設雙程分段收費 / `Two-way sectional fares are available
+/// on all departures` as the note itself, so the words are the note and the line
+/// the page shows under the arrivals is that note, not the app's own wording.
+const List<String> _nlbSectionFareWords = <String>[
+  '雙程分段收費',
+  'two-way sectional fares',
+];
+
 bool _mentions(String text, List<String> words) {
   final String lowered = text.toLowerCase();
   for (final String word in words) {
@@ -54,11 +64,42 @@ List<ProprietaryNotice> kmbServiceChangeNotices(
   ];
 }
 
-/// Whether KMB announces section fares for this route.
-bool kmbAnnouncesSectionFare(List<ProprietaryNotice> notices) {
-  return notices.any(
-    (ProprietaryNotice notice) => _mentions(notice.title, _kmbSectionFareWords),
-  );
+/// KMB's announcement that the route sells section fares, or null.
+///
+/// The fares tab offers it as a button of its own, and the notices tab leaves it
+/// out: it is a fare, not a change to the route.
+ProprietaryNotice? kmbSectionFareNotice(List<ProprietaryNotice> notices) {
+  for (final ProprietaryNotice notice in notices) {
+    if (_mentions(notice.title, _kmbSectionFareWords)) return notice;
+  }
+  return null;
+}
+
+/// The KMB notices the notices tab lists, which is all of them but the fares.
+List<ProprietaryNotice> kmbNoticesWithoutSectionFare(
+  List<ProprietaryNotice> notices,
+) {
+  return <ProprietaryNotice>[
+    for (final ProprietaryNotice notice in notices)
+      if (!_mentions(notice.title, _kmbSectionFareWords)) notice,
+  ];
+}
+
+/// The line of NLB's fare note that says the route sells two-way section fares,
+/// or null when the note does not say it.
+///
+/// The note is the operator's own text and the page shows it as it is written:
+/// NLB route 1 reads 所有班次均設雙程分段收費, which is the whole note and also
+/// the line. A note with several lines gives the one that mentions the fares.
+String? nlbSectionFareLine(String? fareNote) {
+  final String note = fareNote?.trim() ?? '';
+  if (note.isEmpty) return null;
+  for (final String line in note.split(RegExp(r'[\r\n]+'))) {
+    final String trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    if (_mentions(trimmed, _nlbSectionFareWords)) return trimmed;
+  }
+  return null;
 }
 
 /// Whether Citybus announces section fares in this route's remarks.

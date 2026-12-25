@@ -54,27 +54,30 @@ void main() {
 
   group('section fare notices', () {
     test('KMB announces section fares by its own title', () {
+      String? titleOf(List<ProprietaryNotice> notices) =>
+          kmbSectionFareNotice(notices)?.title;
+
       expect(
-        kmbAnnouncesSectionFare(<ProprietaryNotice>[
+        titleOf(<ProprietaryNotice>[
           _notice('平安夜 – 巴士改道安排'),
           _notice('八達通及電子支付分段收費'),
         ]),
-        isTrue,
+        '八達通及電子支付分段收費',
       );
       expect(
-        kmbAnnouncesSectionFare(<ProprietaryNotice>[
+        titleOf(<ProprietaryNotice>[
           _notice('Octopus and E-payment Section Fare'),
         ]),
-        isTrue,
+        'Octopus and E-payment Section Fare',
       );
       expect(
-        kmbAnnouncesSectionFare(<ProprietaryNotice>[
+        titleOf(<ProprietaryNotice>[
           _notice('平安夜 – 巴士改道安排'),
           _notice('巴士站暫時遷移'),
         ]),
-        isFalse,
+        isNull,
       );
-      expect(kmbAnnouncesSectionFare(const <ProprietaryNotice>[]), isFalse);
+      expect(titleOf(const <ProprietaryNotice>[]), isNull);
     });
 
     test('Citybus heads section fares inside its remarks', () {
@@ -101,6 +104,62 @@ void main() {
         isFalse,
       );
       expect(citybusAnnouncesSectionFare(null), isFalse);
+    });
+
+    test(
+      'the fares button is that notice, and the notices tab keeps it out',
+      () {
+        final List<ProprietaryNotice> notices = <ProprietaryNotice>[
+          _notice('平安夜 – 巴士改道安排'),
+          _notice('八達通及電子支付分段收費'),
+        ];
+
+        expect(kmbSectionFareNotice(notices)?.title, '八達通及電子支付分段收費');
+        expect(
+          kmbNoticesWithoutSectionFare(
+            notices,
+          ).map((ProprietaryNotice notice) => notice.title),
+          <String>['平安夜 – 巴士改道安排'],
+        );
+      },
+    );
+
+    test('a route that sells no section fares has no fares button', () {
+      expect(
+        kmbSectionFareNotice(<ProprietaryNotice>[
+          _notice('平安夜 – 巴士改道安排'),
+          _notice('使用學校假期時間表'),
+        ]),
+        isNull,
+      );
+      expect(
+        kmbNoticesWithoutSectionFare(<ProprietaryNotice>[
+          _notice('使用學校假期時間表'),
+        ]).length,
+        1,
+      );
+    });
+
+    test('NLB says it in the note above its fare table', () {
+      // Live NLB route 1 reads this as the whole note.
+      expect(nlbSectionFareLine('所有班次均設雙程分段收費'), '所有班次均設雙程分段收費');
+      expect(
+        nlbSectionFareLine('Two-way sectional fares are available'),
+        'Two-way sectional fares are available',
+      );
+    });
+
+    test('a note with several lines gives the one about the fares', () {
+      expect(
+        nlbSectionFareLine('a經沙咀懲教所\nT經梅嶼舊墟\n所有班次均設雙程分段收費'),
+        '所有班次均設雙程分段收費',
+      );
+    });
+
+    test('a note about something else says nothing', () {
+      expect(nlbSectionFareLine('a經沙咀懲教所\nT經梅嶼舊墟'), isNull);
+      expect(nlbSectionFareLine('  '), isNull);
+      expect(nlbSectionFareLine(null), isNull);
     });
   });
 }

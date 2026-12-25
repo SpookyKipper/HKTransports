@@ -74,8 +74,15 @@ class NlbTimetableService {
   final Map<String, Future<NlbRouteInfo?>> _routeInfoLoading =
       <String, Future<NlbRouteInfo?>>{};
 
+  /// Reads the route page as the page opens.
+  ///
+  /// The stop list and the note above the fare table are both parsed from it, so
+  /// they are parsed here rather than in whichever widget asks first: the note
+  /// sits under the arrivals, well above the fare card, and reading the fare
+  /// table itself is not needed for it.
   Future<void> prefetchPage(RouteEntry route, String language) async {
     await _getPageHtml(route, language);
+    await fetchRouteData(route, language);
   }
 
   Future<String?> fetchTimetableHtml(

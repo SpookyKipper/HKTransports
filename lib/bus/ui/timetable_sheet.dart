@@ -36,31 +36,44 @@ class TimetableSheet extends StatelessWidget {
     final bool showNlbRouteNotices =
         hasNlb &&
         settings.isProprietaryEnabled(ProprietaryEndpoint.nlbRouteNotices);
+    // A fare is not news about the route, so a route run by KMB keeps its fares
+    // in a tab of its own, after the notices, and that tab carries Citybus'
+    // interchange discounts too on a line the two operators share.
+    final bool showCtbInterchange =
+        hasCtb &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusInterchange);
+    final bool showFares =
+        hasKmb &&
+        (settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements) ||
+            settings.isProprietaryEnabled(ProprietaryEndpoint.kmbInterchange) ||
+            showCtbInterchange);
+    // A Citybus-only line has no such tab, so its card opens the remarks that
+    // carry the fare instead, and the tab says so.
+    final bool citybusFaresWithRemarks = showCtbInterchange && !hasKmb;
     final bool showNotices =
         showNlbProprietary ||
         showNlbRouteNotices ||
         (hasKmb &&
-            (settings.isProprietaryEnabled(
-                  ProprietaryEndpoint.kmbAnnouncements,
-                ) ||
-                settings.isProprietaryEnabled(
-                  ProprietaryEndpoint.kmbInterchange,
-                ))) ||
+            settings.isProprietaryEnabled(
+              ProprietaryEndpoint.kmbAnnouncements,
+            )) ||
         (hasCtb &&
             (settings.isProprietaryEnabled(
                   ProprietaryEndpoint.citybusSpecialNotices,
                 ) ||
                 settings.isProprietaryEnabled(
                   ProprietaryEndpoint.citybusRouteNotices,
-                ) ||
-                settings.isProprietaryEnabled(
-                  ProprietaryEndpoint.citybusInterchange,
                 )));
     final bool showRemarks =
         hasCtb &&
-        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks);
+        (settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks) ||
+            citybusFaresWithRemarks);
     return DefaultTabController(
-      length: 2 + (showNotices ? 1 : 0) + (showRemarks ? 1 : 0),
+      length:
+          2 +
+          (showNotices ? 1 : 0) +
+          (showFares ? 1 : 0) +
+          (showRemarks ? 1 : 0),
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.85,
         child: Column(
@@ -75,14 +88,29 @@ class TimetableSheet extends StatelessWidget {
                 ),
               ),
             ),
+            // Five labels do not fit the sheet's width, and a squeezed label
+            // fades away mid-glyph: each tab keeps the width its name needs.
             TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.center,
               dividerColor: Colors.transparent,
               dividerHeight: 0,
               tabs: [
                 Tab(text: settings.text('時間表', 'Timetable')),
                 Tab(text: settings.text('車程', 'Journey')),
-                if (showNotices) Tab(text: settings.text('通告', 'Notices')),
-                if (showRemarks) Tab(text: settings.text('備註', 'Remarks')),
+                if (showNotices)
+                  Tab(
+                    text: hasNlb
+                        ? settings.text('通告及車費', 'Notices & fares')
+                        : settings.text('通告', 'Notices'),
+                  ),
+                if (showFares) Tab(text: settings.text('車費優惠', 'Fares')),
+                if (showRemarks)
+                  Tab(
+                    text: citybusFaresWithRemarks
+                        ? settings.text('備註及車費優惠', 'Remarks & fares')
+                        : settings.text('備註', 'Remarks'),
+                  ),
               ],
             ),
             Expanded(
@@ -92,7 +120,12 @@ class TimetableSheet extends StatelessWidget {
                   _TimetableTab(route: route),
                   _JourneyTab(route: route, initialStopIndex: initialStopIndex),
                   if (showNotices) ProprietaryNoticesTab(route: route),
-                  if (showRemarks) _RemarksTab(route: route),
+                  if (showFares) RouteFaresTab(route: route),
+                  if (showRemarks)
+                    _RemarksFaresTab(
+                      route: route,
+                      showInterchange: citybusFaresWithRemarks,
+                    ),
                 ],
               ),
             ),
@@ -484,10 +517,31 @@ String serviceIdLabel(String id, String language) {
   return language == 'en' ? label[1] : label[0];
 }
 
-class _RemarksTab extends StatefulWidget {
-  const _RemarksTab({required this.route});
+/// Citybus' remarks, with its interchange discounts above them.
+class _RemarksFaresTab extends StatelessWidget {
+  const _RemarksFaresTab({required this.route, required this.showInterchange});
 
   final RouteEntry route;
+  final bool showInterchange;
+
+  @override
+  Widget build(BuildContext context) {
+    return _RemarksTab(
+      route: route,
+      // The card is the first thing in the remarks, so it shares their margins
+      // and scrolls away with them.
+      header: showInterchange ? CitybusInterchangeCard(route: route) : null,
+    );
+  }
+}
+
+class _RemarksTab extends StatefulWidget {
+  const _RemarksTab({required this.route, this.header});
+
+  final RouteEntry route;
+
+  /// What the tab opens with, above the remarks themselves.
+  final Widget? header;
 
   @override
   State<_RemarksTab> createState() => _RemarksTabState();
@@ -586,12 +640,16 @@ class _RemarksTabState extends State<_RemarksTab> {
             }
             final List<CitybusRemarkLine> remarks =
                 snapshot.data ?? const <CitybusRemarkLine>[];
-            if (remarks.isEmpty) {
-              return Center(child: Text(settings.text('沒有備註', 'No remarks')));
-            }
+            final Widget? header = widget.header;
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-              children: [_RemarksContent(lines: remarks)],
+              children: [
+                ?header,
+                if (remarks.isEmpty)
+                  Text(settings.text('沒有備註', 'No remarks'))
+                else
+                  _RemarksContent(lines: remarks),
+              ],
             );
           },
     );

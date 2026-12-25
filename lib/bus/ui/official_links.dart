@@ -33,13 +33,21 @@ class OfficialLinks extends StatelessWidget {
       );
     }
     if (buttons.isEmpty) return const SizedBox.shrink();
+    // The green minibus page a button opens carries the fare table as well as
+    // the timetable, so its heading says so.
+    final bool fares = companies.contains(BusCompany.gmb);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            settings.text('官方路線資料', 'Official route information'),
+            fares
+                ? settings.text(
+                    '官方路線資料、車費資料',
+                    'Official route and fare information',
+                  )
+                : settings.text('官方路線資料', 'Official route information'),
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: 8),

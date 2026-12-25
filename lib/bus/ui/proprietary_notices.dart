@@ -32,9 +32,6 @@ class ProprietaryNoticesTab extends StatelessWidget {
     final bool showKmbNews =
         hasKmb &&
         settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements);
-    final bool showKmbBbi =
-        hasKmb &&
-        settings.isProprietaryEnabled(ProprietaryEndpoint.kmbInterchange);
     final bool showCtbSpecial =
         hasCtb &&
         settings.isProprietaryEnabled(
@@ -43,9 +40,6 @@ class ProprietaryNoticesTab extends StatelessWidget {
     final bool showCtbRouteNotices =
         hasCtb &&
         settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRouteNotices);
-    final bool showCtbBbi =
-        hasCtb &&
-        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusInterchange);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
@@ -83,14 +77,20 @@ class ProprietaryNoticesTab extends StatelessWidget {
               'Could not load KMB route news',
             ),
             // The page reads these as it opens, so this list costs no request.
-            loader: () => RouteNoticeCache.instance.kmbAnnouncements(
-              route,
-              zh: settings.isChinese,
+            // The section-fare announcement is a fare rather than a change to
+            // the route, and the fares tab offers it instead.
+            loader: () async => kmbNoticesWithoutSectionFare(
+              await RouteNoticeCache.instance.kmbAnnouncements(
+                route,
+                zh: settings.isChinese,
+              ),
             ),
-            retryLoader: () => RouteNoticeCache.instance.kmbAnnouncements(
-              route,
-              zh: settings.isChinese,
-              refresh: true,
+            retryLoader: () async => kmbNoticesWithoutSectionFare(
+              await RouteNoticeCache.instance.kmbAnnouncements(
+                route,
+                zh: settings.isChinese,
+                refresh: true,
+              ),
             ),
           ),
         if (showCtbSpecial || showCtbRouteNotices)
@@ -99,14 +99,206 @@ class ProprietaryNoticesTab extends StatelessWidget {
             showSpecial: showCtbSpecial,
             showRouteNotices: showCtbRouteNotices,
           ),
-        if (showKmbBbi) _BbiSection(company: BusCompany.kmb, route: route),
+      ],
+    );
+  }
+}
+
+/// What a route's own pages say about short-haul section fares.
+///
+/// KMB says it in an announcement, Citybus in its remarks, and NLB in the note
+/// above its fare table — the one wording worth showing as it is written. Each
+/// feed is read on its own, and the note under the ETA rows appears when any of
+/// them says the route sells the fare.
+class SectionFareInfo {
+  const SectionFareInfo({this.announced = false, this.nlbAnnounced = false});
+
+  /// Whether KMB or Citybus says the route sells section fares.
+  final bool announced;
+
+  /// Whether NLB's fare note says the route sells section fares.
+  final bool nlbAnnounced;
+
+  bool get hasSectionFare => announced || nlbAnnounced;
+}
+
+/// Reads the section-fare answer from whichever of the three feeds is on.
+Future<SectionFareInfo> loadSectionFareInfo(
+  RouteEntry route,
+  AppSettings settings,
+) async {
+  bool announced = false;
+  bool nlbAnnounced = false;
+  if (route.companies.contains(BusCompany.kmb) &&
+      settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements)) {
+    try {
+      announced =
+          kmbSectionFareNotice(
+            await RouteNoticeCache.instance.kmbAnnouncements(
+              route,
+              zh: settings.isChinese,
+            ),
+          ) !=
+          null;
+    } catch (_) {
+      // A failed read says nothing either way, so the fare stays away.
+    }
+  }
+  if (!announced &&
+      route.companies.contains(BusCompany.ctb) &&
+      settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks)) {
+    try {
+      announced = citybusAnnouncesSectionFare(
+        await RouteNoticeCache.instance.citybusRemarks(
+          route,
+          zh: settings.isChinese,
+        ),
+      );
+    } catch (_) {
+      // Same as above.
+    }
+  }
+  if (!announced &&
+      route.companies.contains(BusCompany.nlb) &&
+      settings.isProprietaryEnabled(ProprietaryEndpoint.nlbProprietaryData)) {
+    try {
+      nlbAnnounced =
+          nlbSectionFareLine(
+            (await NlbTimetableService.instance.fetchRouteData(
+              route,
+              settings.language,
+            ))?.fareNote,
+          ) !=
+          null;
+    } catch (_) {
+      // The page is read when it opens, so a failure here means there is no
+      // note to show rather than a slow one.
+    }
+  }
+  return SectionFareInfo(announced: announced, nlbAnnounced: nlbAnnounced);
+}
+
+/// The fares and discounts a route offers, kept apart from its notices.
+///
+/// A fare is not a change to the route: KMB lists the fact that a line sells
+/// section fares among its announcements, and both operators keep their
+/// interchange discounts in a table of their own. This tab is where a reader
+/// looks for either, and the notices tab is left to what the route is doing
+/// today.
+class RouteFaresTab extends StatefulWidget {
+  const RouteFaresTab({super.key, required this.route});
+
+  final RouteEntry route;
+
+  @override
+  State<RouteFaresTab> createState() => _RouteFaresTabState();
+}
+
+class _RouteFaresTabState extends State<RouteFaresTab> {
+  ProprietaryNotice? _notice;
+  String? _loadKey;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final AppSettings settings = context.read<AppSettings>();
+    final String key =
+        '${settings.language}'
+        '|${settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements)}';
+    if (key == _loadKey) return;
+    _loadKey = key;
+    _notice = null;
+    _load(settings, key);
+  }
+
+  Future<void> _load(AppSettings settings, String key) async {
+    if (!settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements)) {
+      return;
+    }
+    ProprietaryNotice? notice;
+    try {
+      notice = kmbSectionFareNotice(
+        await RouteNoticeCache.instance.kmbAnnouncements(
+          widget.route,
+          zh: settings.isChinese,
+        ),
+      );
+    } catch (_) {
+      // A failed read leaves the button away rather than guessing.
+      return;
+    }
+    if (!mounted || _loadKey != key) return;
+    setState(() => _notice = notice);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AppSettings settings = context.watch<AppSettings>();
+    final ProprietaryNotice? notice = _notice;
+    final bool hasKmb = widget.route.companies.contains(BusCompany.kmb);
+    final bool hasCtb = widget.route.companies.contains(BusCompany.ctb);
+    final bool showKmbBbi =
+        hasKmb &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.kmbInterchange);
+    final bool showCtbBbi =
+        hasCtb &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusInterchange);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        if (notice != null) _KmbSectionFareNotice(notice: notice),
+        if (showKmbBbi)
+          _BbiSection(company: BusCompany.kmb, route: widget.route),
         if (showCtbBbi)
           _BbiSection(
             company: BusCompany.ctb,
-            route: route,
-            topMargin: showKmbBbi ? 0 : 12,
+            route: widget.route,
+            topMargin: showKmbBbi || notice != null ? 0 : 12,
           ),
       ],
+    );
+  }
+}
+
+/// Citybus' interchange discounts, as the card a Citybus-only remarks tab
+/// opens with.
+class CitybusInterchangeCard extends StatelessWidget {
+  const CitybusInterchangeCard({super.key, required this.route});
+
+  final RouteEntry route;
+
+  @override
+  Widget build(BuildContext context) {
+    return _BbiSection(company: BusCompany.ctb, route: route, topMargin: 0);
+  }
+}
+
+/// KMB's own announcement that the route sells section fares, as a button.
+///
+/// The announcement is the only place KMB says it, so the button opens KMB's
+/// page for it.
+class _KmbSectionFareNotice extends StatelessWidget {
+  const _KmbSectionFareNotice({required this.notice});
+
+  final ProprietaryNotice notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppSettings settings = context.watch<AppSettings>();
+    final String title = settings.text('短途分段收費資訊', 'Short-haul section fare');
+    final Uri? url = notice.url;
+    return Card.filled(
+      margin: const EdgeInsets.only(top: 12, bottom: 8),
+      child: ListTile(
+        leading: const Icon(Icons.payments_outlined),
+        title: Text(title),
+        subtitle: Text(notice.title),
+        // KMB publishes the announcement as a page, not as a document, so the
+        // viewer must open it as one.
+        onTap: url == null
+            ? null
+            : () => openNotice(context, url: url.toString(), title: title),
+      ),
     );
   }
 }
@@ -164,7 +356,6 @@ class _NlbFareTableNoticeState extends State<_NlbFareTableNotice> {
         children: [
           ListTile(
             title: Text(title),
-            trailing: const Icon(Icons.open_in_new),
             onTap: () => openNotice(
               context,
               url: uri.toString(),
@@ -459,11 +650,7 @@ class _NoticeCard extends StatelessWidget {
         subtitle: meta.isEmpty
             ? null
             : Text(meta, maxLines: 5, overflow: TextOverflow.ellipsis),
-        trailing: url != null
-            ? const Icon(Icons.open_in_new)
-            : hasDetail
-            ? const Icon(Icons.chevron_right)
-            : null,
+        trailing: !hasDetail ? null : const Icon(Icons.chevron_right),
         onTap: url != null
             ? () => openNotice(
                 context,
@@ -703,6 +890,11 @@ class _KmbServiceChangeBannerState extends State<KmbServiceChangeBanner> {
 /// and either one is enough. What the reader gets is the same single line,
 /// because the app cannot price a hop without that operator's fare table: the
 /// line warns that a fare may apply, and the two feeds agree on that much.
+///
+/// NLB says it in the note above its fare table — route 1 reads 所有班次均設雙程分段
+/// 收費 — and that note is the line, word for word. The page is already read as it
+/// opens (see `RoutePage._prefetchNlbPage`), so this only waits on a cached
+/// answer and never on the fare table itself.
 class SectionFareNote extends StatefulWidget {
   const SectionFareNote({super.key, required this.route});
 
@@ -713,69 +905,51 @@ class SectionFareNote extends StatefulWidget {
 }
 
 class _SectionFareNoteState extends State<SectionFareNote> {
-  bool _announced = false;
+  SectionFareInfo _info = const SectionFareInfo();
   String? _loadKey;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final AppSettings settings = context.read<AppSettings>();
-    final bool kmb =
-        widget.route.companies.contains(BusCompany.kmb) &&
-        settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements);
-    final bool citybus =
-        widget.route.companies.contains(BusCompany.ctb) &&
-        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks);
-    final String key = '${settings.language}|$kmb|$citybus';
+    final String key = _togglesKey(settings);
     if (key == _loadKey) return;
     _loadKey = key;
-    _announced = false;
-    if (kmb || citybus) unawaited(_load(settings, kmb: kmb, citybus: citybus));
+    _info = const SectionFareInfo();
+    unawaited(_load(settings, key));
   }
 
-  Future<void> _load(
-    AppSettings settings, {
-    required bool kmb,
-    required bool citybus,
-  }) async {
-    final String? key = _loadKey;
-    bool announced = false;
-    if (kmb) {
-      try {
-        announced = kmbAnnouncesSectionFare(
-          await RouteNoticeCache.instance.kmbAnnouncements(
-            widget.route,
-            zh: settings.isChinese,
-          ),
-        );
-      } catch (_) {
-        // A failed read says nothing either way, so the line stays away.
-      }
+  String _togglesKey(AppSettings settings) {
+    return '${settings.language}'
+        '|${settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements)}'
+        '|${settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks)}'
+        '|${settings.isProprietaryEnabled(ProprietaryEndpoint.nlbProprietaryData)}';
+  }
+
+  Future<void> _load(AppSettings settings, String key) async {
+    SectionFareInfo info;
+    try {
+      info = await loadSectionFareInfo(widget.route, settings);
+    } catch (_) {
+      // A failed read says nothing either way, so the line stays away.
+      return;
     }
-    if (!announced && citybus) {
-      try {
-        announced = citybusAnnouncesSectionFare(
-          await RouteNoticeCache.instance.citybusRemarks(
-            widget.route,
-            zh: settings.isChinese,
-          ),
-        );
-      } catch (_) {
-        // Same as above.
-      }
-    }
-    if (!mounted || _loadKey != key || announced == _announced) return;
-    setState(() => _announced = announced);
+    if (!mounted || _loadKey != key) return;
+    if (info.hasSectionFare == _info.hasSectionFare) return;
+    setState(() => _info = info);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_announced) return const SizedBox.shrink();
     final AppSettings settings = context.watch<AppSettings>();
+    final SectionFareInfo info = _info;
+    if (!info.hasSectionFare) return const SizedBox.shrink();
     final ThemeData theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 2, bottom: 4),
       child: Text(
+        // All three feeds only say that a fare may apply, so the line is the
+        // app's own rather than any operator's wording.
         settings.text('留意短途分段收費', 'Short-haul section fare may be available'),
         style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
@@ -929,7 +1103,6 @@ class _BbiSection extends StatelessWidget {
         subtitle: Text(
           settings.text('點按查看轉乘優惠', 'Tap to view interchange discounts'),
         ),
-        trailing: const Icon(Icons.chevron_right),
         onTap: () => showDialog<void>(
           context: context,
           builder: (context) =>
