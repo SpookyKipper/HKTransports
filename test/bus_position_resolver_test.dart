@@ -526,4 +526,46 @@ void main() {
       );
     });
   });
+
+  group('the stop above with road left', () {
+    test('a tenth of a kilometre is road the bus still has to drive', () {
+      // KMB 296D: M+ read `0.4 公里` with `13:20` on the clock while the stop
+      // below read `0.7 公里`. A distance that large is never a bus standing at
+      // the stop, so that stop is the one it calls at next.
+      expect(
+        previousStopHasRoadLeft(previousDistanceKm: 0.4, previousWaits: true),
+        isTrue,
+      );
+      expect(
+        previousStopHasRoadLeft(previousDistanceKm: 0.1, previousWaits: true),
+        isTrue,
+      );
+    });
+
+    test('a stop the bus has reached holds nothing back', () {
+      // Under 50 m is the bus at the stop, and under a tenth of a kilometre is
+      // inside the rounding of one: that stop is not one it is still driving to.
+      expect(
+        previousStopHasRoadLeft(previousDistanceKm: 0.05, previousWaits: true),
+        isFalse,
+      );
+      expect(
+        previousStopHasRoadLeft(previousDistanceKm: 0.0, previousWaits: true),
+        isFalse,
+      );
+    });
+
+    test('a row whose bus has gone holds nothing back', () {
+      // The row is a minute in the past, so that bus has left the stop: the
+      // answer moves on to the stop on screen.
+      expect(
+        previousStopHasRoadLeft(previousDistanceKm: 0.4, previousWaits: false),
+        isFalse,
+      );
+      expect(
+        previousStopHasRoadLeft(previousDistanceKm: null, previousWaits: true),
+        isFalse,
+      );
+    });
+  });
 }

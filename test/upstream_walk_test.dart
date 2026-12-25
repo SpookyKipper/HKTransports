@@ -486,6 +486,105 @@ void main() {
       expect(result!.target.stopIndex, 3);
     });
 
+    test('a stop above with road left holds the next call', () {
+      // Live KMB 296D towards 九龍站: 香港故宮文化博物館 expanded, M+ above it
+      // reading `0.4 公里` at `13:20` while this stop read `0.7 公里` at the same
+      // minute. One bus, both stops still to come, and the minute has already
+      // reached the clock — which the reached rule read as M+ served and pushed
+      // the answer onto the expanded stop. A stop 400 m away is not a stop the
+      // bus has reached, so M+ is the next one, one stop left.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          11: rows(<DateTime?>[at(13, 10)]),
+          12: rows(<DateTime?>[at(13, 16)]),
+          13: rows(<DateTime?>[at(13, 20)]),
+          14: rows(<DateTime?>[at(13, 20)]),
+        },
+        expanded: 14,
+        proprietary: <int, List<BusEta>>{
+          13: <BusEta>[
+            row(at(13, 20), distanceKm: 0.4),
+            row(at(13, 48), distanceKm: 5.6),
+          ],
+          14: <BusEta>[
+            row(at(13, 20), distanceKm: 0.7),
+            row(at(13, 48), distanceKm: 5.9),
+          ],
+        },
+        now: at(13, 20, 30),
+      );
+      expect(result!.target.stopIndex, 13);
+    });
+
+    test('the row a stop is read through is the bus it belongs to', () {
+      // The same two stops with M+'s later bus listed first: the row the walk
+      // follows is the one that bus's own clock names, not the one printed
+      // first, so the stop above is still the answer.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          11: rows(<DateTime?>[at(13, 10)]),
+          12: rows(<DateTime?>[at(13, 16)]),
+          13: rows(<DateTime?>[at(13, 20)]),
+          14: rows(<DateTime?>[at(13, 20)]),
+        },
+        expanded: 14,
+        proprietary: <int, List<BusEta>>{
+          13: <BusEta>[
+            row(at(13, 48), distanceKm: 5.6),
+            row(at(13, 20), distanceKm: 0.4),
+          ],
+          14: <BusEta>[
+            row(at(13, 48), distanceKm: 5.9),
+            row(at(13, 20), distanceKm: 0.7),
+          ],
+        },
+        now: at(13, 19, 30),
+      );
+      expect(result!.target.stopIndex, 13);
+    });
+
+    test('a stop above whose bus has gone does not hold this one back', () {
+      // The same two stops with M+ a minute in the past: that bus has left it,
+      // and the stop on screen is the one it is where the banner should wave.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          11: rows(<DateTime?>[at(13, 8)]),
+          12: rows(<DateTime?>[at(13, 14)]),
+          13: rows(<DateTime?>[at(13, 18)]),
+          14: rows(<DateTime?>[at(13, 20)]),
+        },
+        expanded: 14,
+        proprietary: <int, List<BusEta>>{
+          13: <BusEta>[row(at(13, 18), distanceKm: 0.4)],
+          14: <BusEta>[row(at(13, 20), distanceKm: 0.7)],
+        },
+        now: at(13, 19, 40),
+      );
+      expect(result!.target.stopIndex, 14);
+    });
+
+    test('a stop above keeps the answer the times walked to', () {
+      // Every pair above agrees, so the times alone name the origin, and the row
+      // here is a minute out: without the stop above that would be this stop's
+      // own bus rolling up to it. The stop above still has 400 m to drive, so
+      // the bus is short of it and this stop is not its next one.
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 10)]),
+          1: rows(<DateTime?>[at(12, 12)]),
+          2: rows(<DateTime?>[at(12, 14)]),
+          3: rows(<DateTime?>[at(12, 15)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{
+          2: measured(at(12, 14), 0.4),
+          3: measured(at(12, 15), 0.7),
+        },
+        now: at(12, 14, 30),
+      );
+      expect(result!.target.stopIndex, 2);
+    });
+
     test('a nearer stop above wins over a row a minute out', () {
       // 0.5 km to the stop above and 1.5 km here: the bus is short of the stop
       // above, so this stop is not the next one even though its row is a

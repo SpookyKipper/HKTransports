@@ -451,6 +451,32 @@ is still short of the stop, which is why the clock alone is not the test
 
 Two rules hold the bus, and they differ in what they move.
 
+`previousStopHasRoadLeft` caps the answer at the stop above:
+
+```text
+d(N-1) >= 0.1 km  and  the row at N-1 still waits for its bus
+    ->  the answer is at most N-1
+```
+
+The bus reaches `N` through `N-1`, so a stop above that still reports a tenth of
+a kilometre or more is a stop the bus has not got to, and `N` cannot be the next
+one whatever `N`'s own row says. Under 50 m is a bus standing on the stop and
+under 100 m is inside the feed's rounding, so neither counts as road left. The
+cap is a cap and not a force: a walk that placed the bus further back keeps its
+own answer.
+
+KMB 296D towards 九龍站 read M+ as `0.4 公里` at `13:20` while 香港故宮文化博物
+館, the stop below it, read `0.7 公里` at the same minute. One bus, both stops
+still to come, and the minute had already reached the clock — which the reached
+rule read as M+ served and pushed the answer onto the expanded stop, so the
+banner waved at a stop the bus was 400 m short of. The row at `N-1` is the bus
+the walk follows, not the one the list prints first: a stop's rows are not
+ordered by bus, and reading a later bus's 5.6 km made the stop above look
+further away than `N` (`followedRowAt`). M+ is the next stop, one stop left.
+
+The row's clock decides whether that stop still holds the bus: a row a minute in
+the past is the bus that has gone, and the answer then moves on to `N`.
+
 `pinnedAtPreviousStop` is the answer's: when `N-1` reports arrived and nothing at
 `N` says a bus is coming, the bus stands on `N-1`, so `N` is the stop it calls at
 next. The answer is `N` and the banner reads it as `準備揚手啦`; the dot goes to
@@ -488,10 +514,10 @@ banner names it and the dot sits on the way to it. `expandedStopIsNearest` is
 that comparison, `pinnedAtPreviousStop` and `_pinIfPreviousStopHoldsTheBus` read
 it, and both outputs take the result from the one answer.
 
-Both distances are read the way the marker reads a stop's row
-(`firstRowWithTime` then `etaDistanceKm`), so the comparison is between two
-stops rather than between two different rows of one stop. A missing distance on
-either side leaves the comparison undecided.
+Both distances are read from the row of the bus the walk follows at each stop
+(`followedRowAt`, then `etaDistanceKm`), so the comparison is between two stops
+rather than between two different rows of one stop. A missing distance on either
+side leaves the comparison undecided.
 
 The pin needs `g`, so a route without waypoints can only pin on an arrival. It
 reads the stop above, so it only exists while upstream scanning is on.

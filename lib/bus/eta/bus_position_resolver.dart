@@ -158,22 +158,35 @@ bool expandedStopIsNearest({
   return expandedDistanceKm < previousDistanceKm;
 }
 
-/// Whether the distance column puts the bus nearer the stop above the expanded
-/// stop than the expanded stop itself.
+/// How much road a stop has to report before the bus is still short of it.
 ///
-/// This is [expandedStopIsNearest] answered the other way, and it is what stops
-/// two neighbouring stops from both being announced as the next one: with 0.5 km
-/// to `N-1` and 1.5 km to `N`, the bus is short of `N-1` and `N` is not its next
-/// stop, whatever that stop's own row says.
+/// A proprietary distance of zero is a bus standing on its stop, and KMB reports
+/// under 50 m there, so anything under a tenth of a kilometre is a stop the bus
+/// has reached or is leaving. Everything from this much up is road still to
+/// drive, whatever the row's clock says: KMB 296D towards 九龍站 at 13:20 read
+/// `0.4 公里` at M+ with `13:20` on the clock while the stop below, 香港故宮文化
+/// 博物館, read `0.7 公里` — one bus, both stops still to come, and the banner
+/// waved at the second one for a bus that was 400 m short of the first.
+const double unarrivedDistanceKm = 0.1;
+
+/// Whether the stop above the expanded stop is the one the bus calls at next.
 ///
-/// Both numbers have to come from one feed, so a missing one leaves the answer
-/// undecided rather than guessed.
-bool previousStopIsNearer({
+/// The bus reaches the expanded stop `N` through `N-1`, so a stop above that
+/// still reports road left to it is a stop the bus has not got to: `N` cannot be
+/// the stop it is heading for, whatever `N`'s own row says. This is what stops
+/// two neighbouring stops from both waving at once, and it is a fact of the
+/// distance alone — the comparison the row's own clock would make is the wrong
+/// one, because two stops of one bus round to the same minute.
+///
+/// A row that no longer waits for its bus is the bus that has gone: the answer
+/// then moves on to the expanded stop, as it does with no distance at all.
+bool previousStopHasRoadLeft({
   required double? previousDistanceKm,
-  required double? expandedDistanceKm,
+  required bool previousWaits,
 }) {
-  if (previousDistanceKm == null || expandedDistanceKm == null) return false;
-  return expandedDistanceKm > previousDistanceKm;
+  if (!previousWaits) return false;
+  if (previousDistanceKm == null) return false;
+  return previousDistanceKm >= unarrivedDistanceKm;
 }
 
 /// Whether the stop above the expanded stop is where the bus is standing.

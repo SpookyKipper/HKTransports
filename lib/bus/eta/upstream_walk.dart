@@ -176,14 +176,49 @@ int nearestServedStopBelow(Map<int, List<BusEta>> stopRows, int expandedIndex) {
   return -1;
 }
 
-/// The distance the rows at one stop report, read the way the marker reads
-/// them.
+/// The row at a stop that belongs to the bus the walk is following.
 ///
-/// The pin compares this number with the expanded stop's own distance, so both
-/// have to be read through the same rule or the comparison is between two
-/// different rows of the same stop.
-double? _stopDistanceKm(Map<int, List<BusEta>> stopRows, int index) =>
-    etaDistanceKm(firstRowWithTime(stopRows[index]));
+/// The feeds do not label rows by bus, and a stop's list is not always in
+/// arrival order, so the row a stop opens with can belong to another bus than
+/// the one the walk follows. The row wanted is the last one whose clock is not
+/// after the clock the walk follows at the expanded stop: going towards the
+/// origin that bus arrives earlier than the one below it, and every bus ahead of
+/// it arrives earlier still. The feed rounds to the minute, so a row up to a
+/// minute after the followed clock still counts as that bus's own.
+///
+/// Without a followed clock, or without times at all, the stop's first row that
+/// carries a time is the only one to go on.
+BusEta? followedRowAt(
+  Map<int, List<BusEta>> stopRows,
+  int index,
+  DateTime? anchor,
+) {
+  final List<BusEta>? rows = stopRows[index];
+  if (rows == null || rows.isEmpty) return null;
+  final BusEta? first = firstRowWithTime(rows);
+  if (anchor == null) return first;
+  final DateTime limit = anchor.add(minuteRowTolerance);
+  BusEta? best;
+  for (final BusEta row in rows) {
+    final DateTime? time = row.usableEta;
+    if (time == null) continue;
+    if (time.isAfter(limit)) continue;
+    if (best == null || time.isAfter(best.usableEta!)) best = row;
+  }
+  return best ?? first;
+}
+
+/// The distance the row of the followed bus at one stop reports, read the way
+/// the marker reads it.
+///
+/// The stop above is compared with the expanded stop, so both have to be read
+/// through the same rule and from the same bus, or the comparison is between two
+/// different rows of one stop.
+double? _stopDistanceKm(
+  Map<int, List<BusEta>> stopRows,
+  int index,
+  DateTime? anchor,
+) => etaDistanceKm(followedRowAt(stopRows, index, anchor));
 
 /// The column's rows at a stop, as the ladder reads them.
 ///
@@ -402,7 +437,82 @@ bool ladderReachesTheOrigin({
 ///
 /// [expandedStopWaits] is the expanded stop's own row saying a bus is coming;
 /// it keeps the stop above from moving the answer back.
+///
+/// One fact caps whatever comes out of those rules: a stop above the expanded
+/// stop that still has road left to it is a stop the bus has not reached (see
+/// [previousStopHasRoadLeft]), so the answer cannot be the expanded stop or
+/// beyond. KMB 296D towards 九龍站: 香港故宮文化博物館 expanded, M+ above it
+/// reading `0.4 公里` at `13:20` against `0.7 公里` here. Both rows are one bus
+/// and both were still to come, and the banner waved at 香港故宮文化博物館 for a
+/// bus 400 m short of M+.
 UpstreamTarget _settleTarget({
+  required UpstreamTarget target,
+  required int expandedIndex,
+
+  /// The stop above the expanded stop that the route serves, or -1.
+  required int previousIndex,
+  required bool atOrigin,
+  required bool previousArrived,
+  required double? previousGapMeters,
+  required double? expandedDistanceKm,
+  required double? previousDistanceKm,
+
+  /// Whether the row at [previousIndex] still waits for its bus, and reports a
+  /// distance for it: the bus has not got there yet.
+  required bool previousWaits,
+  required bool expandedStopWaits,
+  required bool expandedStopImminent,
+}) {
+  if (expandedIndex <= 0) return target;
+  // The column puts the bus nearer this stop than the one above, so this stop is
+  // the one it is heading for and nothing pulls it back.
+  if (expandedStopIsNearest(
+    previousDistanceKm: previousDistanceKm,
+    expandedDistanceKm: expandedDistanceKm,
+  )) {
+    return UpstreamTarget(
+      stopIndex: expandedIndex,
+      reachedBound: target.reachedBound,
+      placed: target.placed,
+    );
+  }
+  final UpstreamTarget settled = _settledBelowTheNearestStop(
+    target: target,
+    expandedIndex: expandedIndex,
+    atOrigin: atOrigin,
+    previousArrived: previousArrived,
+    previousGapMeters: previousGapMeters,
+    expandedDistanceKm: expandedDistanceKm,
+    previousDistanceKm: previousDistanceKm,
+    expandedStopWaits: expandedStopWaits,
+    expandedStopImminent: expandedStopImminent,
+  );
+  if (previousIndex < 0 ||
+      !previousStopHasRoadLeft(
+        previousDistanceKm: previousDistanceKm,
+        previousWaits: previousWaits,
+      )) {
+    return settled;
+  }
+  // The bus is still short of the stop above, so it is that stop the bus calls
+  // at next and not this one. An answer the walk placed further back is left
+  // where it is: only the stops at or past the one above are ruled out here.
+  final int stopIndex = settled.stopIndex < previousIndex
+      ? settled.stopIndex
+      : previousIndex;
+  return UpstreamTarget(
+    stopIndex: stopIndex,
+    reachedBound: settled.reachedBound,
+    // A dot held on the stop above would mark the bus standing on the stop it is
+    // still driving to; the row's own distance draws it on the leg instead.
+    heldAt: settled.heldAt == stopIndex ? null : settled.heldAt,
+    placed: settled.placed,
+  );
+}
+
+/// [settleTarget] for the case where the expanded stop is not the nearer of the
+/// two, before the stop above caps it.
+UpstreamTarget _settledBelowTheNearestStop({
   required UpstreamTarget target,
   required int expandedIndex,
   required bool atOrigin,
@@ -413,27 +523,9 @@ UpstreamTarget _settleTarget({
   required bool expandedStopWaits,
   required bool expandedStopImminent,
 }) {
-  if (expandedIndex <= 0) return target;
-  if (expandedStopIsNearest(
-    previousDistanceKm: previousDistanceKm,
-    expandedDistanceKm: expandedDistanceKm,
-  )) {
+  if (expandedStopImminent) {
     return UpstreamTarget(
       stopIndex: expandedIndex,
-      reachedBound: target.reachedBound,
-      placed: target.placed,
-    );
-  }
-  if (expandedStopImminent) {
-    // Two neighbouring stops cannot both hold the next bus. With 0.5 km to the
-    // stop above and 1.5 km to this one, the bus is short of the stop above, so
-    // this stop is not the answer even though its own row is a minute out.
-    final bool previousNearer = previousStopIsNearer(
-      previousDistanceKm: previousDistanceKm,
-      expandedDistanceKm: expandedDistanceKm,
-    );
-    return UpstreamTarget(
-      stopIndex: previousNearer ? expandedIndex - 1 : expandedIndex,
       reachedBound: target.reachedBound,
       placed: target.placed,
     );
@@ -441,16 +533,6 @@ UpstreamTarget _settleTarget({
   if (atOrigin) {
     return UpstreamTarget(
       stopIndex: 0,
-      reachedBound: target.reachedBound,
-      placed: target.placed,
-    );
-  }
-  if (expandedStopIsNearest(
-    previousDistanceKm: previousDistanceKm,
-    expandedDistanceKm: expandedDistanceKm,
-  )) {
-    return UpstreamTarget(
-      stopIndex: expandedIndex,
       reachedBound: target.reachedBound,
       placed: target.placed,
     );
@@ -587,6 +669,14 @@ UpstreamWalk? walkKmbRoute({
   final bool Function(int index) served = servedStops(stopRows);
   final int previousIndex = nearestServedStopBelow(stopRows, expandedIndex);
 
+  // The departure the walk follows: the earliest answer this stop has that the
+  // clock has not left behind. Every stop is read through it, so the pin
+  // compares one bus with itself rather than two rows of one stop.
+  final DateTime? anchor = followedArrival(
+    times[expandedIndex] ?? const <DateTime>[],
+    clock,
+  );
+
   // The proprietary column reports a distance to every stop, so walking it
   // upward proves the stops the bus has already passed. A positive distance on
   // its own proves nothing, and neither does one at a stop that is still
@@ -599,9 +689,14 @@ UpstreamWalk? walkKmbRoute({
           servedAt: served,
         );
 
-  // Every stop's distance is read the way the marker reads it, so the pin
-  // compares one row with another instead of two different rows of one stop.
-  final double? expandedDistanceKm = _stopDistanceKm(stopRows, expandedIndex);
+  // Every stop's distance is read the way the marker reads it, and from the row
+  // of the bus the walk follows, so the pin compares one bus with itself
+  // instead of two different rows of one stop.
+  final double? expandedDistanceKm = _stopDistanceKm(
+    stopRows,
+    expandedIndex,
+    anchor,
+  );
 
   // A trip the feed has not sent out keeps the walk looking towards the origin;
   // the ladder decides whether it is really there. KMB answers the whole route
@@ -619,12 +714,6 @@ UpstreamWalk? walkKmbRoute({
   // the expanded stop, so it settles the answer even where the second rows drift
   // apart and the times alone would stop short. Without the proprietary feed
   // there is no distance at all, so the walk is times only.
-  // The departure the walk follows: the earliest answer this stop has that the
-  // clock has not left behind.
-  final DateTime? anchor = followedArrival(
-    times[expandedIndex] ?? const <DateTime>[],
-    clock,
-  );
   final DistanceLadder? ladder = proprietaryRouteEtas == null
       ? null
       : _columnLadder(stopRows, expandedIndex, from: anchor);
@@ -654,11 +743,16 @@ UpstreamWalk? walkKmbRoute({
       target: _settleTarget(
         target: resolved,
         expandedIndex: expandedIndex,
+        previousIndex: previousIndex,
         atOrigin: atOrigin,
         previousArrived: previousArrived,
         previousGapMeters: previousGapMeters,
         expandedDistanceKm: expandedDistanceKm,
-        previousDistanceKm: _stopDistanceKm(stopRows, previousIndex),
+        previousDistanceKm: _stopDistanceKm(stopRows, previousIndex, anchor),
+        previousWaits: etaWaitsForItsBus(
+          followedRowAt(stopRows, previousIndex, anchor),
+          clock,
+        ),
         expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
         expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
       ),
@@ -775,11 +869,16 @@ Future<UpstreamWalk?> walkStopByStop({
         )
       : -1;
 
-  // Every stop's distance is read the way the marker reads it, so the pin
-  // compares one row with another instead of two different rows of one stop. A
-  // walk that does not read distances has none to hold the dot with either.
+  // The departure the walk follows at this stop, read once so every stop is held
+  // to the same bus.
+  final DateTime? anchor = followedArrival(arrivalsAt(expandedRows), clock);
+
+  // Every stop's distance is read the way the marker reads it, and from the row
+  // of the bus the walk follows, so the pin compares one bus with itself instead
+  // of two different rows of one stop. A walk that does not read distances has
+  // none to hold the dot with either.
   final double? expandedDistanceKm = readDistances
-      ? _stopDistanceKm(stopRows, expandedIndex)
+      ? _stopDistanceKm(stopRows, expandedIndex, anchor)
       : null;
 
   final DistanceLadder? ladder = readDistances
@@ -797,7 +896,7 @@ Future<UpstreamWalk?> walkStopByStop({
     // This walk reads one stop at a time, so the rows it holds for a stop are
     // that stop's answer and nothing else.
     arrivalsAt: (int index) => arrivalsAt(stopRows[index]),
-    anchor: followedArrival(arrivalsAt(expandedRows), clock),
+    anchor: anchor,
     now: clock,
     clockTolerance: readDistances ? minuteRowTolerance : null,
   );
@@ -806,11 +905,20 @@ Future<UpstreamWalk?> walkStopByStop({
       target: _settleTarget(
         target: resolved,
         expandedIndex: expandedIndex,
+        previousIndex: previousIndex,
         atOrigin: atOrigin,
         previousArrived: previousArrived,
         previousGapMeters: previousGapMeters,
         expandedDistanceKm: expandedDistanceKm,
-        previousDistanceKm: _stopDistanceKm(stopRows, previousIndex),
+        previousDistanceKm: readDistances
+            ? _stopDistanceKm(stopRows, previousIndex, anchor)
+            : null,
+        previousWaits:
+            readDistances &&
+            etaWaitsForItsBus(
+              followedRowAt(stopRows, previousIndex, anchor),
+              clock,
+            ),
         expandedStopWaits: _stopWaitsForItsBus(stopRows, expandedIndex, clock),
         expandedStopImminent: _stopIsImminent(stopRows, expandedIndex, clock),
       ),
