@@ -54,7 +54,10 @@ android {
         applicationId = "com.spookysrv.hktransports"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // Android 9 (API 28). Flutter's own floor is 24, but the app is not
+        // offered below 9, so the build declares the release it supports rather
+        // than carrying code paths for systems nobody runs it on.
+        minSdk = 28
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
