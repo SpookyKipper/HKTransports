@@ -16,6 +16,7 @@ class CitybusEtaStatus {
     this.timeMinutes,
     this.timeText,
     this.minutesText,
+    this.destinationText,
   });
 
   final String? statusZh;
@@ -28,6 +29,10 @@ class CitybusEtaStatus {
   /// Literal clock and minutes text from nwp3, for display.
   final String? timeText;
   final String? minutesText;
+
+  /// The popup's destination cell as written, `往: 皇崗口岸,【快速】不停錦田、壆圍及
+  /// 新田` included. [citybusDestinationNote] cuts the route's destination off it.
+  final String? destinationText;
 }
 
 /// Reads Citybus' proprietary nwp3 ETA popup.
@@ -552,11 +557,34 @@ List<CitybusEtaStatus> parseCitybusEtaStatuses(
         timeMinutes: timeMinutes,
         timeText: timeText,
         minutesText: minutesText,
+        destinationText: destination,
       ),
     );
     if (statuses.length >= 3) break;
   }
   return statuses;
+}
+
+/// The words Citybus prints after a departure's destination, such as
+/// `【快速】不停錦田、壆圍及新田` on the express trips of B13.
+///
+/// The popup writes the destination and that wording in one cell,
+/// `往: 皇崗口岸,【快速】不停錦田、壆圍及新田`, because it is the line its own app
+/// shows above the minutes. The route page puts the wording under the row
+/// instead, so it is cut away from the destination here. A cell holding nothing
+/// but the destination has no wording to show, and a cell that does not name the
+/// destination at all is left alone rather than guessed at.
+String? citybusDestinationNote(String destinationText, String destination) {
+  final String text = destinationText.trim();
+  final String target = destination.trim();
+  if (target.isEmpty) return null;
+  final int start = text.indexOf(target);
+  if (start < 0) return null;
+  final String note = text
+      .substring(start + target.length)
+      .replaceFirst(RegExp(r'^[\s,，、;；:：·\-]+'), '')
+      .trim();
+  return note.isEmpty ? null : note;
 }
 
 String _cleanText(String value) {

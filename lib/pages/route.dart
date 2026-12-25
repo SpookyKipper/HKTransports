@@ -2016,6 +2016,31 @@ class _EtaLine extends StatelessWidget {
     final String? trailing = trailingEtaRemark(eta, settings.language);
     final String placedRemark = trailing == null ? remark : '';
 
+    // Citybus writes a trip's own wording — `【快速】不停錦田、壆圍及新田` — after
+    // the departure it belongs to, and the row shows it as a line of its own
+    // underneath instead of running it on inside the row. Other operators keep
+    // their wording where they had it.
+    final String? citybusNote = eta.company == BusCompany.ctb ? trailing : null;
+    final String? rowTrailing = citybusNote == null ? trailing : null;
+    Widget withCitybusNote(Widget row) {
+      if (citybusNote == null) return row;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          row,
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              citybusNote,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     if (time == null) {
       final String? proprietary = _proprietaryOnlyLabel(eta, settings);
       final String message = <String>[
@@ -2027,13 +2052,17 @@ class _EtaLine extends StatelessWidget {
           eta.status(settings.language)!,
         if (eta.distanceLabel(settings.language) != null)
           eta.distanceLabel(settings.language)!,
-        ?trailing,
+        ?rowTrailing,
       ].join(' · ');
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Text(
-          message,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: color),
+      return withCitybusNote(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text(
+            message,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: color),
+          ),
         ),
       );
     }
@@ -2119,28 +2148,33 @@ class _EtaLine extends StatelessWidget {
       if (via.isNotEmpty) via,
     ];
     final String details = segments.skip(1).join(' · ');
-    final List<String> appended = <String>[?status, ?distance, ?trailing];
+    final List<String> appended = <String>[?status, ?distance, ?rowTrailing];
 
     final TextStyle? style = first
         ? Theme.of(context).textTheme.titleMedium?.copyWith(color: color)
         : Theme.of(context).textTheme.bodyMedium?.copyWith(color: color);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: EtaText(
-        base: parts,
-        details: details,
-        appended: appended.isEmpty ? null : appended.join(' · '),
-        appendedKey: etaLiveStatusKey(eta),
-        style: style,
-        color: color,
-        wheelchair: eta.wheelchair,
-        solarPowered: eta.solarPowered,
-        solarLabel: settings.text('太陽能巴士', 'Solar bus'),
-        occupancyPercent: eta.occupancyPercent,
-        occupancyLabel: eta.occupancyLabel(settings.language),
-        doubleWheelchair: eta.doubleWheelchair,
-        doubleWheelchairLabel: settings.text('雙輪椅巴士', 'Double wheelchair bus'),
+    return withCitybusNote(
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: EtaText(
+          base: parts,
+          details: details,
+          appended: appended.isEmpty ? null : appended.join(' · '),
+          appendedKey: etaLiveStatusKey(eta),
+          style: style,
+          color: color,
+          wheelchair: eta.wheelchair,
+          solarPowered: eta.solarPowered,
+          solarLabel: settings.text('太陽能巴士', 'Solar bus'),
+          occupancyPercent: eta.occupancyPercent,
+          occupancyLabel: eta.occupancyLabel(settings.language),
+          doubleWheelchair: eta.doubleWheelchair,
+          doubleWheelchairLabel: settings.text(
+            '雙輪椅巴士',
+            'Double wheelchair bus',
+          ),
+        ),
       ),
     );
   }

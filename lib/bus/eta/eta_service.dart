@@ -447,15 +447,23 @@ class EtaService {
     );
     if (statuses.isEmpty) return const <BusEta>[];
 
+    final bool english = _language == 'en';
+    final String destination = english ? route.dest.en : route.dest.zh;
     final List<BusEta> result = <BusEta>[];
     for (int index = 0; index < statuses.length; index++) {
       final CitybusEtaStatus status = statuses[index];
+      // The popup names the trip's own wording after the destination it serves,
+      // and the row shows that wording underneath rather than inside its line.
+      final String? note = citybusDestinationNote(
+        status.destinationText ?? '',
+        destination,
+      );
       result.add(
         BusEta(
           company: BusCompany.ctb,
           eta: _parseCitybusTime(status.timeText),
-          remarkZh: '',
-          remarkEn: '',
+          remarkZh: english ? '' : note ?? '',
+          remarkEn: english ? note ?? '' : '',
           destZh: route.dest.zh,
           destEn: route.dest.en,
           etaSeq: index + 1,

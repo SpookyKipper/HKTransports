@@ -231,4 +231,46 @@ void main() {
     );
     expect(parseCitybusEtaStatuses(''), isEmpty);
   });
+
+  test('keeps the destination cell a trip wording can be read off', () {
+    final List<CitybusEtaStatus> statuses = parseCitybusEtaStatuses('''
+      <div id="nextbus_listitem">
+        <table><tr>
+          <td><table><tr><td>22:10</td></tr></table></td>
+          <td><table>
+            <tr><td>往: 皇崗口岸,【快速】不停錦田、壆圍及新田</td></tr>
+            <tr><td>11分鐘</td></tr>
+          </table></td>
+        </tr></table>
+      </div>
+    ''');
+
+    expect(statuses.single.minutesText, '11分鐘');
+    expect(statuses.single.destinationText, '往: 皇崗口岸,【快速】不停錦田、壆圍及新田');
+    expect(
+      citybusDestinationNote(statuses.single.destinationText!, '皇崗口岸'),
+      '【快速】不停錦田、壆圍及新田',
+    );
+  });
+
+  test('reads no wording off a cell that only names the destination', () {
+    expect(citybusDestinationNote('往: 皇崗口岸', '皇崗口岸'), isNull);
+    expect(citybusDestinationNote('往: 皇崗口岸，', '皇崗口岸'), isNull);
+  });
+
+  test('reads no wording off a cell that names another destination', () {
+    expect(citybusDestinationNote('往: 蘇屋', '皇崗口岸'), isNull);
+    expect(citybusDestinationNote('', '皇崗口岸'), isNull);
+    expect(citybusDestinationNote('往: 皇崗口岸', ''), isNull);
+  });
+
+  test('reads an English trip wording off the destination cell', () {
+    expect(
+      citybusDestinationNote(
+        'To: Huanggang Port, Express, skipping Kam Tin',
+        'Huanggang Port',
+      ),
+      'Express, skipping Kam Tin',
+    );
+  });
 }
