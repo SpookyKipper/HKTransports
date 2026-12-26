@@ -286,6 +286,24 @@ class RouteMapState extends State<RouteMap>
     return _flightApex(currentZoom, ground);
   }
 
+  /// The flight a camera move makes: [paced] for this page's own speed, the
+  /// engine's own when the reader chose [MapTeleportSpeed.fast].
+  ///
+  /// One place decides it, so the setting holds for every move the map makes:
+  /// opening on the nearest stop, expanding a stop, fitting the bus, fitting
+  /// the whole route, and centring on the reader's own position.
+  @visibleForTesting
+  static CameraAnimation teleportFlight(
+    MapTeleportSpeed speed,
+    CameraAnimation paced,
+  ) {
+    return speed == MapTeleportSpeed.fast ? const CameraAnimation.fly() : paced;
+  }
+
+  /// The speed the reader chose for the map's camera moves.
+  MapTeleportSpeed get _teleportSpeed =>
+      context.read<AppSettings>().mapTeleportSpeed;
+
   /// The middle of [box].
   static Geographic _boxCentre(GeoBox box) {
     return Geographic(
@@ -791,7 +809,12 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       bounds,
       padding: const EdgeInsets.all(32),
-      animation: CameraAnimation.fly(duration: _userFitFlight),
+      // The reader's own position is a move like any other, so the speed set
+      // for the map governs it too.
+      animation: teleportFlight(
+        _teleportSpeed,
+        CameraAnimation.fly(duration: _userFitFlight),
+      ),
     );
   }
 
@@ -996,10 +1019,6 @@ class RouteMapState extends State<RouteMap>
         ? _focusBounds(station, bus)
         : _boundsAround(station.stop.lat, station.stop.lng, _stationFocusSpan);
     final double ground = _distanceKm(camera.center, _boxCentre(target));
-    // One place decides the flight, so the setting holds for every teleport:
-    // opening on the nearest stop, expanding a stop, and fitting the bus.
-    final bool nativeFlight =
-        context.read<AppSettings>().mapTeleportSpeed == MapTeleportSpeed.fast;
     await _fitCameraTo(
       target,
       padding: const EdgeInsets.all(32),
@@ -1018,16 +1037,17 @@ class RouteMapState extends State<RouteMap>
       // wide view asks for the tiles of the whole route at once and paints them
       // in patches while the camera waits there, which flickers far worse than
       // crossing the same zooms in one move.
-      animation: nativeFlight
-          ? const CameraAnimation.fly()
-          : CameraAnimation.fly(
-              duration: _stationFlightDuration(camera, target, ground),
-              peakZoom: stationFlightPeakZoom(
-                camera.zoom,
-                _fitZoom(target),
-                ground,
-              ),
-            ),
+      animation: teleportFlight(
+        _teleportSpeed,
+        CameraAnimation.fly(
+          duration: _stationFlightDuration(camera, target, ground),
+          peakZoom: stationFlightPeakZoom(
+            camera.zoom,
+            _fitZoom(target),
+            ground,
+          ),
+        ),
+      ),
     );
     _restartBusTrailForCamera();
     return withBus && bus != null;
@@ -1908,7 +1928,10 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       _boundsForPoints(points),
       padding: const EdgeInsets.all(44),
-      animation: CameraAnimation.fly(duration: _routeFitFlight),
+      animation: teleportFlight(
+        _teleportSpeed,
+        CameraAnimation.fly(duration: _routeFitFlight),
+      ),
     );
   }
 

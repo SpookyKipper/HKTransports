@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hktransports/bus/state/app_settings.dart';
 import 'package:hktransports/bus/ui/route_map.dart';
+import 'package:maplibre/maplibre.dart';
 
 void main() {
   group('a station flight', () {
@@ -28,6 +30,30 @@ void main() {
       final double faraway = RouteMapState.stationFlightPeakZoom(17, 17, 4)!;
       expect(faraway, lessThan(nearby));
       expect(nearby, lessThan(17));
+    });
+  });
+
+  group('the map teleport speed', () {
+    const CameraAnimation paced = CameraAnimation.fly(
+      duration: Duration(milliseconds: 1500),
+      peakZoom: 15.5,
+    );
+
+    test('gives every move to the engine in fast mode', () {
+      // Fast is the engine's own flight: no duration and no apex, so the pace
+      // and the arc come from the move itself. The reader's own position is a
+      // move like any other, which is why one rule covers all of them.
+      expect(
+        RouteMapState.teleportFlight(MapTeleportSpeed.fast, paced),
+        const CameraAnimation.fly(),
+      );
+    });
+
+    test('keeps the page pacing in balanced mode', () {
+      expect(
+        RouteMapState.teleportFlight(MapTeleportSpeed.balanced, paced),
+        paced,
+      );
     });
   });
 }
