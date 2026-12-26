@@ -1258,12 +1258,10 @@ class _RoutePageState extends State<_RoutePage> {
         title: routeDisplayName(route, settings.language, fullEnglish: true),
         titleTrailing: _RouteTitleMeta(
           company: route.companiesLabel(settings.language),
+          // The row under the title already says which departure this is, so the
+          // tag would only repeat it.
           special: departures.hasVariants
-              ? _RouteDeparturePicker(
-                  departures: departures,
-                  current: route,
-                  settings: settings,
-                )
+              ? null
               : route.isSpecial
               ? _RouteSpecialTag(label: settings.text('特別班', 'Special'))
               : route.companies.contains(BusCompany.nlb)
@@ -1322,6 +1320,18 @@ class _RoutePageState extends State<_RoutePage> {
       ),
       body: Column(
         children: [
+          // The number's departures in this direction, one row across the page:
+          // the list it opens is as wide as this field, and a departure is a line
+          // of description long.
+          if (departures.hasVariants)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: _RouteDeparturePicker(
+                departures: departures,
+                current: route,
+                settings: settings,
+              ),
+            ),
           CitybusSpecialNoticeBanner(route: route),
           KmbServiceChangeBanner(route: route),
           RouteServiceDescription(
@@ -1765,14 +1775,13 @@ class _RouteTitleMeta extends StatelessWidget {
   }
 }
 
-/// The number's departures in this direction, offered where the special tag
-/// used to sit.
+/// The number's departures in this direction, as a row across the page.
 ///
 /// The same number can be served from more than one origin, and Citybus gives
 /// each departure a description of its own. The page shows one of them, so this
-/// is where the reader swaps to another: the chip says which one they are on,
-/// and the menu it opens lists every departure at the width of the screen, with
-/// its origin and its whole description.
+/// row is where the reader swaps to another: `M3EDropdownMenu` sizes its panel to
+/// its field, and the field is the page's width so each departure's description
+/// is read whole.
 class _RouteDeparturePicker extends StatefulWidget {
   const _RouteDeparturePicker({
     required this.departures,
@@ -1789,12 +1798,18 @@ class _RouteDeparturePicker extends StatefulWidget {
 }
 
 class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
-  final GlobalKey _anchorKey = GlobalKey();
-
   /// The description of each departure's trip, by route key. Read once when the
-  /// page opens rather than when the menu does, so the list is complete the
-  /// first time it is shown.
+  /// page opens rather than when the list does, so the rows are complete the
+  /// first time they are shown.
   Map<String, String> _descriptions = const <String, String>{};
+
+  /// The label the row shows when it is closed: the tag the page used to carry.
+  String get _tagLabel => widget.current.isSpecial
+      ? widget.settings.text('特別班', 'Special')
+      : widget.settings.text(
+          '${widget.departures.routes.length} 個班次',
+          '${widget.departures.routes.length} departures',
+        );
 
   @override
   void initState() {
@@ -1832,90 +1847,117 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
     setState(() => _descriptions = descriptions);
   }
 
-  Future<void> _open() async {
-    final BuildContext? anchorContext = _anchorKey.currentContext;
-    if (anchorContext == null) return;
-    final Size screen = MediaQuery.sizeOf(anchorContext);
-    // The menu spans the screen: a departure is a line of description long, and
-    // the menu's own 280 dp cap would cut it.
-    final double width = screen.width - 24;
-    final Rect? anchor = m3eOverlayRectFor(anchorContext);
-    if (anchor == null) return;
-    final String? slug = await showM3EMenu<String>(
-      context: anchorContext,
-      anchor: anchor,
-      preferredWidth: width,
-      themeOverride: M3EMenuTheme.defaults.copyWith(
-        minWidth: width,
-        maxWidth: width,
-        maxHeight: screen.height * 0.7,
-        entryVerticalPadding: 10,
-      ),
-      children: <M3EMenuNode>[
-        for (final RouteEntry route in widget.departures.routes)
-          M3EMenuWidget(
-            value: route.slug,
-            selected: route.key == widget.current.key,
-            semanticLabel: route.orig.get(widget.settings.language),
-            child: _departureRow(route),
-          ),
-      ],
-    );
-    if (!mounted || slug == null || slug == widget.current.slug) return;
+  void _select(List<M3EDropdownItem<String>> selected) {
+    if (selected.isEmpty) return;
+    final String slug = selected.last.value;
+    if (slug == widget.current.slug) return;
     fadeCurrentRouteOut(context);
     context.pushReplacement('/route/$slug?fade=1');
   }
 
-  Widget _departureRow(RouteEntry route) {
+  @override
+  Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final bool selected = route.key == widget.current.key;
-    final String description = (_descriptions[route.key] ?? '').trim();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Text(
-          '${widget.settings.text('往', 'to')} ${route.dest.get(widget.settings.language)}',
-          maxLines: 2,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: selected ? scheme.primary : null,
-            fontWeight: selected ? FontWeight.w600 : null,
-          ),
-        ),
-        Text(
-          route.orig.get(widget.settings.language),
-          maxLines: 2,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        if (description.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              description,
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
-            ),
+    final String language = widget.settings.language;
+    return M3EDropdownMenu<String>(
+      // The closed field reads the selected item's label, so that one carries the
+      // tag; the open list draws its own rows and never shows it.
+      items: <M3EDropdownItem<String>>[
+        for (final RouteEntry route in widget.departures.routes)
+          M3EDropdownItem<String>(
+            label: route.key == widget.current.key
+                ? _tagLabel
+                : '${widget.settings.text('往', 'to')} ${route.dest.get(language)}',
+            value: route.slug,
+            selected: route.key == widget.current.key,
           ),
       ],
+      singleSelect: true,
+      showChipAnimation: false,
+      containerRadius: 12,
+      fieldStyle: M3EDropdownFieldStyle(
+        backgroundColor: scheme.primaryContainer,
+        foregroundColor: scheme.onPrimaryContainer,
+        border: BorderSide.none,
+        focusedBorder: BorderSide.none,
+        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+        showArrow: false,
+        suffixIcon: Icon(
+          Icons.arrow_drop_down,
+          size: 20,
+          color: scheme.onPrimaryContainer,
+        ),
+        selectedTextStyle: theme.textTheme.labelLarge?.copyWith(
+          color: scheme.onPrimaryContainer,
+          fontWeight: FontWeight.w600,
+        ),
+        borderRadius: BorderRadius.circular(12),
+        selectedBorderRadius: 12,
+      ),
+      dropdownStyle: M3EDropdownPanelStyle(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+        contentPadding: const EdgeInsets.all(6),
+      ),
+      itemBuilder:
+          (
+            M3EDropdownItem<String> item, {
+            required bool selected,
+            required VoidCallback onTap,
+          }) => _departureRow(item, onTap: onTap, selected: selected),
+      onSelectionChanged: _select,
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final String label = widget.current.isSpecial
-        ? widget.settings.text('特別班', 'Special')
-        : widget.settings.text(
-            '${widget.departures.routes.length} 個班次',
-            '${widget.departures.routes.length} departures',
-          );
-    return KeyedSubtree(
-      key: _anchorKey,
-      child: M3EChip(
-        label: label,
-        trailing: const Icon(Icons.arrow_drop_down, size: 18),
-        onPressed: _open,
+  Widget _departureRow(
+    M3EDropdownItem<String> item, {
+    required VoidCallback onTap,
+    required bool selected,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final String language = widget.settings.language;
+    final RouteEntry route = widget.departures.routes.firstWhere(
+      (RouteEntry candidate) => candidate.slug == item.value,
+      orElse: () => widget.current,
+    );
+    final String description = (_descriptions[route.key] ?? '').trim();
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              '${widget.settings.text('往', 'to')} ${route.dest.get(language)}',
+              maxLines: 2,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: selected ? scheme.primary : null,
+                fontWeight: selected ? FontWeight.w600 : null,
+              ),
+            ),
+            Text(
+              route.orig.get(language),
+              maxLines: 2,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            if (description.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  description,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.primary,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
