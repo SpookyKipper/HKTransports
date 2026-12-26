@@ -84,6 +84,17 @@ class CitybusRoutelistService {
     return reader?.routeData(route, language);
   }
 
+  /// The Citybus row [route] is, or null where its stops are only part of one.
+  ///
+  /// See [CitybusRoutelistReader.rowKeyFor]: 101's 聯邦新樓, 卑路乍街 departure is
+  /// the first 33 of the 35 stops Citybus gives that direction, so it is a trip of
+  /// its own and not row 10499.
+  Future<String?> rowKeyFor(RouteEntry route, String language) async {
+    if (!route.companies.contains(BusCompany.ctb)) return null;
+    final CitybusRoutelistReader? reader = await _readerFor(language);
+    return reader?.rowKeyFor(route, language);
+  }
+
   /// The departures Citybus publishes for [route]'s number in its direction, as
   /// route entries the page can open.
   ///
