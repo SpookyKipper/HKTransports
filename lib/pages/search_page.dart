@@ -413,7 +413,6 @@ class _SearchPageState extends State<SearchPage> {
                                     _RouteDepartureLine(
                                       route: departure,
                                       settings: settings,
-                                      selected: departure.key == route.key,
                                       onTap: () {
                                         repository.addRecent(departure);
                                         context.push(
@@ -519,13 +518,11 @@ class _RouteDepartureLine extends StatelessWidget {
   const _RouteDepartureLine({
     required this.route,
     required this.settings,
-    required this.selected,
     required this.onTap,
   });
 
   final RouteEntry route;
   final AppSettings settings;
-  final bool selected;
   final VoidCallback onTap;
 
   @override
@@ -547,10 +544,7 @@ class _RouteDepartureLine extends StatelessWidget {
                     '${settings.text('往', 'to')} ${route.dest.get(settings.language)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: selected ? scheme.primary : null,
-                      fontWeight: selected ? FontWeight.w600 : null,
-                    ),
+                    style: theme.textTheme.bodyMedium,
                   ),
                 ),
                 if (route.isSpecial) ...[
