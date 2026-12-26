@@ -1325,7 +1325,7 @@ class _RoutePageState extends State<_RoutePage> {
           // of description long.
           if (departures.hasVariants)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: _RouteDeparturePicker(
                 departures: departures,
                 current: route,
@@ -1811,6 +1811,13 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
           '${widget.departures.routes.length} departures',
         );
 
+  /// What the closed row reads: the departure's own description when it has one,
+  /// so the row says what the reader is on rather than only that it is special.
+  String get _chipLabel {
+    final String description = (_descriptions[widget.current.key] ?? '').trim();
+    return description.isEmpty ? _tagLabel : description;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1867,7 +1874,7 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
         for (final RouteEntry route in widget.departures.routes)
           M3EDropdownItem<String>(
             label: route.key == widget.current.key
-                ? _tagLabel
+                ? _chipLabel
                 : '${widget.settings.text('往', 'to')} ${route.dest.get(language)}',
             value: route.slug,
             selected: route.key == widget.current.key,
@@ -1875,6 +1882,21 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
       ],
       singleSelect: true,
       showChipAnimation: false,
+      // One selected departure, drawn by [selectedItemBuilder]; wrapping keeps it
+      // inside the field so the text can be scaled to fit.
+      chipStyle: const M3EDropdownChipStyle(wrap: true),
+      selectedItemBuilder: (M3EDropdownItem<String> item) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          item.label,
+          maxLines: 1,
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: scheme.onPrimaryContainer,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
       containerRadius: 12,
       fieldStyle: M3EDropdownFieldStyle(
         backgroundColor: scheme.primaryContainer,
@@ -1895,10 +1917,6 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
         borderRadius: BorderRadius.circular(12),
         selectedBorderRadius: 12,
       ),
-      dropdownStyle: M3EDropdownPanelStyle(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.6,
-        contentPadding: const EdgeInsets.all(6),
-      ),
       itemBuilder:
           (
             M3EDropdownItem<String> item, {
@@ -1915,7 +1933,9 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
     required bool selected,
   }) {
     final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
+    // The expanded surface is the widget's own, so its rows are coloured from
+    // the same scheme rather than the page's.
+    final M3EColorScheme scheme = M3ETheme.of(context).colorScheme;
     final String language = widget.settings.language;
     final RouteEntry route = widget.departures.routes.firstWhere(
       (RouteEntry candidate) => candidate.slug == item.value,
