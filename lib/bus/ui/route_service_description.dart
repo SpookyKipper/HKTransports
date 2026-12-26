@@ -92,9 +92,7 @@ Future<String> _citybusDescription(
   String language,
   bool enabled,
 ) {
-  if (!enabled ||
-      !route.isSpecial ||
-      !route.companies.contains(BusCompany.ctb)) {
+  if (!enabled || !route.companies.contains(BusCompany.ctb)) {
     return Future<String>.value('');
   }
   return _read(

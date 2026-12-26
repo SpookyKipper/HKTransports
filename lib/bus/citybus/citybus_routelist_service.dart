@@ -76,8 +76,14 @@ class CitybusRoutelistService {
     return reader?.routeData(route, language);
   }
 
+  /// The trip's own wording for [route], or null when Citybus has none.
+  ///
+  /// A number's departures each carry the wording of the trip they run, and a
+  /// plain departure can carry one too — `h1` on a weekday reads `平日經銅鑼灣`.
+  /// The reader answers null for the normal route's own `正常路線`, so the words
+  /// come back only when they describe something.
   Future<String?> specialDescription(RouteEntry route, String language) {
-    if (!route.isSpecial || !route.companies.contains(BusCompany.ctb)) {
+    if (!route.companies.contains(BusCompany.ctb)) {
       return Future<String?>.value(null);
     }
     final String locale = language == 'en' ? 'en' : 'zh';
