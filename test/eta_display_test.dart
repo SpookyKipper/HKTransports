@@ -236,6 +236,67 @@ void main() {
     );
   });
 
+  test('a board claiming the bus is here takes the stop\'s distances', () {
+    // What the popup actually answers at 14's 斜炮頂: two rows `即將到達` with no
+    // 距離 at all, one row with `距離: 6.7公里`. The second row is fifteen minutes
+    // out, so those words cannot be its, and the number beside the third row was
+    // read off the same board.
+    BusEta arriving(int seconds) => BusEta(
+      company: BusCompany.ctb,
+      eta: DateTime.now().toUtc().add(Duration(seconds: seconds)),
+      remarkZh: '',
+      remarkEn: '',
+      destZh: '',
+      destEn: '',
+      etaSeq: 1,
+      statusZh: '即將到達',
+      statusEn: 'Arriving',
+    );
+    final BusEta fifteenOut = arriving(15 * 60);
+    final BusEta withDistance = BusEta(
+      company: BusCompany.ctb,
+      eta: DateTime.now().toUtc().add(const Duration(minutes: 31)),
+      remarkZh: '',
+      remarkEn: '',
+      destZh: '',
+      destEn: '',
+      etaSeq: 3,
+      distanceKm: 6.7,
+    );
+    expect(etaDistanceIsStale(fifteenOut), isTrue);
+    expect(stopDistancesAreStale(<BusEta>[fifteenOut, withDistance]), isTrue);
+    expect(
+      etaDistanceLabel(<BusEta>[fifteenOut, withDistance], withDistance, 'zh'),
+      isNull,
+    );
+    // The bus it names is not standing at the stop, whatever its words said.
+    expect(etaBusAtStop(fifteenOut), isFalse);
+    // Under the minute the words are the row's own and the stop keeps its
+    // distances.
+    final BusEta arrivingNow = arriving(20);
+    expect(etaDistanceIsStale(arrivingNow), isFalse);
+    expect(
+      etaBusAtStop(
+        BusEta(
+          company: BusCompany.ctb,
+          eta: DateTime.now().toUtc().add(const Duration(seconds: 20)),
+          remarkZh: '',
+          remarkEn: '',
+          destZh: '',
+          destEn: '',
+          etaSeq: 1,
+          statusZh: '已到達',
+          statusEn: 'Arrived',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      etaDistanceLabel(<BusEta>[arrivingNow, withDistance], withDistance, 'zh'),
+      '6.7 公里',
+    );
+  });
+
   test('counts from the clock when the board claims the bus is here', () {
     BusEta citybusRow(int seconds, {double? distanceKm}) => BusEta(
       company: BusCompany.ctb,

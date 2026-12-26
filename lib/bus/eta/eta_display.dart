@@ -76,10 +76,15 @@ bool etaArrivedAtStop(BusEta eta) {
 ///
 /// A stop whose row says this cannot be the stop the bus is heading for: the bus
 /// is on it, and the next one it calls at is the stop after it.
+///
+/// The words only count while they are still this departure's: past the minute
+/// the row drops them ([etaStatusLabel]), so a stop whose `已到達` was dropped is
+/// not a stop the bus is standing on.
 bool etaBusAtStop(BusEta eta) {
   if (etaArrivedAtStop(eta)) return true;
   final double? distance = etaReadableDistanceKm(eta);
   if (distance != null && distance <= 0) return true;
+  if (_statusIsStale(eta)) return false;
   final String text = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
       .toLowerCase();
   return _statusArrived(eta) ||
@@ -99,6 +104,13 @@ const int staleDistanceMinutes = 10;
 /// kilometre the walk treats as road still to drive, so a bus a few streets away
 /// keeps its number.
 bool etaDistanceIsStale(BusEta eta) {
+  // The board's words for a bus at the stop are dropped past
+  // [staleArrivedStatusSeconds] because a departure that long out cannot be
+  // there. The reading that came with them cannot be this departure's either, so
+  // a row claiming `已到達` or `即將到達` a minute or more out carries no distance
+  // — the popup sends those words with no `距離` at all, which is why the row
+  // looked like it had simply lost its number.
+  if (_statusIsStale(eta)) return true;
   final double? distance = eta.distanceKm;
   if (distance == null || distance >= unarrivedDistanceKm) return false;
   final int? minutes = etaMinutesAway(eta);
