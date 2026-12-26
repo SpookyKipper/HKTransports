@@ -307,6 +307,10 @@ void main() {
     expect(inboundData!.bound, 'I');
     expect(inboundData.stops.length, 7);
     expect(inboundData.stops.first.stopId, '0024');
+    // Citybus counts along the whole line, so the departure that begins partway
+    // along it prints the numbers it begins at.
+    expect(inboundData.stopNumbers, <int>[24, 25, 26, 27, 28, 29, 30]);
+    expect(outboundData.stopNumbers, isNull);
   });
 
   test('prepares indexes before the database is stored', () {

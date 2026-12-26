@@ -69,6 +69,26 @@ class CitybusRouteData {
   final String? routingRemark;
   final String? variantDescription;
 
+  /// The number Citybus gives each stop, or null where it numbers them 1, 2, 3
+  /// anyway.
+  ///
+  /// Citybus counts along the whole line and both directions share one route
+  /// index, so a departure that begins partway along it carries the numbers it
+  /// begins at: 14's 赤柱炮台 departures print 24 upwards, as Citybus' own app
+  /// does. A run that starts at the first stop needs nothing carried: its own
+  /// position is the number.
+  List<int>? get stopNumbers {
+    bool beyondTheList = false;
+    final List<int> numbers = <int>[
+      for (int index = 0; index < stops.length; index++)
+        stops[index].routeSeq ?? index + 1,
+    ];
+    for (int index = 0; index < numbers.length; index++) {
+      if (numbers[index] != index + 1) beyondTheList = true;
+    }
+    return beyondTheList ? numbers : null;
+  }
+
   String? get specialDescription {
     final String? variant = _nonNormalDescription(variantDescription);
     if (variant != null) {

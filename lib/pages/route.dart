@@ -71,6 +71,7 @@ class RoutePageRoute extends StatefulWidget {
 
 class _RoutePageRouteState extends State<RoutePageRoute> {
   RouteEntry? _citybusRoute;
+  List<int>? _citybusStopNumbers;
 
   @override
   void initState() {
@@ -83,6 +84,7 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.slug != widget.slug) {
       _citybusRoute = null;
+      _citybusStopNumbers = null;
       unawaited(_readCitybusRoute());
     }
   }
@@ -104,12 +106,15 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     final List<CitybusStopData> stops =
         data?.stops ?? const <CitybusStopData>[];
     if (!mounted || stops.isEmpty) return;
-    if (listEquals(<String>[
+    final List<int>? numbers = data?.stopNumbers;
+    final bool sameStops = listEquals(<String>[
       for (final CitybusStopData stop in stops) stop.stopId,
-    ], route.stops[BusCompany.ctb])) {
-      return;
-    }
-    setState(() => _citybusRoute = _withCitybusStops(route, stops));
+    ], route.stops[BusCompany.ctb]);
+    if (sameStops && numbers == null) return;
+    setState(() {
+      _citybusRoute = sameStops ? route : _withCitybusStops(route, stops);
+      _citybusStopNumbers = numbers;
+    });
   }
 
   /// [route] carrying the departure's own stops and fares from Citybus.
@@ -180,19 +185,35 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     }
     return _RoutePage(
       key: ValueKey<String>(
-        '${route.key}|${route.stops[BusCompany.ctb]?.join(',') ?? ''}',
+        '${route.key}|${route.stops[BusCompany.ctb]?.join(',') ?? ''}'
+        '|${_citybusStopNumbers?.join(',') ?? ''}',
       ),
       route: route,
       initialStopId: widget.initialStopId,
+      stopNumbers: _citybusStopNumbers,
     );
   }
 }
 
 class _RoutePage extends StatefulWidget {
-  const _RoutePage({super.key, required this.route, this.initialStopId});
+  const _RoutePage({
+    super.key,
+    required this.route,
+    this.initialStopId,
+    this.stopNumbers,
+  });
 
   final RouteEntry route;
   final String? initialStopId;
+
+  /// The number each stop prints, where the operator numbers its own stops.
+  ///
+  /// Citybus counts along the whole line, so a departure that begins partway
+  /// along it is numbered from where it begins: 14's 赤柱炮台 departures print
+  /// 24 upwards, the same numbers Citybus' own app shows. Empty where the
+  /// operator keeps no numbering of its own, and the row prints its place in the
+  /// list instead.
+  final List<int>? stopNumbers;
 
   @override
   State<_RoutePage> createState() => _RoutePageState();
@@ -1545,6 +1566,16 @@ class _RoutePageState extends State<_RoutePage> {
     );
   }
 
+  /// The number stop [index] prints: the operator's own where it counts its
+  /// stops, and the stop's place in this departure's list otherwise.
+  int _stopNumber(int index) {
+    final List<int>? numbers = widget.stopNumbers;
+    if (numbers == null || index < 0 || index >= numbers.length) {
+      return index + 1;
+    }
+    return numbers[index];
+  }
+
   Widget _buildStopHeader(
     BuildContext context,
     BusRepository repository,
@@ -1582,7 +1613,7 @@ class _RoutePageState extends State<_RoutePage> {
             height: 48,
             child: Center(
               child: Text(
-                '${index + 1}',
+                '${_stopNumber(index)}',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
