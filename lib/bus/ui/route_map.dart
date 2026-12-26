@@ -994,15 +994,21 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       target,
       padding: const EdgeInsets.all(32),
-      // The engine's own flight works out from the move itself how far the
-      // camera has to pull out to land on the stop, so nothing here paces it.
-      // Ours is the same journey with a floor and a ceiling on its speed, which
-      // is what keeps two neighbouring stops from crawling and a flight across
-      // the territory from being over in a blink. Flying out to a held wide view
-      // and in from it was tried and reverted: the wide view asks for the tiles
-      // of the whole route at once and paints them in patches while the camera
-      // waits there, which flickers far worse than crossing the same zooms in
-      // one move.
+      // The engine's own flight is left bare: no duration, no apex, so it works
+      // the pacing and the arc out from the move itself. That arc only appears
+      // when the move also changes zoom, which is why the flight that opens the
+      // page — whole-territory view down to one stop — reads as a flight while a
+      // hop between two neighbouring stops is a quick flat pan. That is the move
+      // the setting asks for, measured on the device: a 300 m hop is moving at
+      // +0.4 s and still by about a second, and it was left that way on purpose.
+      //
+      // Ours is the same journey with a floor and a ceiling on its speed, and an
+      // apex named even when the zoom does not change, which is what keeps two
+      // neighbouring stops from crawling and gives a flat hop something to read.
+      // Flying out to a held wide view and in from it was tried and reverted: the
+      // wide view asks for the tiles of the whole route at once and paints them
+      // in patches while the camera waits there, which flickers far worse than
+      // crossing the same zooms in one move.
       animation: nativeFlight
           ? const CameraAnimation.fly()
           : CameraAnimation.fly(
