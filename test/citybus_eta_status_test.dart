@@ -248,28 +248,29 @@ void main() {
     expect(statuses.single.minutesText, '11分鐘');
     expect(statuses.single.destinationText, '往: 皇崗口岸,【快速】不停錦田、壆圍及新田');
     expect(
-      citybusDestinationNote(statuses.single.destinationText!, '皇崗口岸'),
+      citybusDestinationNote(statuses.single.destinationText!),
       '【快速】不停錦田、壆圍及新田',
     );
   });
 
-  test('reads no wording off a cell that only names the destination', () {
-    expect(citybusDestinationNote('往: 皇崗口岸', '皇崗口岸'), isNull);
-    expect(citybusDestinationNote('往: 皇崗口岸，', '皇崗口岸'), isNull);
-  });
+  test(
+    'reads a wording whose destination the route data spells another way',
+    () {
+      // 14's popup names the stop's destination, 西灣河(嘉亨灣), which is not what
+      // the route data holds, so the wording has to come from the comma alone.
+      expect(citybusDestinationNote('往: 西灣河(嘉亨灣),經馬坑'), '經馬坑');
+    },
+  );
 
-  test('reads no wording off a cell that names another destination', () {
-    expect(citybusDestinationNote('往: 蘇屋', '皇崗口岸'), isNull);
-    expect(citybusDestinationNote('', '皇崗口岸'), isNull);
-    expect(citybusDestinationNote('往: 皇崗口岸', ''), isNull);
+  test('reads no wording off a cell whose comma has nothing after it', () {
+    expect(citybusDestinationNote('往: 皇崗口岸'), isNull);
+    expect(citybusDestinationNote('往: 皇崗口岸，'), isNull);
+    expect(citybusDestinationNote(''), isNull);
   });
 
   test('reads an English trip wording off the destination cell', () {
     expect(
-      citybusDestinationNote(
-        'To: Huanggang Port, Express, skipping Kam Tin',
-        'Huanggang Port',
-      ),
+      citybusDestinationNote('To: Huanggang Port, Express, skipping Kam Tin'),
       'Express, skipping Kam Tin',
     );
   });

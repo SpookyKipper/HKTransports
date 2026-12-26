@@ -566,24 +566,23 @@ List<CitybusEtaStatus> parseCitybusEtaStatuses(
 }
 
 /// The words Citybus prints after a departure's destination, such as
-/// `【快速】不停錦田、壆圍及新田` on the express trips of B13.
+/// `【快速】不停錦田、壆圍及新田` on the express trips of B13 or `經馬坑` on 14.
 ///
 /// The popup writes the destination and that wording in one cell,
 /// `往: 皇崗口岸,【快速】不停錦田、壆圍及新田`, because it is the line its own app
-/// shows above the minutes. The route page puts the wording under the row
-/// instead, so it is cut away from the destination here. A cell holding nothing
-/// but the destination has no wording to show, and a cell that does not name the
-/// destination at all is left alone rather than guessed at.
-String? citybusDestinationNote(String destinationText, String destination) {
+/// shows above the minutes, and the comma is what separates the two. The route
+/// page puts the wording under the row instead, so everything after the first
+/// comma becomes the note — the cell is not matched against the route's own
+/// destination, because the popup names the stop's destination rather than ours
+/// (`西灣河(嘉亨灣)` here against another spelling in the route data), and a
+/// wording that only appears on some departures would then go missing on the
+/// rest. A comma the destination itself carries would split there, which the
+/// wording survives: the rest of the cell stays whole, `、` and `,` included.
+String? citybusDestinationNote(String destinationText) {
   final String text = destinationText.trim();
-  final String target = destination.trim();
-  if (target.isEmpty) return null;
-  final int start = text.indexOf(target);
-  if (start < 0) return null;
-  final String note = text
-      .substring(start + target.length)
-      .replaceFirst(RegExp(r'^[\s,，、;；:：·\-]+'), '')
-      .trim();
+  final int comma = text.indexOf(RegExp(r'[,，]'));
+  if (comma < 0) return null;
+  final String note = text.substring(comma + 1).trim();
   return note.isEmpty ? null : note;
 }
 
