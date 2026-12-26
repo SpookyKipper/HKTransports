@@ -313,6 +313,42 @@ void main() {
     expect(outboundData.stopNumbers, isNull);
   });
 
+  test('one departure per Citybus route row', () {
+    // 796P towards 尖沙咀東 comes twice in the bundled list — an `O` entry and an
+    // `OI` one — where Citybus has the single route 10958.
+    for (int seq = 1; seq <= 3; seq++) {
+      database.execute(
+        'INSERT INTO ROUTESTOP (COMPANY_CODE, SERVICE_NO, ROUTE_INDEX, '
+        'BSA_SEQ, STOP_ID, ADULT_FARE, DESC_NAME) '
+        "VALUES ('CTB', '796P', 400, $seq, '10$seq', 12.1, '尖沙咀東')",
+      );
+    }
+    database.execute(
+      "INSERT INTO ROUTE (COMPANY_CODE, SERVICE_NO, DIRECTION, DEST_LOCATION, "
+      "ROUTING_SEQ, BOUND, WEB_ORIGIN, WEB_DESTIN, WEB_SHOW, ROUTE_RDV, RDV, "
+      "ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ) VALUES "
+      "('CTB', '796P', 'O', 'TST', 1, 'O', '將軍澳站', '尖沙咀東', 'Y', "
+      "'0796P-TST-1', '796P-TST-1', '正常路線', '正常路線', 400, 1)",
+    );
+    RouteEntry departure(String serviceType, String bound) => _route(
+      routeNumber: '796P',
+      serviceType: serviceType,
+      orig: const Terminal(en: 'Tseung Kwan O Station', zh: '將軍澳站'),
+      dest: const Terminal(en: 'Tsim Sha Tsui East', zh: '尖沙咀東'),
+      bound: bound,
+      stops: <String>['101', '102', '103'],
+    );
+    final RouteEntry plain = departure('1', 'O');
+    final RouteEntry circular = departure('2', 'O');
+
+    final List<RouteEntry> unique = reader.uniqueDepartures(<RouteEntry>[
+      plain,
+      circular,
+    ], 'zh');
+    expect(unique, hasLength(1));
+    expect(unique.single.key, plain.key);
+  });
+
   test('prepares indexes before the database is stored', () {
     prepareCitybusRoutelistDatabase(database);
     final ResultSet indexes = database.select(
@@ -344,6 +380,7 @@ void main() {
 
 RouteEntry _route({
   String routeNumber = '792M',
+  String serviceType = '1',
   required Terminal orig,
   required Terminal dest,
   required String bound,
@@ -353,7 +390,7 @@ RouteEntry _route({
     key: '$routeNumber+1+${orig.en}+${dest.en}',
     slug: '$routeNumber-ctb',
     route: routeNumber,
-    serviceType: '1',
+    serviceType: serviceType,
     companies: <BusCompany>[BusCompany.ctb],
     orig: orig,
     dest: dest,

@@ -84,6 +84,18 @@ class CitybusRoutelistService {
     return reader?.routeData(route, language);
   }
 
+  /// [routes] with the entries Citybus does not publish as departures of their
+  /// own taken out; see [CitybusRoutelistReader.uniqueDepartures].
+  Future<List<RouteEntry>> uniqueDepartures(
+    Iterable<RouteEntry> routes,
+    String language,
+  ) async {
+    final List<RouteEntry> list = routes.toList(growable: false);
+    final CitybusRoutelistReader? reader = await _readerFor(language);
+    if (reader == null) return list;
+    return reader.uniqueDepartures(list, language);
+  }
+
   /// The trip's own wording for [route], or null when Citybus has none.
   ///
   /// A number's departures each carry the wording of the trip they run, and a

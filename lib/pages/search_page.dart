@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:hktransports/bus/citybus/citybus_routelist_service.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
 import 'package:hktransports/bus/data/route_departures.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
@@ -31,6 +33,52 @@ class _SearchPageState extends State<SearchPage> {
 
   /// The numbers the list has opened, each with the direction it was opened in.
   final Set<String> _openDepartures = <String>{};
+
+  /// The rows of the last search once Citybus has answered which bundled entries
+  /// are one departure, and what that answer was for.
+  List<RouteDepartures>? _citybusGroups;
+  String? _citybusGroupsKey;
+
+  /// [groups] with the departures Citybus does not publish taken out of them.
+  ///
+  /// Citybus publishes 796P towards 尖沙咀東 once, where the bundled list holds an
+  /// `O` entry and an `OI` one for it, so the shape of the list is Citybus'
+  /// answer. That answer is read from its database asynchronously, so the rows
+  /// are drawn grouped as bundled and redrawn when it arrives.
+  List<RouteDepartures> _citybusOnlyGroups(
+    AppSettings settings,
+    List<RouteDepartures> groups,
+  ) {
+    if (!settings.isProprietaryEnabled(ProprietaryEndpoint.citybusDatabase)) {
+      return groups;
+    }
+    final String key = '$_query|${_category.name}|${settings.language}';
+    if (key != _citybusGroupsKey) {
+      _citybusGroupsKey = key;
+      _citybusGroups = null;
+      final String language = settings.language;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_resolveGroups(groups, key, language));
+      });
+    }
+    return _citybusGroups ?? groups;
+  }
+
+  Future<void> _resolveGroups(
+    List<RouteDepartures> groups,
+    String key,
+    String language,
+  ) async {
+    final List<RouteDepartures> resolved = <RouteDepartures>[];
+    for (final RouteDepartures group in groups) {
+      final List<RouteEntry> routes = await CitybusRoutelistService.instance
+          .uniqueDepartures(group.routes, language);
+      resolved.add(RouteDepartures(routes: routes));
+    }
+    if (!mounted || key != _citybusGroupsKey) return;
+    setState(() => _citybusGroups = resolved);
+  }
 
   void _appendNumber(String value) {
     setState(() => _query += value);
@@ -76,7 +124,10 @@ class _SearchPageState extends State<SearchPage> {
     // One row per number and bound, with the departures listed under it: a
     // special trip is published as an entry of its own, and the reader wants the
     // number, not every departure of it.
-    final List<RouteDepartures> groups = groupRouteDepartures(results);
+    final List<RouteDepartures> groups = _citybusOnlyGroups(
+      settings,
+      groupRouteDepartures(results),
+    );
     final double leftColumnWidth = results.fold<double>(
       routeCompactColumnWidth,
       (double width, RouteEntry route) =>

@@ -1025,7 +1025,8 @@ class _CitybusSpecialNoticeBannerState
     final ProprietaryNotice notice = notices.first;
     final Uri? url = notice.url;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      // The notice stands on its own, so it keeps the same room above and below.
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       child: Material(
         color: colors.secondaryContainer,
         borderRadius: BorderRadius.circular(12),

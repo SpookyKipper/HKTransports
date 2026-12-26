@@ -72,6 +72,7 @@ class RoutePageRoute extends StatefulWidget {
 class _RoutePageRouteState extends State<RoutePageRoute> {
   RouteEntry? _citybusRoute;
   List<int>? _citybusStopNumbers;
+  RouteDepartures? _departures;
 
   @override
   void initState() {
@@ -85,6 +86,7 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     if (oldWidget.slug != widget.slug) {
       _citybusRoute = null;
       _citybusStopNumbers = null;
+      _departures = null;
       unawaited(_readCitybusRoute());
     }
   }
@@ -101,6 +103,11 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     // page leads with; replacing the other company's list there would leave the
     // rows and their ETA reads on stop lists of different lengths.
     if (route.primaryCompany != BusCompany.ctb) return;
+    // The number's departures are Citybus' own rows: the bundled list can carry
+    // two entries for one of them, and with Citybus answering they are one.
+    final RouteDepartures bundled = repository.routeDepartures(route);
+    final List<RouteEntry> unique = await CitybusRoutelistService.instance
+        .uniqueDepartures(bundled.routes, settings.language);
     final CitybusRouteData? data = await CitybusRoutelistService.instance
         .routeFor(route, settings.language);
     final List<CitybusStopData> stops =
@@ -110,10 +117,14 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     final bool sameStops = listEquals(<String>[
       for (final CitybusStopData stop in stops) stop.stopId,
     ], route.stops[BusCompany.ctb]);
-    if (sameStops && numbers == null) return;
     setState(() {
-      _citybusRoute = sameStops ? route : _withCitybusStops(route, stops);
+      _citybusRoute = sameStops
+          ? _citybusRoute
+          : _withCitybusStops(route, stops);
       _citybusStopNumbers = numbers;
+      _departures = unique.length == bundled.routes.length
+          ? null
+          : RouteDepartures(routes: plainDepartureFirst(unique));
     });
   }
 
@@ -191,6 +202,7 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
       route: route,
       initialStopId: widget.initialStopId,
       stopNumbers: _citybusStopNumbers,
+      departures: _departures,
     );
   }
 }
@@ -201,10 +213,15 @@ class _RoutePage extends StatefulWidget {
     required this.route,
     this.initialStopId,
     this.stopNumbers,
+    this.departures,
   });
 
   final RouteEntry route;
   final String? initialStopId;
+
+  /// The number's departures as Citybus publishes them, where its database is
+  /// the one answering; null leaves the bundled grouping alone.
+  final RouteDepartures? departures;
 
   /// The number each stop prints, where the operator numbers its own stops.
   ///
@@ -1385,7 +1402,8 @@ class _RoutePageState extends State<_RoutePage> {
     // The number's other departures in this direction: Citybus publishes a
     // special trip as an entry of its own, same number and same bound, so the
     // page offers them as a choice rather than as a separate route.
-    final RouteDepartures departures = repository.routeDepartures(route);
+    final RouteDepartures departures =
+        widget.departures ?? repository.routeDepartures(route);
     final ({BusEta eta, int stopIndex, bool atStop})? nextBus = _nextBusForMap(
       settings,
     );
@@ -1395,11 +1413,7 @@ class _RoutePageState extends State<_RoutePage> {
         title: routeDisplayName(route, settings.language, fullEnglish: true),
         titleTrailing: _RouteTitleMeta(
           company: route.companiesLabel(settings.language),
-          // The row under the title already says which departure this is, so the
-          // tag would only repeat it.
-          special: departures.hasVariants
-              ? null
-              : route.isSpecial
+          special: route.isSpecial
               ? _RouteSpecialTag(label: settings.text('特別班', 'Special'))
               : route.companies.contains(BusCompany.nlb)
               ? NlbRouteSpecialTag(
@@ -2159,9 +2173,23 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(
-                  '${widget.settings.text('往', 'to')} ${route.dest.get(language)}',
-                  style: labelStyle,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Text(
+                      '${widget.settings.text('往', 'to')} '
+                      '${route.dest.get(language)}',
+                      style: labelStyle,
+                    ),
+                    // The trip the row is: the app bar says the same of the
+                    // departure the page is showing.
+                    if (route.isSpecial)
+                      _RouteSpecialTag(
+                        label: widget.settings.text('特別班', 'Special'),
+                      ),
+                  ],
                 ),
                 Text(route.orig.get(language), style: supportingStyle),
                 if (description.isNotEmpty)
