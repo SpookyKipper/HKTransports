@@ -236,9 +236,7 @@ class _RoutePageState extends State<_RoutePage> {
       _mapKey.currentState?.fitWholeRoute();
       return;
     }
-    // The page opens on this stop, so the camera has no other move to match:
-    // the engine's own flight is the one that reads right here.
-    _applyStationFocus(nearest.index, nativeFlight: true);
+    _applyStationFocus(nearest.index);
   }
 
   ({int index, double distance})? _nearestStation(
@@ -261,11 +259,11 @@ class _RoutePageState extends State<_RoutePage> {
     return (index: nearestIndex, distance: nearestDistance);
   }
 
-  void _applyStationFocus(int index, {bool nativeFlight = false}) {
+  void _applyStationFocus(int index) {
     if (!mounted) return;
     setState(() => _expandedIndex = index);
     _startRefresh(index);
-    _mapKey.currentState?.focusStation(index, nativeFlight: nativeFlight);
+    _mapKey.currentState?.focusStation(index);
     _scrollToStation(index);
   }
 

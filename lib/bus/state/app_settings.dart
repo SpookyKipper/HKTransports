@@ -14,6 +14,28 @@ enum AutoUpdateNetwork { wifiOnly, wifiOrMobile }
 /// than following the app's language setting.
 enum MapStyleChoice { landsDepartment, liberty }
 
+/// How the camera crosses the map when it teleports to another stop.
+///
+/// [fast] hands the move to the engine's own flight, which works out its pace
+/// and apex from the distance alone. [balanced] uses the page's own flight,
+/// which is tuned to a minimum and a maximum speed so a neighbouring stop and a
+/// stop across the territory both read as one move rather than a snap or a
+/// crawl. The choice covers every teleport: opening the page on the stop nearest
+/// the reader, expanding a stop, and fitting a stop together with its bus.
+enum MapTeleportSpeed { fast, balanced }
+
+extension MapTeleportSpeedInfo on MapTeleportSpeed {
+  String label(String language) {
+    final bool zh = language != 'en';
+    switch (this) {
+      case MapTeleportSpeed.fast:
+        return zh ? '快速' : 'Fast';
+      case MapTeleportSpeed.balanced:
+        return zh ? '均衡' : 'Balanced';
+    }
+  }
+}
+
 extension AutoUpdateNetworkInfo on AutoUpdateNetwork {
   String label(String language) {
     final bool zh = language != 'en';
@@ -315,6 +337,7 @@ class AppSettings extends ChangeNotifier {
   bool _showJoyYouFare = false;
   bool _dimMapInDarkMode = true;
   MapStyleChoice _mapStyle = MapStyleChoice.landsDepartment;
+  MapTeleportSpeed _mapTeleportSpeed = MapTeleportSpeed.balanced;
   bool _autoRenew = true;
   int _autoUpdateHours = 24;
   AutoUpdateNetwork _autoUpdateNetwork = AutoUpdateNetwork.wifiOrMobile;
@@ -338,6 +361,7 @@ class AppSettings extends ChangeNotifier {
   bool get showJoyYouFare => _showJoyYouFare;
   bool get dimMapInDarkMode => _dimMapInDarkMode;
   MapStyleChoice get mapStyle => _mapStyle;
+  MapTeleportSpeed get mapTeleportSpeed => _mapTeleportSpeed;
   bool get autoRenew => _autoRenew;
   int get autoUpdateHours => _autoUpdateHours;
   AutoUpdateNetwork get autoUpdateNetwork => _autoUpdateNetwork;
@@ -390,6 +414,12 @@ class AppSettings extends ChangeNotifier {
     _mapStyle = MapStyleChoice.values.firstWhere(
       (MapStyleChoice value) => value.name == storedMapStyle,
       orElse: () => MapStyleChoice.landsDepartment,
+    );
+    final String storedTeleport =
+        sp.getString('mapTeleportSpeed') ?? MapTeleportSpeed.balanced.name;
+    _mapTeleportSpeed = MapTeleportSpeed.values.firstWhere(
+      (MapTeleportSpeed value) => value.name == storedTeleport,
+      orElse: () => MapTeleportSpeed.balanced,
     );
     _autoRenew = sp.getBool('autoRenew') ?? true;
     _autoUpdateHours = (sp.getInt('autoUpdateHours') ?? 24).clamp(1, 168);
@@ -517,6 +547,13 @@ class AppSettings extends ChangeNotifier {
     if (_mapStyle == value) return;
     _mapStyle = value;
     sp.setString('mapStyle', value.name);
+    notifyListeners();
+  }
+
+  void setMapTeleportSpeed(MapTeleportSpeed value) {
+    if (_mapTeleportSpeed == value) return;
+    _mapTeleportSpeed = value;
+    sp.setString('mapTeleportSpeed', value.name);
     notifyListeners();
   }
 

@@ -353,7 +353,7 @@ class RouteMapState extends State<RouteMap>
   bool _openingFitDeferred = false;
   RoutePath? _routePath;
   RoutePoint? _busPoint;
-  ({int index, bool withBus, bool nativeFlight})? _pendingFocus;
+  ({int index, bool withBus})? _pendingFocus;
   int? _selectedIndex;
   late final AnimationController _pulseController;
   late final AnimationController _busTrailController;
@@ -720,27 +720,19 @@ class RouteMapState extends State<RouteMap>
     unawaited(_fitCamera(points));
   }
 
-  /// [nativeFlight] hands the flight to the engine, which works out its own
-  /// pacing and apex. The page asks for that when it opens on the stop nearest
-  /// the reader: that camera starts wherever the map was initialised and has
-  /// the whole flight to itself, so it has no neighbouring move to match.
-  void focusStation(int index, {bool nativeFlight = false}) {
+  /// The flight is the one `mapTeleportSpeed` names: either the engine's own or
+  /// this page's, which keeps its speed between a minimum and a maximum.
+  void focusStation(int index) {
     _openingFitDeferred = false;
     _userMovedMap = false;
     _followsTheBus = false;
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
-      _pendingFocus = (
-        index: index,
-        withBus: false,
-        nativeFlight: nativeFlight,
-      );
+      _pendingFocus = (index: index, withBus: false);
       return;
     }
-    unawaited(
-      _focusStationCamera(index, withBus: false, nativeFlight: nativeFlight),
-    );
+    unawaited(_focusStationCamera(index, withBus: false));
   }
 
   /// Fits the camera to the stop and the bus together.
@@ -753,7 +745,7 @@ class RouteMapState extends State<RouteMap>
     _selectedIndex = index;
     _startPulse();
     if (!_layersReady || _mapController == null) {
-      _pendingFocus = (index: index, withBus: true, nativeFlight: false);
+      _pendingFocus = (index: index, withBus: true);
       return true;
     }
     return _focusStationCamera(index, withBus: true);
@@ -982,11 +974,7 @@ class RouteMapState extends State<RouteMap>
   ///
   /// Returns whether the camera was fitted to the bus too. A bus the route
   /// cannot place has no point to fit, and the caller then has nothing to show.
-  Future<bool> _focusStationCamera(
-    int index, {
-    required bool withBus,
-    bool nativeFlight = false,
-  }) async {
+  Future<bool> _focusStationCamera(int index, {required bool withBus}) async {
     final MapController? controller = _mapController;
     final RouteMapStation? station = _stationAt(index);
     if (controller == null || station == null) return false;
@@ -999,15 +987,22 @@ class RouteMapState extends State<RouteMap>
         ? _focusBounds(station, bus)
         : _boundsAround(station.stop.lat, station.stop.lng, _stationFocusSpan);
     final double ground = _distanceKm(camera.center, _boxCentre(target));
+    // One place decides the flight, so the setting holds for every teleport:
+    // opening on the nearest stop, expanding a stop, and fitting the bus.
+    final bool nativeFlight =
+        context.read<AppSettings>().mapTeleportSpeed == MapTeleportSpeed.fast;
     await _fitCameraTo(
       target,
       padding: const EdgeInsets.all(32),
-      // The engine's own flight: it works out from the move itself how far the
-      // camera has to pull out to land on the stop. Flying out to a held wide
-      // view and in from it was tried and reverted: the wide view asks for the
-      // tiles of the whole route at once and paints them in patches while the
-      // camera waits there, which flickers far worse than crossing the same
-      // zooms in one move.
+      // The engine's own flight works out from the move itself how far the
+      // camera has to pull out to land on the stop, so nothing here paces it.
+      // Ours is the same journey with a floor and a ceiling on its speed, which
+      // is what keeps two neighbouring stops from crawling and a flight across
+      // the territory from being over in a blink. Flying out to a held wide view
+      // and in from it was tried and reverted: the wide view asks for the tiles
+      // of the whole route at once and paints them in patches while the camera
+      // waits there, which flickers far worse than crossing the same zooms in
+      // one move.
       animation: nativeFlight
           ? const CameraAnimation.fly()
           : CameraAnimation.fly(
@@ -1249,15 +1244,10 @@ class RouteMapState extends State<RouteMap>
       return;
     }
 
-    final ({int index, bool withBus, bool nativeFlight})? pending =
-        _pendingFocus;
+    final ({int index, bool withBus})? pending = _pendingFocus;
     if (pending != null) {
       _pendingFocus = null;
-      await _focusStationCamera(
-        pending.index,
-        withBus: pending.withBus,
-        nativeFlight: pending.nativeFlight,
-      );
+      await _focusStationCamera(pending.index, withBus: pending.withBus);
     } else if (_openingFitDeferred) {
       // The page's own focus is still on its way; the camera stays where the
       // map opened until it lands.

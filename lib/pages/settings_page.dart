@@ -78,6 +78,19 @@ class SettingsPage extends StatelessWidget {
             ],
             onChanged: settings.setMapStyle,
           ),
+          _DropdownSetting<MapTeleportSpeed>(
+            icon: Icons.speed_outlined,
+            title: settings.text('地圖跳轉速度', 'Map Teleport Speed'),
+            value: settings.mapTeleportSpeed,
+            items: [
+              for (final MapTeleportSpeed speed in MapTeleportSpeed.values)
+                M3EDropdownItem(
+                  label: speed.label(settings.language),
+                  value: speed,
+                ),
+            ],
+            onChanged: settings.setMapTeleportSpeed,
+          ),
           SwitchListTile(
             secondary: const Icon(Icons.my_location_outlined),
             title: Text(settings.text('使用定位服務', 'Use location')),
