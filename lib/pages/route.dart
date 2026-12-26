@@ -1865,7 +1865,6 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
     final String language = widget.settings.language;
     return M3EDropdownMenu<String>(
       // The closed field reads the selected item's label, so that one carries the
@@ -1888,34 +1887,15 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
       selectedItemBuilder: (M3EDropdownItem<String> item) => FittedBox(
         fit: BoxFit.scaleDown,
         alignment: AlignmentDirectional.centerStart,
-        child: Text(
-          item.label,
-          maxLines: 1,
-          style: theme.textTheme.labelLarge?.copyWith(
-            color: scheme.onPrimaryContainer,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
+        child: Text(item.label, maxLines: 1),
       ),
-      containerRadius: 12,
-      fieldStyle: M3EDropdownFieldStyle(
-        backgroundColor: scheme.primaryContainer,
-        foregroundColor: scheme.onPrimaryContainer,
-        border: BorderSide.none,
-        focusedBorder: BorderSide.none,
-        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-        showArrow: false,
-        suffixIcon: Icon(
-          Icons.arrow_drop_down,
-          size: 20,
-          color: scheme.onPrimaryContainer,
-        ),
-        selectedTextStyle: theme.textTheme.labelLarge?.copyWith(
-          color: scheme.onPrimaryContainer,
-          fontWeight: FontWeight.w600,
-        ),
-        borderRadius: BorderRadius.circular(12),
-        selectedBorderRadius: 12,
+      // The panel and its rows carry the widget's own colours, the same ones the
+      // settings dropdowns use; nothing here names a colour.
+      itemStyle: M3EDropdownItemStyle(
+        outerRadius: 20,
+        backgroundColor: theme.brightness == Brightness.light
+            ? theme.colorScheme.surfaceContainerLow
+            : null,
       ),
       itemBuilder:
           (
@@ -1933,9 +1913,6 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
     required bool selected,
   }) {
     final ThemeData theme = Theme.of(context);
-    // The expanded surface is the widget's own, so its rows are coloured from
-    // the same scheme rather than the page's.
-    final M3EColorScheme scheme = M3ETheme.of(context).colorScheme;
     final String language = widget.settings.language;
     final RouteEntry route = widget.departures.routes.firstWhere(
       (RouteEntry candidate) => candidate.slug == item.value,
@@ -1944,7 +1921,7 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
     final String description = (_descriptions[route.key] ?? '').trim();
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(20),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Column(
@@ -1955,26 +1932,18 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
               '${widget.settings.text('往', 'to')} ${route.dest.get(language)}',
               maxLines: 2,
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: selected ? scheme.primary : null,
                 fontWeight: selected ? FontWeight.w600 : null,
               ),
             ),
             Text(
               route.orig.get(language),
               maxLines: 2,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+              style: theme.textTheme.bodySmall,
             ),
             if (description.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  description,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.primary,
-                  ),
-                ),
+                child: Text(description, style: theme.textTheme.bodySmall),
               ),
           ],
         ),
