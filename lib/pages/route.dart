@@ -1334,32 +1334,35 @@ class _RoutePageState extends State<_RoutePage> {
             ),
           CitybusSpecialNoticeBanner(route: route),
           KmbServiceChangeBanner(route: route),
-          RouteServiceDescription(
-            route: route,
-            language: settings.language,
-            kmbEnabled: settings.isProprietaryEnabled(
-              ProprietaryEndpoint.kmbRouteDatabase,
-            ),
-            citybusEnabled: settings.isProprietaryEnabled(
-              ProprietaryEndpoint.citybusDatabase,
-            ),
-            fallback: '',
-            builder: (BuildContext context, String label) {
-              if (label.isEmpty) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Text(
-                  label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w600,
+          // The selection row above prints the departure's wording, so the same
+          // line here would say it twice.
+          if (!departures.hasVariants)
+            RouteServiceDescription(
+              route: route,
+              language: settings.language,
+              kmbEnabled: settings.isProprietaryEnabled(
+                ProprietaryEndpoint.kmbRouteDatabase,
+              ),
+              citybusEnabled: settings.isProprietaryEnabled(
+                ProprietaryEndpoint.citybusDatabase,
+              ),
+              fallback: '',
+              builder: (BuildContext context, String label) {
+                if (label.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
+                );
+              },
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, _stationGap),
             child: RouteMap(
@@ -1803,19 +1806,17 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
   /// first time they are shown.
   Map<String, String> _descriptions = const <String, String>{};
 
-  /// The label the row shows when it is closed: the tag the page used to carry.
-  String get _tagLabel => widget.current.isSpecial
-      ? widget.settings.text('特別班', 'Special')
-      : widget.settings.text(
-          '${widget.departures.routes.length} 個班次',
-          '${widget.departures.routes.length} departures',
-        );
-
-  /// What the closed row reads: the departure's own description when it has one,
-  /// so the row says what the reader is on rather than only that it is special.
+  /// What the closed row reads: the departure's own wording when it has one,
+  /// and where it runs from and to when it does not. The spaces are kept in
+  /// Chinese as well — `由 赤柱炮台, 黃麻角道 往 西灣河 (嘉亨灣)`.
   String get _chipLabel {
     final String description = (_descriptions[widget.current.key] ?? '').trim();
-    return description.isEmpty ? _tagLabel : description;
+    if (description.isNotEmpty) return description;
+    final String language = widget.settings.language;
+    final String from = widget.settings.text('由', 'from');
+    final String to = widget.settings.text('往', 'to');
+    return '$from ${widget.current.orig.get(language)} '
+        '$to ${widget.current.dest.get(language)}';
   }
 
   @override
