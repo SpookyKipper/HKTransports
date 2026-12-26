@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:geolocator/geolocator.dart';
@@ -8,6 +9,8 @@ import 'package:hktransports/app/app_transition_page.dart';
 import 'package:hktransports/app/page_bar.dart';
 import 'package:hktransports/app/app_config.dart';
 import 'package:go_router/go_router.dart';
+import 'package:hktransports/bus/citybus/citybus_routelist_reader.dart';
+import 'package:hktransports/bus/citybus/citybus_routelist_service.dart';
 import 'package:hktransports/bus/data/bus_data_updater.dart';
 import 'package:hktransports/bus/data/route_path.dart';
 import 'package:hktransports/bus/data/route_waypoints.dart';
@@ -47,16 +50,127 @@ import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-class RoutePageRoute extends StatelessWidget {
+/// Resolves the slug to a route and opens the page on it.
+///
+/// With the Citybus route database on, a Citybus route is read from that database
+/// instead of the bundled data. Citybus numbers a line's two directions on from
+/// each other under one route index, so 14's 赤柱炮台 departure starts at sequence
+/// 24 while the 嘉亨灣 run above it is 1..23, and the bundled list is read off
+/// those numbers. The page is then rebuilt over the departure's own run, under a
+/// key that carries it, so its rows and its ETA reads start from the new list
+/// rather than a cache of the old one.
+class RoutePageRoute extends StatefulWidget {
   const RoutePageRoute({super.key, required this.slug, this.initialStopId});
 
   final String slug;
   final String? initialStopId;
 
   @override
+  State<RoutePageRoute> createState() => _RoutePageRouteState();
+}
+
+class _RoutePageRouteState extends State<RoutePageRoute> {
+  RouteEntry? _citybusRoute;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_readCitybusRoute());
+  }
+
+  @override
+  void didUpdateWidget(covariant RoutePageRoute oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.slug != widget.slug) {
+      _citybusRoute = null;
+      unawaited(_readCitybusRoute());
+    }
+  }
+
+  Future<void> _readCitybusRoute() async {
+    final AppSettings settings = context.read<AppSettings>();
+    if (!settings.isProprietaryEnabled(ProprietaryEndpoint.citybusDatabase)) {
+      return;
+    }
+    final BusRepository repository = context.read<BusRepository>();
+    final RouteEntry? route = repository.routeBySlug(widget.slug);
+    if (route == null || !route.companies.contains(BusCompany.ctb)) return;
+    // A jointly operated line draws its rows from the list of the company the
+    // page leads with; replacing the other company's list there would leave the
+    // rows and their ETA reads on stop lists of different lengths.
+    if (route.primaryCompany != BusCompany.ctb) return;
+    final CitybusRouteData? data = await CitybusRoutelistService.instance
+        .routeFor(route, settings.language);
+    final List<CitybusStopData> stops =
+        data?.stops ?? const <CitybusStopData>[];
+    if (!mounted || stops.isEmpty) return;
+    if (listEquals(<String>[
+      for (final CitybusStopData stop in stops) stop.stopId,
+    ], route.stops[BusCompany.ctb])) {
+      return;
+    }
+    setState(() => _citybusRoute = _withCitybusStops(route, stops));
+  }
+
+  /// [route] carrying the departure's own stops and fares from Citybus.
+  ///
+  /// The bundled fare column answers per stop of the bundled list, so it cannot
+  /// be read once the list is another one; Citybus charges the same from a stop
+  /// it reaches on any day, so both fare columns are the departure's own.
+  RouteEntry _withCitybusStops(RouteEntry route, List<CitybusStopData> stops) {
+    final List<String> stopIds = <String>[
+      for (final CitybusStopData stop in stops) stop.stopId,
+    ];
+    final List<String> fares = <String>[];
+    for (int index = 0; index < stops.length - 1; index++) {
+      final double? fare = stops[index].adultFare;
+      if (fare == null || fare <= 0) {
+        fares.clear();
+        break;
+      }
+      fares.add(_formatFare(fare));
+    }
+    final List<String>? usable = fares.length == stopIds.length - 1
+        ? fares
+        : null;
+    return RouteEntry(
+      key: route.key,
+      slug: route.slug,
+      route: route.route,
+      serviceType: route.serviceType,
+      companies: route.companies,
+      orig: route.orig,
+      dest: route.dest,
+      stops: <BusCompany, List<String>>{
+        ...route.stops,
+        BusCompany.ctb: stopIds,
+      },
+      bound: route.bound,
+      seq: route.seq,
+      fares: usable,
+      faresHoliday: usable,
+      freq: route.freq,
+      jt: route.jt,
+      journeyTimes: route.journeyTimes,
+      gtfsId: route.gtfsId,
+      nlbId: route.nlbId,
+    );
+  }
+
+  /// A Citybus fare as the bundled column writes it: `12.1`, and `8` for a whole
+  /// dollar rather than `8.0`.
+  String _formatFare(double fare) {
+    final String text = fare.toStringAsFixed(2);
+    return text
+        .replaceFirst(RegExp(r'0+$'), '')
+        .replaceFirst(RegExp(r'\.$'), '');
+  }
+
+  @override
   Widget build(BuildContext context) {
     final BusRepository repository = context.watch<BusRepository>();
-    final RouteEntry? route = repository.routeBySlug(slug);
+    final RouteEntry? route =
+        _citybusRoute ?? repository.routeBySlug(widget.slug);
     if (route == null) {
       final AppSettings settings = context.watch<AppSettings>();
       return Scaffold(
@@ -65,9 +179,11 @@ class RoutePageRoute extends StatelessWidget {
       );
     }
     return _RoutePage(
-      key: ValueKey(route.key),
+      key: ValueKey<String>(
+        '${route.key}|${route.stops[BusCompany.ctb]?.join(',') ?? ''}',
+      ),
       route: route,
-      initialStopId: initialStopId,
+      initialStopId: widget.initialStopId,
     );
   }
 }

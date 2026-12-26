@@ -286,6 +286,12 @@ class CitybusRoutelistReader {
     return rdv == null || rdv.isEmpty ? const <String>[] : <String>[rdv];
   }
 
+  ///
+  /// Citybus keeps both directions of a line under one route index and numbers
+  /// them on from each other: 14's 赤柱炮台 departure is sequence 24 upwards
+  /// while the 嘉亨灣 one above it is 1..23. The stops answered here are the
+  /// direction's own run, cut at the start sequence its ROUTE row gives, so the
+  /// page reads the departure from its first stop rather than from the line's.
   CitybusRouteData? _loadRouteData(
     RouteEntry route,
     List<String> currentStops,
@@ -297,7 +303,7 @@ class CitybusRoutelistReader {
       '''
       SELECT ROUTE_INDEX, BOUND, DIRECTION, DEST_LOCATION, ROUTING_SEQ,
              WEB_ORIGIN, WEB_DESTIN, WEB_SHOW, ROUTE_RDV, RDV,
-             ROUTING_REMARK, VARDESC
+             ROUTING_REMARK, VARDESC, START_STOP_SEQ
       FROM ROUTE
       WHERE COMPANY_CODE = ? AND SERVICE_NO = ?
       ''',
@@ -305,34 +311,50 @@ class CitybusRoutelistReader {
     );
     if (rows.isEmpty) return null;
 
-    final Map<int, Map<String, Object?>> rowsByIndex =
-        <int, Map<String, Object?>>{};
+    // A route index carries one ROUTE row per direction, so the rows are kept
+    // apart by both: the two differ only in where they start and where they go.
+    final Map<String, Map<String, Object?>> rowsByDirection =
+        <String, Map<String, Object?>>{};
+    final Map<int, List<CitybusStopData>> runs = <int, List<CitybusStopData>>{};
+    final Map<int, List<int>> startsByIndex = <int, List<int>>{};
     final String? currentBound = route.boundFor(BusCompany.ctb);
     for (final Row row in rows) {
       final int? routeIndex = _asInt(row['ROUTE_INDEX']);
       if (routeIndex == null) continue;
+      runs.putIfAbsent(routeIndex, () => _stopsFor(serviceNo, routeIndex));
+      final int? start = _asInt(row['START_STOP_SEQ']);
+      if (start != null) {
+        startsByIndex.putIfAbsent(routeIndex, () => <int>[]).add(start);
+      }
       final Map<String, Object?> candidate = _rowMap(row);
-      final Map<String, Object?>? existing = rowsByIndex[routeIndex];
+      final String direction = '$routeIndex|${_text(candidate['BOUND']) ?? ''}';
+      final Map<String, Object?>? existing = rowsByDirection[direction];
       if (existing == null ||
           _preferRouteRow(candidate, existing, currentBound)) {
-        rowsByIndex[routeIndex] = candidate;
+        rowsByDirection[direction] = candidate;
       }
+    }
+    for (final List<int> starts in startsByIndex.values) {
+      starts.sort();
     }
 
     _Candidate? best;
-    for (final MapEntry<int, Map<String, Object?>> entry
-        in rowsByIndex.entries) {
-      final List<CitybusStopData> stops = _stopsFor(serviceNo, entry.key);
-      if (stops.isEmpty) continue;
-      final double score = _routeScore(
-        route,
-        currentStops,
-        stops,
-        entry.value,
-        language,
-      );
+    for (final Map<String, Object?> row in rowsByDirection.values) {
+      final int routeIndex = _asInt(row['ROUTE_INDEX'])!;
+      final List<CitybusStopData> run =
+          runs[routeIndex] ?? const <CitybusStopData>[];
+      if (run.isEmpty) continue;
+      final double score = _routeScore(route, currentStops, run, row, language);
       if (best == null || score > best.score) {
-        best = _Candidate(entry.value, stops, score);
+        best = _Candidate(
+          row,
+          _directionStops(
+            run,
+            _asInt(row['START_STOP_SEQ']),
+            startsByIndex[routeIndex] ?? const <int>[],
+          ),
+          score,
+        );
       }
     }
     if (best == null) return null;
@@ -352,6 +374,32 @@ class CitybusRoutelistReader {
       routingRemark: _text(best.row['ROUTING_REMARK']),
       variantDescription: _text(best.row['VARDESC']),
     );
+  }
+
+  /// One direction's stops out of [run], the stops a route index holds.
+  ///
+  /// The two directions share the index and are numbered one after the other,
+  /// and [start] — the direction's own `START_STOP_SEQ` — is where this one
+  /// begins, the next direction's start where it ends. 14's 赤柱炮台 departure
+  /// answers with 24..49 and its 嘉亨灣 run is 1..23. An index whose directions
+  /// start in the same place, or that has one direction, is that run whole.
+  List<CitybusStopData> _directionStops(
+    List<CitybusStopData> run,
+    int? start,
+    List<int> starts,
+  ) {
+    if (start == null || starts.length < 2) return run;
+    final int position = starts.indexOf(start);
+    if (position < 0) return run;
+    final int? end = position + 1 < starts.length ? starts[position + 1] : null;
+    final List<CitybusStopData> stops = <CitybusStopData>[
+      for (final CitybusStopData stop in run)
+        if (stop.routeSeq != null &&
+            stop.routeSeq! >= start &&
+            (end == null || stop.routeSeq! < end))
+          stop,
+    ];
+    return stops.isEmpty ? run : stops;
   }
 
   String? _routeNameForIndex(
@@ -456,6 +504,13 @@ class CitybusRoutelistReader {
     return best?.rdv;
   }
 
+  /// How well one direction of one route index fits the entry.
+  ///
+  /// [candidateStops] is the index's whole run, because that is what the entry's
+  /// list was built from, both directions of a line included. Which direction's
+  /// stops the answer holds is then the entry's own: its bound when it has one,
+  /// and where it is going for a line that runs out and back under one bound.
+  /// The destination therefore counts for more than the origin.
   double _routeScore(
     RouteEntry route,
     List<String> currentStops,
@@ -487,16 +542,13 @@ class CitybusRoutelistReader {
         ? 0
         : (currentStops.length - candidateIds.length).abs() /
               currentStops.length;
+    final double directionScore = destinationScore * 30 + originScore * 15;
     if (exact) {
-      return 1000 +
-          (boundMatch ? 100 : 0) +
-          originScore * 20 +
-          destinationScore * 20;
+      return 1000 + (boundMatch ? 100 : 0) + directionScore;
     }
     return overlap * 100 +
         (boundMatch ? 25 : 0) +
-        originScore * 15 +
-        destinationScore * 15 -
+        directionScore -
         lengthPenalty * 10;
   }
 

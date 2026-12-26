@@ -28,7 +28,8 @@ void main() {
         RDV TEXT,
         ROUTING_REMARK TEXT,
         VARDESC TEXT,
-        ROUTE_INDEX INTEGER
+        ROUTE_INDEX INTEGER,
+        START_STOP_SEQ INTEGER
       )
     ''');
     database.execute('''
@@ -57,14 +58,14 @@ void main() {
       INSERT INTO ROUTE VALUES (
         'CTB', '792M', 'O', 'SAK', 1, 'O',
         'Tseung Kwan O Station', 'Sai Kung', 'Y',
-        '792M-SAK-1', '792M-SAK-1', 'Normal Route', 'Normal Route', 100
+        '792M-SAK-1', '792M-SAK-1', 'Normal Route', 'Normal Route', 100, 1
       )
       ''');
     database.execute('''
       INSERT INTO ROUTE VALUES (
         'CTB', '792M', 'I', 'TKO', 1, 'I',
         'Sai Kung', 'Tseung Kwan O Station', 'Y',
-        '792M-TKO-1', '792M-TKO-1', 'Normal Route', 'Normal Route', 101
+        '792M-TKO-1', '792M-TKO-1', 'Normal Route', 'Normal Route', 101, 1
       )
       ''');
     database.execute(
@@ -101,7 +102,7 @@ void main() {
       INSERT INTO ROUTE VALUES (
         'CTB', 'A28', 'I', 'LHP', 1, 'I',
         'Airport', 'LOHAS Park', 'Y',
-        '0A28-LHP-1', 'A28-LHP-1', 'Normal Route', 'Normal Route', 200
+        '0A28-LHP-1', 'A28-LHP-1', 'Normal Route', 'Normal Route', 200, 1
       )
       ''');
     database.execute(
@@ -245,6 +246,67 @@ void main() {
     expect(special.specialDescription, '晨早特別班次，經國泰城');
     expect(h1Holiday.specialDescription, '星期日及假日不經遮打道');
     expect(h1Weekday.specialDescription, '平日經銅鑼灣');
+  });
+
+  test('reads a departure from its own direction of the route index', () {
+    // Citybus numbers both directions of 14 under one route index: the 嘉亨灣 run
+    // is 1..23 and the 赤柱炮台 one starts at 24, which is what START_STOP_SEQ
+    // says. A page for the 赤柱炮台 departure has to start there, not at 1.
+    database.execute(
+      'INSERT INTO ROUTE (COMPANY_CODE, SERVICE_NO, DIRECTION, DEST_LOCATION, '
+      'ROUTING_SEQ, BOUND, WEB_ORIGIN, WEB_DESTIN, WEB_SHOW, ROUTE_RDV, RDV, '
+      'ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ) VALUES '
+      "('CTB', '900', 'I', 'GRP', 1, 'I', 'Stanley Fort, Wong Ma Kok Road', "
+      "'Grand Promenade', 'Y', '0900-GRP-1', '900-GRP-1', '', "
+      "'經赤柱炮台班次', 300, 24)",
+    );
+    database.execute(
+      'INSERT INTO ROUTE (COMPANY_CODE, SERVICE_NO, DIRECTION, DEST_LOCATION, '
+      'ROUTING_SEQ, BOUND, WEB_ORIGIN, WEB_DESTIN, WEB_SHOW, ROUTE_RDV, RDV, '
+      'ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ) VALUES '
+      "('CTB', '900', 'I', 'GRP', 1, 'O', 'Grand Promenade', "
+      "'Stanley Fort, Wong Ma Kok Road', 'Y', '0900-GRP-1', '900-GRP-1', '', "
+      "'經赤柱村往赤柱炮台班次', 300, 1)",
+    );
+    for (int seq = 1; seq <= 30; seq++) {
+      database.execute(
+        'INSERT INTO ROUTESTOP (COMPANY_CODE, SERVICE_NO, ROUTE_INDEX, '
+        'BSA_SEQ, STOP_ID, ADULT_FARE, DESC_NAME) '
+        "VALUES ('CTB', '900', 300, $seq, '00$seq', 12.1, 'Grand Promenade')",
+      );
+    }
+
+    final RouteEntry outbound = _route(
+      routeNumber: '900',
+      orig: const Terminal(en: 'Grand Promenade', zh: '嘉亨灣'),
+      dest: const Terminal(
+        en: 'Stanley Fort, Wong Ma Kok Road',
+        zh: '赤柱炮台, 黃麻角道',
+      ),
+      bound: 'O',
+      stops: <String>[for (int seq = 1; seq <= 23; seq++) '00$seq'],
+    );
+    final CitybusRouteData? outboundData = reader.routeData(outbound, 'en');
+    expect(outboundData, isNotNull);
+    expect(outboundData!.stops.length, 23);
+    expect(outboundData.stops.first.stopId, '001');
+    expect(outboundData.stops.last.routeSeq, 23);
+
+    final RouteEntry inbound = _route(
+      routeNumber: '900',
+      orig: const Terminal(
+        en: 'Stanley Fort, Wong Ma Kok Road',
+        zh: '赤柱炮台, 黃麻角道',
+      ),
+      dest: const Terminal(en: 'Grand Promenade', zh: '嘉亨灣'),
+      bound: 'I',
+      stops: <String>[for (int seq = 24; seq <= 30; seq++) '00$seq'],
+    );
+    final CitybusRouteData? inboundData = reader.routeData(inbound, 'en');
+    expect(inboundData, isNotNull);
+    expect(inboundData!.bound, 'I');
+    expect(inboundData.stops.length, 7);
+    expect(inboundData.stops.first.stopId, '0024');
   });
 
   test('prepares indexes before the database is stored', () {

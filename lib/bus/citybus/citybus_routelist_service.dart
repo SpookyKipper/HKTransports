@@ -76,6 +76,14 @@ class CitybusRoutelistService {
     return reader?.routeData(route, language);
   }
 
+  /// The Citybus route [route] is, with its own stop sequence, or null when the
+  /// source is off or has nothing for it.
+  Future<CitybusRouteData?> routeFor(RouteEntry route, String language) async {
+    if (!route.companies.contains(BusCompany.ctb)) return null;
+    final CitybusRoutelistReader? reader = await _readerFor(language);
+    return reader?.routeData(route, language);
+  }
+
   /// The trip's own wording for [route], or null when Citybus has none.
   ///
   /// A number's departures each carry the wording of the trip they run, and a
