@@ -254,6 +254,15 @@ class BusRepository extends ChangeNotifier {
   bool hasServiceVariant(RouteEntry route) =>
       _database?.hasServiceVariant(route) ?? false;
 
+  /// Makes [routes] openable by their slugs; see [BusDatabase.registerRoute].
+  void registerRoutes(Iterable<RouteEntry> routes) {
+    final BusDatabase? database = _database;
+    if (database == null) return;
+    for (final RouteEntry route in routes) {
+      database.registerRoute(route);
+    }
+  }
+
   StopEntry? stopById(String id) => _database?.stops[id];
 
   String stopIdFor(RouteEntry route, BusCompany company, int seq) {

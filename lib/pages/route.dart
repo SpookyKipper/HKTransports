@@ -103,11 +103,15 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     // page leads with; replacing the other company's list there would leave the
     // rows and their ETA reads on stop lists of different lengths.
     if (route.primaryCompany != BusCompany.ctb) return;
-    // The number's departures are Citybus' own rows: the bundled list can carry
-    // two entries for one of them, and with Citybus answering they are one.
+    // The number's departures are Citybus' own rows, which outnumber the bundled
+    // list's: 14 runs west to 赤柱 seven ways and the list carries four.
     final RouteDepartures bundled = repository.routeDepartures(route);
-    final List<RouteEntry> unique = await CitybusRoutelistService.instance
-        .uniqueDepartures(bundled.routes, settings.language);
+    final ({List<RouteEntry> routes, String? destination}) departures =
+        await CitybusRoutelistService.instance.departuresFor(
+          route,
+          settings.language,
+          bundled.routes,
+        );
     final CitybusRouteData? data = await CitybusRoutelistService.instance
         .routeFor(route, settings.language);
     final List<CitybusStopData> stops =
@@ -120,16 +124,29 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     // The page's own departure as Citybus' row leaves it: the same trip, and the
     // `gtfsId` of the entry that names the road it drives, so the map draws the
     // alignment instead of the straight lines between its stops.
-    final RouteEntry own = unique.firstWhere(
+    final List<RouteEntry> own = departures.routes.isEmpty
+        ? bundled.routes
+        : departures.routes;
+    // The picker opens a departure by its slug, so the ones the bundled list does
+    // not carry have to answer to theirs.
+    repository.registerRoutes(own);
+    final RouteEntry current = own.firstWhere(
       (RouteEntry entry) => entry.key == route.key,
-      orElse: () => route,
+      orElse: () => own.first,
     );
+    final String? destination = departures.destination;
     setState(() {
-      _citybusRoute = sameStops ? own : _withCitybusStops(own, stops);
+      _citybusRoute = sameStops ? current : _withCitybusStops(current, stops);
       _citybusStopNumbers = numbers;
-      _departures = unique.length == bundled.routes.length
+      _departures =
+          own.length == bundled.routes.length && departures.routes.isEmpty
           ? null
-          : RouteDepartures(routes: plainDepartureFirst(unique));
+          : RouteDepartures(
+              routes: plainDepartureFirst(own),
+              destination: destination == null
+                  ? null
+                  : Terminal(en: destination, zh: destination),
+            );
     });
   }
 
@@ -1441,8 +1458,11 @@ class _RoutePageState extends State<_RoutePage> {
           language: settings.language,
           enabled: routeNameEnabled(route, settings),
           compactAppBar: true,
+          // The direction as the operator names it, not as its last stop does:
+          // 14 west to 赤柱 is one direction, whatever stop each run ends at.
           text:
-              '${settings.text('往', 'to')} ${route.dest.get(settings.language)}',
+              '${settings.text('往', 'to')} '
+              '${(departures.destination ?? route.dest).get(settings.language)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.labelLarge?.copyWith(

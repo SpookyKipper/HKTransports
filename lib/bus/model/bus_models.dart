@@ -419,6 +419,23 @@ class BusDatabase {
 
   RouteEntry? routeBySlug(String slug) => routesBySlug[slug];
 
+  /// Makes [route] openable by its key, its slug and its number.
+  ///
+  /// Citybus publishes departures the bundled list does not carry — 14 runs west
+  /// to 赤柱 seven ways where the list holds four — and the picker opens a
+  /// departure by its slug, so those have to answer to one.
+  void registerRoute(RouteEntry route) {
+    routesByKey[route.key] = route;
+    routesBySlug[route.slug] = route;
+    final List<RouteEntry> number = routesByNumber.putIfAbsent(
+      route.route.toUpperCase(),
+      () => <RouteEntry>[],
+    );
+    if (!number.any((RouteEntry other) => other.key == route.key)) {
+      number.add(route);
+    }
+  }
+
   List<RouteEntry> routesForNumber(String number) {
     return routesByNumber[number.toUpperCase()] ?? const [];
   }

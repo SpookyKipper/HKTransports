@@ -51,6 +51,39 @@ class CitybusEtaArguments {
   String get altLon => lon.toString();
 }
 
+/// One departure Citybus publishes for a number.
+///
+/// A ROUTE row is a direction of a route index, and its [destinationName] is
+/// Citybus' own name for that direction rather than the stop it ends at: 14's
+/// outbound rows all read 赤柱炮台 (閘口)／馬坑, whether they end at 赤柱廣場,
+/// 赤柱炮台 or 赤柱監獄.
+class CitybusDepartureData {
+  const CitybusDepartureData({
+    required this.routeIndex,
+    required this.bound,
+    required this.stops,
+    this.destinationName,
+    this.origin,
+    this.destination,
+    this.rdv,
+    this.routingRemark,
+    this.variantDescription,
+  });
+
+  final int routeIndex;
+  final String? bound;
+  final List<CitybusStopData> stops;
+  final String? destinationName;
+  final String? origin;
+
+  /// Where this departure lets off, which is the last stop it calls at — or the
+  /// direction's own name for a run that comes back to where it started.
+  final String? destination;
+  final String? rdv;
+  final String? routingRemark;
+  final String? variantDescription;
+}
+
 class CitybusRouteData {
   const CitybusRouteData({
     required this.routeIndex,
@@ -60,6 +93,7 @@ class CitybusRouteData {
     this.bound,
     this.routingRemark,
     this.variantDescription,
+    this.destinationName,
   });
 
   final int routeIndex;
@@ -69,6 +103,9 @@ class CitybusRouteData {
   final String? bound;
   final String? routingRemark;
   final String? variantDescription;
+
+  /// Citybus' own name for the direction, which is not its last stop.
+  final String? destinationName;
 
   /// The number Citybus gives each stop, or null where it numbers them 1, 2, 3
   /// anyway.
@@ -387,7 +424,7 @@ class CitybusRoutelistReader {
       '''
       SELECT ROUTE_INDEX, BOUND, DIRECTION, DEST_LOCATION, ROUTING_SEQ,
              WEB_ORIGIN, WEB_DESTIN, WEB_SHOW, ROUTE_RDV, RDV,
-             ROUTING_REMARK, VARDESC, START_STOP_SEQ
+             ROUTING_REMARK, VARDESC, START_STOP_SEQ, $_destinationColumn
       FROM ROUTE
       WHERE COMPANY_CODE = ? AND SERVICE_NO = ?
       ''',
@@ -457,7 +494,117 @@ class CitybusRoutelistReader {
       bound: _text(best.row['BOUND']),
       routingRemark: _text(best.row['ROUTING_REMARK']),
       variantDescription: _text(best.row['VARDESC']),
+      destinationName: _text(best.row['CDEST']),
     );
+  }
+
+  /// Every departure Citybus publishes for [number], one per direction of each
+  /// of its route rows.
+  ///
+  /// 14 runs 西灣河 (嘉亨灣) to 赤柱 seven ways: 赤柱廣場 twice, 赤柱炮台 twice,
+  /// 赤柱監獄 once, and twice more as runs that come back. The bundled list
+  /// carries four of those, which is why the app offered fewer.
+  List<CitybusDepartureData> departuresFor(String number) {
+    final String serviceNo = number.trim().toUpperCase();
+    if (serviceNo.isEmpty) return const <CitybusDepartureData>[];
+    final ResultSet rows = database.select(
+      '''
+      SELECT ROUTE_INDEX, BOUND, DIRECTION, DEST_LOCATION, START_STOP_SEQ,
+             ROUTING_REMARK, VARDESC, RDV, ROUTE_RDV, $_destinationColumn
+      FROM ROUTE
+      WHERE COMPANY_CODE = ? AND SERVICE_NO = ?
+      ''',
+      <Object?>['CTB', serviceNo],
+    );
+    // A route index carries one row per direction, and the two differ in where
+    // they start: keep one row per index and bound.
+    final Map<String, Map<String, Object?>> byDirection =
+        <String, Map<String, Object?>>{};
+    final Map<int, List<int>> startsByIndex = <int, List<int>>{};
+    final Map<int, List<CitybusStopData>> runs = <int, List<CitybusStopData>>{};
+    for (final Row row in rows) {
+      final int? routeIndex = _asInt(row['ROUTE_INDEX']);
+      if (routeIndex == null) continue;
+      final Map<String, Object?> candidate = _rowMap(row);
+      final String key = '$routeIndex|${_text(candidate['BOUND']) ?? ''}';
+      runs.putIfAbsent(routeIndex, () => _stopsFor(serviceNo, routeIndex));
+      if (byDirection.containsKey(key)) continue;
+      byDirection[key] = candidate;
+      final int? start = _asInt(row['START_STOP_SEQ']);
+      if (start != null) {
+        startsByIndex.putIfAbsent(routeIndex, () => <int>[]).add(start);
+      }
+    }
+    for (final List<int> starts in startsByIndex.values) {
+      starts.sort();
+    }
+
+    final List<CitybusDepartureData> departures = <CitybusDepartureData>[];
+    for (final Map<String, Object?> row in byDirection.values) {
+      final int routeIndex = _asInt(row['ROUTE_INDEX'])!;
+      final List<CitybusStopData> run =
+          runs[routeIndex] ?? const <CitybusStopData>[];
+      if (run.isEmpty) continue;
+      final List<CitybusStopData> stops = _directionStops(
+        run,
+        _asInt(row['START_STOP_SEQ']),
+        startsByIndex[routeIndex] ?? const <int>[],
+      );
+      if (stops.isEmpty) continue;
+      final String? name = _text(row['CDEST']);
+      // A run that ends where it began — 14's two 下午班次 go out and back — has
+      // no last stop of its own, so the direction's own name is what it lets off
+      // at. A one-way run lets off at the stop it ends on.
+      final String? last = run.first.stopId == run.last.stopId
+          ? name
+          : _stopName(stops.last.stopId);
+      departures.add(
+        CitybusDepartureData(
+          routeIndex: routeIndex,
+          bound: _text(row['BOUND']),
+          stops: List<CitybusStopData>.unmodifiable(stops),
+          destinationName: name,
+          origin: _stopName(stops.first.stopId),
+          destination: last,
+          rdv: _firstText(<Object?>[
+            row['RDV'],
+            _normaliseRdv(_text(row['ROUTE_RDV']), serviceNo),
+          ]),
+          routingRemark: _text(row['ROUTING_REMARK']),
+          variantDescription: _text(row['VARDESC']),
+        ),
+      );
+    }
+    departures.sort(
+      (CitybusDepartureData first, CitybusDepartureData second) =>
+          first.routeIndex.compareTo(second.routeIndex),
+    );
+    return departures;
+  }
+
+  /// `CDEST`, the name Citybus gives a direction, where the database has one.
+  ///
+  /// A database stored before the column existed answers with no name, and then
+  /// the page falls back to the departure it opened.
+  late final String _destinationColumn =
+      database
+          .select('PRAGMA table_info(ROUTE)')
+          .any((Row row) => '${row['name']}'.toUpperCase() == 'CDEST')
+      ? 'CDEST'
+      : 'NULL AS CDEST';
+
+  final Map<String, String?> _stopNames = <String, String?>{};
+
+  /// The name Citybus gives stop [stopId].
+  String? _stopName(String stopId) {
+    if (_stopNames.containsKey(stopId)) return _stopNames[stopId];
+    final ResultSet rows = database.select(
+      'SELECT STOP_NAME FROM STOP WHERE STOP_ID = ?',
+      <Object?>[stopId],
+    );
+    final String? name = rows.isEmpty ? null : _text(rows.first['STOP_NAME']);
+    _stopNames[stopId] = name;
+    return name;
   }
 
   /// One direction's stops out of [run], the stops a route index holds.

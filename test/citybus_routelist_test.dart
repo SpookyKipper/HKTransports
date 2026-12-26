@@ -49,6 +49,12 @@ void main() {
       )
     ''');
     database.execute('''
+      CREATE TABLE STOP (
+        STOP_ID TEXT,
+        STOP_NAME TEXT
+      )
+    ''');
+    database.execute('''
       CREATE TABLE ROUTELIST (
         service_no TEXT,
         dest_location TEXT
@@ -342,9 +348,10 @@ void main() {
         );
     final RouteEntry plain = departure('1', 'O');
     // Neither entry knows of an alignment, so the first answers the row.
-    final RouteEntry noAlignment = reader
-        .uniqueDepartures(<RouteEntry>[plain, departure('2', 'O')], 'zh')
-        .single;
+    final RouteEntry noAlignment = reader.uniqueDepartures(<RouteEntry>[
+      plain,
+      departure('2', 'O'),
+    ], 'zh').single;
     expect(noAlignment.key, plain.key);
     expect(noAlignment.gtfsId, isNull);
 
@@ -358,6 +365,116 @@ void main() {
     expect(unique.single.key, plain.key);
     expect(unique.single.serviceType, '1');
     expect(unique.single.gtfsId, '8091');
+  });
+
+  test('a number\'s rows are its departures, named as Citybus names them', () {
+    // 14 west to 赤柱: a one-way run to 赤柱廣場, one to 赤柱炮台, and a run that
+    // comes back where it started. Citybus names the whole direction
+    // 赤柱炮台 (閘口)／馬坑 and gives each departure its own last stop.
+    final Database own = sqlite3.openInMemory();
+    addTearDown(own.close);
+    own.execute('''
+      CREATE TABLE ROUTE (
+        COMPANY_CODE TEXT, SERVICE_NO TEXT, DIRECTION TEXT, DEST_LOCATION TEXT,
+        ROUTING_SEQ INTEGER, BOUND TEXT, WEB_ORIGIN TEXT, WEB_DESTIN TEXT,
+        WEB_SHOW TEXT, ROUTE_RDV TEXT, RDV TEXT, ROUTING_REMARK TEXT,
+        VARDESC TEXT, ROUTE_INDEX INTEGER, START_STOP_SEQ INTEGER, CDEST TEXT
+      )
+    ''');
+    own.execute('''
+      CREATE TABLE ROUTESTOP (
+        COMPANY_CODE TEXT, SERVICE_NO TEXT, ROUTE_INDEX INTEGER, BSA_SEQ INTEGER,
+        STOP_ID TEXT, ADULT_FARE REAL, CHILD_FARE REAL, SENIOR_FARE REAL,
+        BUSSTOP_INFO TEXT, DESC_NAME TEXT, LAT REAL, LON REAL
+      )
+    ''');
+    own.execute('''
+      CREATE TABLE STOP (STOP_ID TEXT, STOP_NAME TEXT)
+    ''');
+    own.execute('''
+      CREATE TABLE ROUTELIST (service_no TEXT, dest_location TEXT)
+    ''');
+    const String direction = '赤柱炮台 (閘口)／馬坑';
+    void row(int index, String bound, int start, String wording) {
+      own.execute(
+        'INSERT INTO ROUTE (COMPANY_CODE, SERVICE_NO, DIRECTION, '
+        'DEST_LOCATION, ROUTING_SEQ, BOUND, WEB_ORIGIN, WEB_DESTIN, '
+        'ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ, CDEST) '
+        'VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)',
+        <Object?>[
+          'CTB',
+          '14',
+          'O',
+          'MAH',
+          bound,
+          '嘉亨灣',
+          direction,
+          '',
+          wording,
+          index,
+          start,
+          direction,
+        ],
+      );
+    }
+
+    void stops(int index, List<String> ids) {
+      for (int seq = 1; seq <= ids.length; seq++) {
+        own.execute(
+          'INSERT INTO ROUTESTOP (COMPANY_CODE, SERVICE_NO, ROUTE_INDEX, '
+          'BSA_SEQ, STOP_ID, ADULT_FARE, DESC_NAME) VALUES (?, ?, ?, ?, ?, 12.1, ?)',
+          <Object?>['CTB', '14', index, seq, ids[seq - 1], direction],
+        );
+        own.execute('INSERT INTO STOP VALUES (?, ?)', <Object?>[
+          ids[seq - 1],
+          'stop $seq',
+        ]);
+      }
+    }
+
+    // 10405 is 西灣河 to 赤柱廣場; 10409 goes out and comes back, so it carries
+    // two directions over one index.
+    row(10405, 'O', 1, '經赤柱村、赤柱炮台往赤柱廣場班次');
+    stops(10405, <String>['a1', 'a2', 'a3']);
+    row(10409, 'O', 1, '下午班次，經赤柱村、赤柱炮台、赤柱監獄往赤柱廣場');
+    row(10409, 'I', 3, '下午班次，赤柱炮台開出經赤柱監獄、赤柱警署和赤柱廣場');
+    // A run that comes back ends on the stop it set off from, which is how a
+    // route index says it is one of those.
+    stops(10409, <String>['b1', 'b2', 'b3', 'b4', 'b1']);
+
+    final List<CitybusDepartureData> departures = CitybusRoutelistReader(
+      own,
+    ).departuresFor('14');
+    expect(departures, hasLength(3));
+    // The one-way run lets off where it ends.
+    expect(departures.first.destination, 'stop 3');
+    expect(departures.first.destinationName, direction);
+    expect(
+      departures.first.stops.map((CitybusStopData s) => s.stopId),
+      <String>['a1', 'a2', 'a3'],
+    );
+    // The run that comes back has no last stop of its own, so it lets off where
+    // Citybus says the direction goes.
+    final CitybusDepartureData circular = departures.firstWhere(
+      (CitybusDepartureData d) => d.routeIndex == 10409 && d.bound == 'O',
+    );
+    expect(circular.destination, direction);
+    expect(circular.destinationName, direction);
+    // Each direction of the index answers with its own half of the run.
+    expect(circular.stops.map((CitybusStopData s) => s.stopId), <String>[
+      'b1',
+      'b2',
+    ]);
+    final CitybusDepartureData inbound = departures.firstWhere(
+      (CitybusDepartureData d) => d.routeIndex == 10409 && d.bound == 'I',
+    );
+    expect(inbound.stops.map((CitybusStopData s) => s.stopId), <String>[
+      'b3',
+      'b4',
+      'b1',
+    ]);
+    // Both halves of it let off where Citybus says the direction goes.
+    expect(inbound.destination, direction);
   });
 
   test('prepares indexes before the database is stored', () {

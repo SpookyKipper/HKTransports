@@ -15,6 +15,7 @@ class RouteDepartures {
     this.merged = false,
     this.partialStopIds = const <String>{},
     this.variants = const <RouteEntry>[],
+    this.destination,
   });
 
   /// The entries of one number and bound, the plain departure first.
@@ -30,6 +31,13 @@ class RouteDepartures {
   /// The departures a [merged] line was folded from, each with the road it takes,
   /// so the map can draw them over one another.
   final List<RouteEntry> variants;
+
+  /// The name the operator itself gives this direction, where it gives one.
+  ///
+  /// Citybus names the direction rather than the stop it ends at: 14's outbound
+  /// rows all read 赤柱炮台 (閘口)／馬坑, though they end at 赤柱廣場, 赤柱炮台
+  /// and 赤柱監獄. The page leads with that name and each departure keeps its own.
+  final Terminal? destination;
 
   /// The departure the row shows when it is closed.
   RouteEntry get primary => routes.first;

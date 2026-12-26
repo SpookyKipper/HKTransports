@@ -84,6 +84,129 @@ class CitybusRoutelistService {
     return reader?.routeData(route, language);
   }
 
+  /// The departures Citybus publishes for [route]'s number in its direction, as
+  /// route entries the page can open.
+  ///
+  /// The bundled list lags: 14 runs west to 赤柱 seven ways and the list carries
+  /// four, so the picker offered fewer than Citybus' own app. Each entry keeps
+  /// the bundled entry's own slug, service type and alignment where one answers
+  /// the same row, and is a fresh entry of its own where none does. The returned
+  /// ``destination`` is Citybus' name for the whole direction.
+  Future<({List<RouteEntry> routes, String? destination})> departuresFor(
+    RouteEntry route,
+    String language,
+    Iterable<RouteEntry> bundled,
+  ) async {
+    const ({List<RouteEntry> routes, String? destination}) none = (
+      routes: <RouteEntry>[],
+      destination: null,
+    );
+    if (!route.companies.contains(BusCompany.ctb)) return none;
+    final CitybusRoutelistReader? reader = await _readerFor(language);
+    if (reader == null) return none;
+    final CitybusRouteData? anchor = reader.routeData(route, language);
+    if (anchor == null) return none;
+    final String? name = anchor.destinationName;
+    final List<CitybusDepartureData> rows = <CitybusDepartureData>[
+      for (final CitybusDepartureData departure in reader.departuresFor(
+        route.route,
+      ))
+        // Without a name for the direction — a database stored before CDEST was
+        // there — the page keeps the departure it opened rather than every row of
+        // the number in both directions.
+        if (name == null
+            ? departure.routeIndex == anchor.routeIndex &&
+                  departure.bound == anchor.bound
+            : departure.destinationName == name)
+          departure,
+    ];
+    if (rows.isEmpty) return none;
+
+    // Which bundled entry answers which Citybus row, so the entries keep the
+    // slug the app already knows the row by.
+    final Map<String, RouteEntry> byRow = <String, RouteEntry>{};
+    for (final RouteEntry entry in bundled) {
+      final CitybusRouteData? data = reader.routeData(entry, language);
+      if (data == null) continue;
+      byRow['${data.routeIndex}|${data.bound ?? ''}'] = entry;
+    }
+    return (
+      routes: <RouteEntry>[
+        for (final CitybusDepartureData departure in rows)
+          _entryFor(
+            route,
+            departure,
+            byRow['${departure.routeIndex}|${departure.bound ?? ''}'],
+          ),
+      ],
+      destination: name,
+    );
+  }
+
+  /// [departure] as the route entry the page opens, [source] being the bundled
+  /// entry answering the same row when there is one.
+  RouteEntry _entryFor(
+    RouteEntry route,
+    CitybusDepartureData departure,
+    RouteEntry? source,
+  ) {
+    final List<String> stopIds = <String>[
+      for (final CitybusStopData stop in departure.stops) stop.stopId,
+    ];
+    final List<String> fares = <String>[];
+    for (int index = 0; index < departure.stops.length - 1; index++) {
+      final double? fare = departure.stops[index].adultFare;
+      if (fare == null || fare <= 0) {
+        fares.clear();
+        break;
+      }
+      fares.add(_formatFare(fare));
+    }
+    final List<String>? usable = fares.length == stopIds.length - 1
+        ? fares
+        : null;
+    final String bound = departure.bound ?? 'O';
+    // Citybus names a direction in Chinese only, so that name serves both; the
+    // English name is the bundled one where the row has an entry.
+    final String? destination = departure.destination;
+    return RouteEntry(
+      key: source?.key ?? '${route.route}+ctb+${departure.routeIndex}+$bound',
+      slug:
+          source?.slug ??
+          '${route.route.toLowerCase()}-ctb-'
+              '${departure.routeIndex}${bound.toLowerCase()}',
+      route: route.route,
+      serviceType: source?.serviceType ?? '1',
+      companies: <BusCompany>[BusCompany.ctb],
+      orig:
+          source?.orig ??
+          Terminal(en: departure.origin ?? '', zh: departure.origin ?? ''),
+      dest:
+          source?.dest ??
+          Terminal(en: destination ?? '', zh: destination ?? ''),
+      stops: <BusCompany, List<String>>{
+        ...?source?.stops,
+        BusCompany.ctb: stopIds,
+      },
+      bound: <BusCompany, String>{BusCompany.ctb: bound},
+      seq: stopIds.length,
+      fares: usable,
+      faresHoliday: usable,
+      freq: source?.freq,
+      jt: source?.jt,
+      journeyTimes: source?.journeyTimes,
+      gtfsId: source?.gtfsId,
+      nlbId: null,
+    );
+  }
+
+  String _formatFare(double fare) {
+    final String text = fare.toStringAsFixed(2);
+    return text
+        .replaceFirst(RegExp(r'0+$'), '')
+        .replaceFirst(RegExp(r'\.$'), '');
+  }
+
   /// [routes] with the entries Citybus does not publish as departures of their
   /// own taken out; see [CitybusRoutelistReader.uniqueDepartures].
   Future<List<RouteEntry>> uniqueDepartures(
