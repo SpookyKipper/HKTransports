@@ -100,43 +100,66 @@ void main() {
 
   test('hides a distance that says arrived on a departure still ten away', () {
     expect(
-      etaDistanceLabel(
-        ctbEta(minutesAway: 10, distanceKm: 0),
-        'zh',
-        minutes: 10,
-      ),
+      etaDistanceLabel(ctbEta(minutesAway: 12, distanceKm: 0), 'zh'),
       isNull,
     );
     expect(
-      etaDistanceLabel(
-        ctbEta(minutesAway: 20, distanceKm: 0.05),
-        'zh',
-        minutes: 20,
-      ),
+      etaDistanceLabel(ctbEta(minutesAway: 20, distanceKm: 0.05), 'zh'),
       isNull,
     );
     // A bus that really is a few streets away keeps its number.
     expect(
-      etaDistanceLabel(
-        ctbEta(minutesAway: 10, distanceKm: 3.4),
-        'zh',
-        minutes: 10,
-      ),
+      etaDistanceLabel(ctbEta(minutesAway: 12, distanceKm: 3.4), 'zh'),
       '3.4 公里',
     );
     // Close enough that the clock and the board agree.
     expect(
-      etaDistanceLabel(ctbEta(minutesAway: 1, distanceKm: 0), 'zh', minutes: 1),
+      etaDistanceLabel(ctbEta(minutesAway: 1, distanceKm: 0), 'zh'),
       '0.0 公里',
     );
+    // The scan reads that row by its clock too, so the reading it cannot print
+    // is not a reading that says the bus is here.
+    expect(etaBusAtStop(ctbEta(minutesAway: 12, distanceKm: 0)), isFalse);
+    expect(etaBusAtStop(ctbEta(minutesAway: 1, distanceKm: 0)), isTrue);
+  });
+
+  test('counts the minutes from a popup that sends only minutes', () {
+    // Citybus can answer `9 分鐘` with no clock at all; the count is read from
+    // those words so the readings below can still be judged.
+    BusEta minutesOnly(
+      String literal, {
+      double? distanceKm,
+      String? statusZh,
+    }) => BusEta(
+      company: BusCompany.ctb,
+      eta: null,
+      remarkZh: '',
+      remarkEn: '',
+      destZh: '',
+      destEn: '',
+      etaSeq: 1,
+      distanceKm: distanceKm,
+      statusZh: statusZh,
+      statusEn: statusZh == null ? null : 'Arrived',
+      proprietaryMinutes: literal,
+    );
+
+    expect(etaMinutesAway(minutesOnly('9分鐘')), 9);
+    expect(etaMinutesAway(minutesOnly('即將到達')), 0);
+    expect(etaMinutesAway(minutesOnly('9 分鐘', distanceKm: 0)), 9);
+    expect(etaMinutesAway(ctbEta(minutesAway: 0)), lessThanOrEqualTo(0));
+
+    expect(etaDistanceLabel(minutesOnly('10分鐘', distanceKm: 0), 'zh'), isNull);
+    expect(etaDistanceLabel(minutesOnly('2分鐘', distanceKm: 0), 'zh'), '0.0 公里');
+    expect(etaStatusLabel(minutesOnly('9分鐘', statusZh: '已到達'), 'zh'), isNull);
+    expect(etaStatusLabel(minutesOnly('2分鐘', statusZh: '已到達'), 'zh'), '已到達');
   });
 
   test('drops a Citybus arrived status three minutes or more out', () {
     expect(
       etaStatusLabel(
-        ctbEta(minutesAway: 3, statusZh: '已到達', statusEn: 'Arrived'),
+        ctbEta(minutesAway: 4, statusZh: '已到達', statusEn: 'Arrived'),
         'zh',
-        minutes: 3,
       ),
       isNull,
     );
@@ -144,7 +167,6 @@ void main() {
       etaStatusLabel(
         ctbEta(minutesAway: 10, statusZh: '已到達', statusEn: 'Arrived'),
         'zh',
-        minutes: 10,
       ),
       isNull,
     );
@@ -153,7 +175,6 @@ void main() {
       etaStatusLabel(
         ctbEta(minutesAway: 1, statusZh: '已到達', statusEn: 'Arrived'),
         'zh',
-        minutes: 1,
       ),
       '已到達',
     );
@@ -162,7 +183,6 @@ void main() {
       etaStatusLabel(
         ctbEta(minutesAway: 10, statusZh: '未開出', statusEn: 'Not yet departed'),
         'zh',
-        minutes: 10,
       ),
       '未開出',
     );
@@ -182,7 +202,6 @@ void main() {
           kmbProprietary: true,
         ),
         'zh',
-        minutes: 10,
       ),
       '已到達',
     );

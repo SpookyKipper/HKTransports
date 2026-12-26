@@ -121,6 +121,33 @@ void main() {
       );
     });
 
+    test('a distance that cannot be this departure\'s is not read', () {
+      // A stop's board answers where the bus it last saw there is, so a
+      // departure still ten minutes out can come back `0 km` — the bus in
+      // front. The scan then has only the row's clock to go on.
+      final DateTime now = DateTime.now().toUtc();
+      final BusEta staleRow = row(
+        now.add(const Duration(minutes: 15)),
+        distanceKm: 0,
+      );
+      expect(etaDistanceKm(staleRow), isNull);
+      expect(etaWaitsForItsBus(staleRow, now), isTrue);
+      // A bus a few streets away keeps its number.
+      final BusEta onItsWay = row(
+        now.add(const Duration(minutes: 15)),
+        distanceKm: 1.4,
+      );
+      expect(etaDistanceKm(onItsWay), 1.4);
+      expect(etaWaitsForItsBus(onItsWay, now), isTrue);
+      // And so does one close enough that the board and the clock agree.
+      final BusEta nearlyHere = row(
+        now.add(const Duration(minutes: 1)),
+        distanceKm: 0,
+      );
+      expect(etaDistanceKm(nearlyHere), 0);
+      expect(etaWaitsForItsBus(nearlyHere, now), isFalse);
+    });
+
     test('the marker reads a notice row through its distance', () {
       final BusEta notice = row(null, distanceKm: 0.4);
       expect(firstRowWithTime(<BusEta>[notice]), same(notice));

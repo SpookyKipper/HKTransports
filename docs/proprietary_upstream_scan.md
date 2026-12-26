@@ -244,6 +244,23 @@ how far the bus still has to go, and the same `furthestReachedStop` turns that
 column into the stops it has certainly passed. Without the proprietary feed
 there is no distance at all, so the walk is times only.
 
+### A distance that cannot be this departure's
+
+A stop's board answers where the bus it last saw at that stop is, so a departure
+still ten minutes out can come back `0 公里` — the bus in front, already at the
+stop. Taken as this row's own, that number proves the stop reached and the banner
+waves at it for a bus ten minutes away.
+
+`etaReadableDistanceKm` is the one place that decides: a reading under
+`unarrivedDistanceKm` on a departure `staleDistanceMinutes` or more out belongs to
+another bus and is dropped, and a bus a few streets away keeps its number. Every
+distance the scan reads arrives through `etaDistanceKm`, which is that function,
+so the row is then read by its times alone: the ladder gets no rung from it, the
+reached rule proves nothing with it, the stop above the answer has no distance to
+compare, and the marker is not drawn from it. The minutes come from the row
+itself (`etaMinutesAway`) — its own clock when the feed sends one, and the
+`9 分鐘` words of a popup that sends no clock at all.
+
 ### The ladder the column shows
 
 The reached rule cannot see a bus that is several stops below the expanded stop:

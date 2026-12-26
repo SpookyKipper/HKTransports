@@ -44,12 +44,19 @@ class UpstreamWalk {
   final Map<int, List<BusEta>> stopRows;
 }
 
-/// The distance a row reports from the bus to its stop.
+/// The distance a row may be read as, or null when the number cannot be this
+/// departure's.
+///
+/// Every distance the scan reads comes through here — the ladder, the stops the
+/// column proved reached, the pin above the answer and the marker — so
+/// [etaReadableDistanceKm]'s judgement is one rule in one place: a reading that
+/// belongs to another bus leaves the row read by its times alone.
 ///
 /// Used as reported for every operator. Citybus distances used to be shortened
 /// by 0.05 km; the live data showed that adjustment pushing the marker short of
 /// the stop, so it must not come back.
-double? etaDistanceKm(BusEta? eta) => eta?.distanceKm;
+double? etaDistanceKm(BusEta? eta) =>
+    eta == null ? null : etaReadableDistanceKm(eta);
 
 /// The earliest two arrivals among the rows each answer holds for a stop.
 ///

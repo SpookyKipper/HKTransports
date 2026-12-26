@@ -2134,16 +2134,8 @@ class _EtaLine extends StatelessWidget {
     final String via = eta.company == BusCompany.nlb
         ? eta.dest(settings.language).trim()
         : '';
-    final String? status = etaStatusLabel(
-      eta,
-      settings.language,
-      minutes: minutes,
-    );
-    final String? distance = etaDistanceLabel(
-      eta,
-      settings.language,
-      minutes: minutes,
-    );
+    final String? status = etaStatusLabel(eta, settings.language);
+    final String? distance = etaDistanceLabel(eta, settings.language);
     final String? platform = eta.platform;
     final List<String> segments = [
       parts,

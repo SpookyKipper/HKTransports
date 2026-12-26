@@ -55,7 +55,7 @@ bool _isKmbProprietary(BusEta eta) {
 
 /// KMB's proprietary board reports 0.0 km once the bus reaches the stop.
 bool etaArrivedAtStop(BusEta eta) {
-  final double? distance = eta.distanceKm;
+  final double? distance = etaReadableDistanceKm(eta);
   return _isKmbProprietary(eta) && distance != null && distance < 0.05;
 }
 
@@ -70,7 +70,7 @@ bool etaArrivedAtStop(BusEta eta) {
 /// is on it, and the next one it calls at is the stop after it.
 bool etaBusAtStop(BusEta eta) {
   if (etaArrivedAtStop(eta)) return true;
-  final double? distance = eta.distanceKm;
+  final double? distance = etaReadableDistanceKm(eta);
   if (distance != null && distance <= 0) return true;
   final String text = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
       .toLowerCase();
@@ -83,23 +83,51 @@ bool etaBusAtStop(BusEta eta) {
 /// stop is taken to describe another bus.
 const int staleDistanceMinutes = 10;
 
-/// The distance a row shows, or null when the board's reading cannot be this
+/// The distance a row reports, or null when the board's number cannot be this
 /// departure's.
 ///
 /// A stop's board answers where the bus it last saw at that stop is, so a
 /// departure still ten minutes out can come back with `0.0 公里` — the bus in
-/// front, already at the stop. Printed next to the clock that reads as a
-/// contradiction, a bus ten minutes away that is already here, so the row leaves
-/// the distance out. [unarrivedDistanceKm] is the same tenth of a kilometre the
-/// walk treats as road still to drive, so a bus a few streets away keeps its
-/// number.
-String? etaDistanceLabel(BusEta eta, String language, {int? minutes}) {
-  final String? label = eta.distanceLabel(language);
-  if (label == null) return null;
+/// front, already at the stop. Every reader of a distance takes it from here, so
+/// a number the list will not print is a number nothing else acts on: the
+/// upstream scan reads such a row by its clock alone, and the stop the distance
+/// seemed to prove reached is not reached. Without that, a bus ten minutes away
+/// waved at the stop it was measured at. [unarrivedDistanceKm] is the same tenth
+/// of a kilometre the walk treats as road still to drive, so a bus a few streets
+/// away keeps its number.
+double? etaReadableDistanceKm(BusEta eta) {
   final double? distance = eta.distanceKm;
-  if (distance == null || distance >= unarrivedDistanceKm) return label;
+  if (distance == null || distance >= unarrivedDistanceKm) return distance;
+  final int? minutes = etaMinutesAway(eta);
   if (minutes != null && minutes >= staleDistanceMinutes) return null;
-  return label;
+  return distance;
+}
+
+/// The distance a row shows, or null when the board's reading cannot be this
+/// departure's.
+///
+/// Printed next to the clock a distance of `0.0 公里` on a departure ten minutes
+/// out reads as a contradiction, a bus ten minutes away that is already here, so
+/// the row leaves it out; see [etaReadableDistanceKm].
+String? etaDistanceLabel(BusEta eta, String language) {
+  if (etaReadableDistanceKm(eta) == null) return null;
+  return eta.distanceLabel(language);
+}
+
+/// The minutes this row still has to run, worked out from the row itself.
+///
+/// The clock is the row's own when the feed sends one. Citybus' popup can answer
+/// only `9 分鐘` with no clock at all, and then the count is read from those words:
+/// a board saying nine minutes is nine minutes away, and the readings below need
+/// that number to be judged even though there is no time to subtract from.
+int? etaMinutesAway(BusEta eta) {
+  final DateTime? time = eta.eta;
+  if (time != null) return time.difference(DateTime.now().toUtc()).inMinutes;
+  final String? literal = proprietaryMinutesLabel(eta);
+  if (literal == null) return null;
+  final Match? digits = RegExp(r'\d+').firstMatch(literal);
+  if (digits != null) return int.tryParse(digits.group(0) ?? '');
+  return _literalUnderOneMinute(literal) ? 0 : null;
 }
 
 /// How far ahead a departure has to be before a Citybus `已到達` beside it is
@@ -115,10 +143,11 @@ const int staleArrivedStatusMinutes = 3;
 /// trusting the clock. A closer departure keeps them, because a board that says
 /// the bus is at the stop and a clock that says a minute is the same moment read
 /// two ways.
-String? etaStatusLabel(BusEta eta, String language, {int? minutes}) {
+String? etaStatusLabel(BusEta eta, String language) {
   final String? status = eta.status(language);
   if (status == null) return null;
   if (eta.company != BusCompany.ctb) return status;
+  final int? minutes = etaMinutesAway(eta);
   if (minutes != null &&
       minutes >= staleArrivedStatusMinutes &&
       _statusArrived(eta)) {
