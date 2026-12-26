@@ -1295,10 +1295,14 @@ class RouteMapState extends State<RouteMap>
     if (!mounted || !identical(_styleController, style)) return;
     _routePath = waypoints == null ? null : RoutePath.fromGeoJson(waypoints);
     final Map<String, dynamic> fallback = _fallbackRouteGeoJson(points);
-    Map<String, dynamic> routeData = _withVariants(
-      waypoints ?? fallback,
-      variants,
-    );
+    // A merged line is the roads its trips name, and only those: a trip with no
+    // waypoint file is not drawn at all rather than as the straight line between
+    // its stops, which is not the road it takes. The stop-to-stop line stands in
+    // only where no trip of the line names a road at all — 7S to the cemetery
+    // has none between them.
+    Map<String, dynamic> routeData =
+        (variants.isEmpty ? null : _withVariants(waypoints, variants)) ??
+        (waypoints ?? fallback);
     try {
       await style.sources.add(
         GeoJsonSource.data(
@@ -1852,24 +1856,25 @@ class RouteMapState extends State<RouteMap>
     };
   }
 
-  /// [route] with the alignment of each of [variants] drawn along it.
+  /// The alignment of [route] and of each of [variants] as one
+  /// FeatureCollection, or null when none of them names a road.
   ///
   /// They are all roads of the one number, so they belong in the one source the
   /// route line is drawn from: 1 towards 大澳 calls at 梅窩熟食市場 on the plain
   /// trip and runs straight past it on five others, and both are the line's.
-  Map<String, dynamic> _withVariants(
-    Map<String, dynamic> route,
+  Map<String, dynamic>? _withVariants(
+    Map<String, dynamic>? route,
     List<Map<String, dynamic>> variants,
   ) {
-    if (variants.isEmpty) return route;
     final List<dynamic> features = <dynamic>[
-      ...?(route['features'] as List<dynamic>?),
+      ...?(route?['features'] as List<dynamic>?),
     ];
     for (final Map<String, dynamic> document in variants) {
       final List<dynamic>? own = document['features'] as List<dynamic>?;
       if (own == null) continue;
       features.addAll(own);
     }
+    if (features.isEmpty) return null;
     return <String, dynamic>{'type': 'FeatureCollection', 'features': features};
   }
 
