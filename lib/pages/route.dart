@@ -1806,6 +1806,13 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
   /// first time they are shown.
   Map<String, String> _descriptions = const <String, String>{};
 
+  final M3EDropdownController<String> _controller =
+      M3EDropdownController<String>();
+
+  /// Set while the departure is being put back after a tap that would have
+  /// cleared it, so that write is not read as a selection of its own.
+  bool _restoring = false;
+
   /// Whether the departure the page is showing carries a wording of its own.
   bool get _hasDescription =>
       (_descriptions[widget.current.key] ?? '').trim().isNotEmpty;
@@ -1827,6 +1834,12 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
   void initState() {
     super.initState();
     unawaited(_loadDescriptions());
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   @override
@@ -1860,7 +1873,18 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
   }
 
   void _select(List<M3EDropdownItem<String>> selected) {
-    if (selected.isEmpty) return;
+    if (_restoring) return;
+    // A second tap on the departure the page is showing would clear it and leave
+    // the row reading nothing, so it is put straight back: the row always names
+    // the departure the page is on.
+    if (selected.isEmpty) {
+      _restoring = true;
+      _controller.selectWhere(
+        (M3EDropdownItem<String> item) => item.value == widget.current.slug,
+      );
+      _restoring = false;
+      return;
+    }
     final String slug = selected.last.value;
     if (slug == widget.current.slug) return;
     fadeCurrentRouteOut(context);
@@ -1882,6 +1906,7 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
     final String language = widget.settings.language;
     final M3EDropdownItemStyle itemStyle = _itemStyle(theme);
     return M3EDropdownMenu<String>(
+      controller: _controller,
       // The closed field reads the selected item's label, so that one carries the
       // tag; the open list draws its own rows and never shows it.
       items: <M3EDropdownItem<String>>[
