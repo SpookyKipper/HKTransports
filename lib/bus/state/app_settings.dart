@@ -350,7 +350,7 @@ class AppSettings extends ChangeNotifier {
   bool _dimMapInDarkMode = true;
   MapStyleChoice _mapStyle = MapStyleChoice.landsDepartment;
   MapTeleportSpeed _mapTeleportSpeed = MapTeleportSpeed.balanced;
-  int _mapTeleportCustomMs = 1000;
+  int _mapTeleportCustomMs = 1400;
   bool _autoRenew = true;
   int _autoUpdateHours = 24;
   AutoUpdateNetwork _autoUpdateNetwork = AutoUpdateNetwork.wifiOrMobile;
@@ -432,16 +432,16 @@ class AppSettings extends ChangeNotifier {
     final String storedTeleport =
         sp.getString('mapTeleportSpeed') ?? MapTeleportSpeed.balanced.name;
     // `fast` left the pace to the engine, which made a jump across the
-    // territory crawl; a reader who had chosen it keeps a fixed one-second
-    // flight, the duration that setting was standing in for, rather than
-    // falling back to the paced one.
+    // territory crawl; a reader who had chosen it lands on the timed flight,
+    // which is what that setting was standing in for, rather than falling back
+    // to the paced one.
     _mapTeleportSpeed = storedTeleport == 'fast'
         ? MapTeleportSpeed.custom
         : MapTeleportSpeed.values.firstWhere(
             (MapTeleportSpeed value) => value.name == storedTeleport,
             orElse: () => MapTeleportSpeed.balanced,
           );
-    _mapTeleportCustomMs = (sp.getInt('mapTeleportCustomMs') ?? 1000).clamp(
+    _mapTeleportCustomMs = (sp.getInt('mapTeleportCustomMs') ?? 1400).clamp(
       mapTeleportCustomMinMs,
       mapTeleportCustomMaxMs,
     );
