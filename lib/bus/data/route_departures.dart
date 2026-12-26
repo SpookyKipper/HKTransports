@@ -46,12 +46,12 @@ class RouteDepartures {
   bool get hasVariants => routes.length > 1;
 }
 
-/// The key that makes two entries one row: the number and where it is going.
+/// The number a row is, and where its own departure is going.
 ///
-/// The destination is what the reader reads a direction by, and the bundled data
-/// splits one direction over several entries — Citybus 14 towards 西灣河(嘉亨灣)
-/// is three of them, each starting somewhere else. The bound code cannot tell
-/// them apart the same way: those three do not carry one code between them.
+/// This names a row once it is gathered, not what gathers it: a direction holds
+/// departures that end in different places — 101 towards 堅尼地城 also runs to
+/// 卑路乍街, a short working two stops early — so the destination cannot decide
+/// the row. See [sameDirection].
 String routeDepartureKey(RouteEntry route) {
   return <String>[
     route.route.trim().toUpperCase(),
@@ -60,18 +60,107 @@ String routeDepartureKey(RouteEntry route) {
   ].join('|');
 }
 
-/// [routes] gathered into the rows the list shows, in the order their first
-/// departure came.
+/// [routes] gathered into the rows the list shows, one per direction, in the
+/// order their first departure came.
+///
+/// See [sameDirection] for what makes two entries one direction. A row that was
+/// already one direction alone is unchanged; a number whose short workings were
+/// rows of their own — 101 towards 堅尼地城, published under five destinations —
+/// now offers them under the one row the reader reads it by.
 List<RouteDepartures> groupRouteDepartures(Iterable<RouteEntry> routes) {
-  final Map<String, List<RouteEntry>> grouped = <String, List<RouteEntry>>{};
-  for (final RouteEntry route in routes) {
-    grouped
-        .putIfAbsent(routeDepartureKey(route), () => <RouteEntry>[])
-        .add(route);
+  final List<RouteEntry> entries = routes.toList(growable: false);
+  final List<int> parent = <int>[
+    for (int index = 0; index < entries.length; index++) index,
+  ];
+  int root(int index) {
+    int found = index;
+    while (parent[found] != found) {
+      parent[found] = parent[parent[found]];
+      found = parent[found];
+    }
+    return found;
+  }
+
+  for (int first = 0; first < entries.length; first++) {
+    for (int second = first + 1; second < entries.length; second++) {
+      if (!sameDirection(entries[first], entries[second])) continue;
+      final int one = root(first);
+      final int other = root(second);
+      if (one != other) parent[other] = one;
+    }
+  }
+  final Map<int, List<RouteEntry>> grouped = <int, List<RouteEntry>>{};
+  for (int index = 0; index < entries.length; index++) {
+    grouped.putIfAbsent(root(index), () => <RouteEntry>[]).add(entries[index]);
   }
   return <RouteDepartures>[
     for (final List<RouteEntry> group in grouped.values) departuresFor(group),
   ];
+}
+
+/// Whether [first] and [second] are one direction of one number.
+///
+/// A number is published more than once in one direction: as the plain trip and
+/// as trips that work part of it — 101 towards 堅尼地城 is 35 stops, and
+/// 卑路乍街, which only 九巴 operates, is the first 33 of them — or, on NLB's 1
+/// towards 大澳, as a plain trip and one that begins at 水口 and skips stops. Two
+/// entries are that direction when a company answering both numbers them the same
+/// way — `O`, `I`, or Citybus' round-trip `OI` counted with `O` — and they run the
+/// same road, one's stops a run of the other's, or go to the same place.
+///
+/// Numbers that unrelated minibus routes share are neither: 88M's nine entries
+/// run from 葵芳站 to 青衣南 and from 香港聯合船塢, sharing no stop and no
+/// destination, and stay nine rows.
+bool sameDirection(RouteEntry first, RouteEntry second) {
+  if (first.route.trim().toUpperCase() != second.route.trim().toUpperCase()) {
+    return false;
+  }
+  final bool sameDestination =
+      first.dest.en.trim().toUpperCase() ==
+          second.dest.en.trim().toUpperCase() &&
+      first.dest.zh.trim() == second.dest.zh.trim();
+  for (final BusCompany company in first.companies) {
+    if (!second.companies.contains(company)) continue;
+    final String? one = _directionCode(first.boundFor(company));
+    if (one == null || one != _directionCode(second.boundFor(company))) {
+      continue;
+    }
+    if (sameDestination) return true;
+    final List<String> firstStops = first.stops[company] ?? const <String>[];
+    final List<String> secondStops = second.stops[company] ?? const <String>[];
+    if (_isRunOf(firstStops, secondStops) ||
+        _isRunOf(secondStops, firstStops)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// A bound code read as the direction it names: Citybus' `OI` is the round trip
+/// of `O`, the same run out with the way back added.
+String? _directionCode(String? bound) {
+  final String code = bound?.trim().toUpperCase() ?? '';
+  if (code.isEmpty) return null;
+  return code.startsWith('O') || code.startsWith('I')
+      ? code.substring(0, 1)
+      : code;
+}
+
+/// Whether [short] is [long] as far as it goes: its stops are the start, the
+/// middle or the end of [long], in the same order.
+bool _isRunOf(List<String> short, List<String> long) {
+  if (short.isEmpty || short.length > long.length) return false;
+  for (int start = 0; start + short.length <= long.length; start++) {
+    bool same = true;
+    for (int index = 0; index < short.length; index++) {
+      if (short[index] != long[start + index]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return true;
+  }
+  return false;
 }
 
 /// [group] as the row the list shows.
@@ -95,6 +184,13 @@ RouteDepartures departuresFor(Iterable<RouteEntry> group) {
 List<RouteEntry> plainDepartureFirst(Iterable<RouteEntry> routes) {
   return <RouteEntry>[...routes]..sort((RouteEntry a, RouteEntry b) {
     if (a.isSpecial != b.isSpecial) return a.isSpecial ? 1 : -1;
+    // A run that comes back to where it set off names no destination, so it
+    // cannot be the one the row is read by: 14 is published whole as an entry
+    // from 西灣河 (嘉亨灣) to 西灣河 (嘉亨灣) beside the 赤柱炮台 run, and leading
+    // the 赤柱-bound row with it named that row 往 西灣河 (嘉亨灣) as well.
+    final bool aCircular = a.orig.zh.trim() == a.dest.zh.trim();
+    final bool bCircular = b.orig.zh.trim() == b.dest.zh.trim();
+    if (aCircular != bCircular) return aCircular ? 1 : -1;
     final int serviceA = int.tryParse(a.serviceType) ?? 99;
     final int serviceB = int.tryParse(b.serviceType) ?? 99;
     return serviceA.compareTo(serviceB);

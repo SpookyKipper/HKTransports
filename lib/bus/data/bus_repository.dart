@@ -235,18 +235,23 @@ class BusRepository extends ChangeNotifier {
 
   RouteEntry? routeBySlug(String slug) => _database?.routeBySlug(slug);
 
-  /// The departures [route] is listed under: its own number and bound.
+  /// The departures [route] is listed under: its own direction of its number.
   ///
   /// The page shows one of them and offers the rest as a choice, which is how a
-  /// number served more than once in a direction is read as one line. NLB's are
-  /// one merged line instead, see [departuresFor].
+  /// number served more than once in a direction is read as one line — the plain
+  /// trip and the short workings of the same road alike, see [sameDirection].
+  /// NLB's are one merged line instead, see [departuresFor].
   RouteDepartures routeDepartures(RouteEntry route) {
-    final String key = routeDepartureKey(route);
-    return departuresFor(
-      routesForNumber(
-        route.route,
-      ).where((RouteEntry candidate) => routeDepartureKey(candidate) == key),
-    );
+    for (final RouteDepartures group in groupRouteDepartures(
+      routesForNumber(route.route),
+    )) {
+      if (group.routes.any(
+        (RouteEntry candidate) => candidate.key == route.key,
+      )) {
+        return group;
+      }
+    }
+    return departuresFor(<RouteEntry>[route]);
   }
 
   /// Whether [route]'s line runs a special trip in the same direction, so the

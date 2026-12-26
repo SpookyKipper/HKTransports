@@ -9,16 +9,18 @@ RouteEntry departure({
   String destEn = 'SHAU KEI WAN',
   String number = '14',
   BusCompany company = BusCompany.ctb,
+  List<BusCompany>? companies,
   List<String> stops = const <String>['first', 'last'],
   List<String>? fares,
 }) {
-  final String key = '${company.id}-$number-$serviceType-$bound';
+  final String key =
+      '${company.id}-$number-$serviceType-$bound-$origEn-$destEn';
   return RouteEntry(
     key: key,
     slug: key.toLowerCase(),
     route: number,
     serviceType: serviceType,
-    companies: <BusCompany>[company],
+    companies: companies ?? <BusCompany>[company],
     orig: Terminal(en: origEn, zh: origEn),
     dest: Terminal(en: destEn, zh: destEn),
     stops: <BusCompany, List<String>>{company: stops},
@@ -57,24 +59,104 @@ void main() {
       departure(serviceType: '1', bound: 'I'),
       departure(
         serviceType: '1',
-        bound: 'I',
+        bound: 'O',
         origEn: 'SHAU KEI WAN',
         destEn: 'WEST POINT',
+        stops: <String>['last', 'first'],
       ),
     ]);
     expect(groups, hasLength(2));
     expect(groups.every((RouteDepartures group) => !group.hasVariants), isTrue);
   });
 
-  test('one direction under two bound codes is still one row', () {
-    // The bundled data gives the same direction more than one code, so the
-    // destination is what gathers the departures of a row.
+  test('the round trip of a direction is that direction', () {
+    // 796P towards 尖沙咀東 comes as an `O` entry and, under Citybus' round-trip
+    // code `OI`, as the same run with the terminus repeated at the end.
     final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
-      departure(serviceType: '1', bound: 'I'),
-      departure(serviceType: '2', bound: 'O', origEn: 'STANLEY FORT'),
+      departure(serviceType: '1', bound: 'O'),
+      departure(
+        serviceType: '2',
+        bound: 'OI',
+        stops: <String>['first', 'last', 'last'],
+      ),
     ]);
     expect(groups, hasLength(1));
     expect(groups.single.hasVariants, isTrue);
+  });
+
+  test('a short working is a departure of the direction it works', () {
+    // 101 towards 堅尼地城 is 35 stops. The 卑路乍街 run is the first 33 of them,
+    // 九巴's alone, and the 木廠街 one begins later on the same road: both are
+    // departures of that direction rather than lines of their own.
+    final List<String> road = <String>[
+      for (int index = 1; index <= 35; index++) 'stop$index',
+    ];
+    final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
+      departure(
+        serviceType: '1',
+        number: '101',
+        bound: 'O',
+        origEn: 'KWUN TONG',
+        destEn: 'KENNEDY TOWN',
+        companies: <BusCompany>[BusCompany.kmb, BusCompany.ctb],
+        company: BusCompany.kmb,
+        stops: road,
+      ),
+      departure(
+        serviceType: '3',
+        number: '101',
+        bound: 'O',
+        origEn: 'KWUN TONG',
+        destEn: 'BELCHER STREET',
+        company: BusCompany.kmb,
+        stops: road.sublist(0, 33),
+      ),
+      departure(
+        serviceType: '9',
+        number: '101',
+        bound: 'O',
+        origEn: 'MOK CHEONG STREET',
+        destEn: 'KENNEDY TOWN',
+        companies: <BusCompany>[BusCompany.kmb, BusCompany.ctb],
+        company: BusCompany.kmb,
+        stops: road.sublist(10),
+      ),
+    ]);
+    expect(groups, hasLength(1));
+    expect(groups.single.routes, hasLength(3));
+    // The whole run leads the row, and the short workings follow it.
+    expect(groups.single.primary.serviceType, '1');
+    expect(groups.single.primary.dest.en, 'KENNEDY TOWN');
+    expect(
+      groups.single.routes.map((RouteEntry route) => route.serviceType),
+      <String>['1', '3', '9'],
+    );
+  });
+
+  test('numbers unrelated minibus routes share stay rows of their own', () {
+    // 88M is 葵芳站 to 青衣南 and also 香港聯合船塢: same number, same code, no
+    // stop and no destination between them.
+    final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
+      departure(
+        serviceType: '1',
+        number: '88M',
+        bound: 'O',
+        company: BusCompany.gmb,
+        origEn: 'KWAI FONG STATION',
+        destEn: 'TSING YI SOUTH',
+        stops: <String>['a1', 'a2', 'a3'],
+      ),
+      departure(
+        serviceType: '1',
+        number: '88M',
+        bound: 'O',
+        company: BusCompany.gmb,
+        origEn: 'TSING YI SOUTH',
+        destEn: 'UNITED DOCKYARD',
+        stops: <String>['b1', 'b2', 'b3'],
+      ),
+    ]);
+    expect(groups, hasLength(2));
   });
 
   test('another number is another row', () {

@@ -334,6 +334,26 @@ class CitybusRoutelistReader {
     );
   }
 
+  /// The Citybus row [route] is, or null where its stops are not that row's own
+  /// run.
+  ///
+  /// An entry whose stops are only part of a row is a trip of its own, not the
+  /// row: 101 towards 堅尼地城 is Citybus' row 10499 of 35 stops, and the bundled
+  /// list also carries 九巴's 木廠街 short working of 25 of them and the
+  /// 卑路乍街 run of 33. Read as row 10499 they would be the same departure and
+  /// vanish, when they are departures of the number that Citybus does not
+  /// publish.
+  String? rowKeyFor(RouteEntry route, String language) {
+    final CitybusRouteData? data = routeData(route, language);
+    if (data == null) return null;
+    final List<String> stops = route.stops[BusCompany.ctb] ?? const <String>[];
+    final List<String> row = <String>[
+      for (final CitybusStopData stop in data.stops) stop.stopId,
+    ];
+    if (stops.isEmpty || !_sameRun(stops, row)) return null;
+    return '${data.routeIndex}|${data.bound ?? ''}';
+  }
+
   /// [routes] reduced to one entry per Citybus route row.
   ///
   /// Citybus publishes one row per direction of a line and the bundled list can
@@ -347,7 +367,8 @@ class CitybusRoutelistReader {
   /// Only the alignment moves across: 796P's `O` entry carries no `gtfsId`, so its
   /// route was drawn as the straight lines between the stops, while the `OI` entry
   /// carries 8091, whose `8091-O.json` follows the roads. An entry Citybus knows
-  /// nothing about is left where it is rather than dropped.
+  /// nothing about, or one that works part of the row — see [rowKeyFor] — is left
+  /// where it is rather than dropped.
   List<RouteEntry> uniqueDepartures(
     Iterable<RouteEntry> routes,
     String language,
@@ -355,47 +376,54 @@ class CitybusRoutelistReader {
     final List<RouteEntry> result = <RouteEntry>[];
     final Map<String, int> rowAt = <String, int>{};
     for (final RouteEntry route in routes) {
-      final CitybusRouteData? data = routeData(route, language);
-      final String key = data == null
-          ? 'route|${route.key}'
-          : '${data.routeIndex}|${data.bound ?? ''}';
+      final String key = rowKeyFor(route, language) ?? 'route|${route.key}';
       final int? index = rowAt[key];
       if (index == null) {
         rowAt[key] = result.length;
         result.add(route);
         continue;
       }
-      final RouteEntry kept = result[index];
-      final String? gtfsId = route.gtfsId?.trim();
-      if (RouteWaypoints.fileName(kept) == null &&
-          gtfsId != null &&
-          gtfsId.isNotEmpty) {
-        result[index] = _withGtfsId(kept, gtfsId);
-      }
+      result[index] = _withWhatTheSiblingHas(result[index], route);
     }
     return result;
   }
 
-  /// [route] naming [gtfsId] as its alignment, every other field its own.
-  RouteEntry _withGtfsId(RouteEntry route, String gtfsId) => RouteEntry(
-    key: route.key,
-    slug: route.slug,
-    route: route.route,
-    serviceType: route.serviceType,
-    companies: route.companies,
-    orig: route.orig,
-    dest: route.dest,
-    stops: route.stops,
-    bound: route.bound,
-    seq: route.seq,
-    fares: route.fares,
-    faresHoliday: route.faresHoliday,
-    freq: route.freq,
-    jt: route.jt,
-    journeyTimes: route.journeyTimes,
-    gtfsId: gtfsId,
-    nlbId: route.nlbId,
-  );
+  /// [route] taking from [sibling] whatever it has nothing for: the alignment
+  /// that names the road it drives, and the timetable it runs to.
+  ///
+  /// 796P towards 尖沙咀東 is an `O` entry of 20 stops with no timetable at all
+  /// and an `OI` one that carries it (`freq`, `jt` 54) beside 8091, whose
+  /// `8091-O.json` follows the roads — so the plain entry the row keeps has to
+  /// take both, or the page shows neither the roads nor the times.
+  RouteEntry _withWhatTheSiblingHas(RouteEntry route, RouteEntry sibling) {
+    final String? gtfsId = route.gtfsId?.trim();
+    final bool hasAlignment =
+        gtfsId != null &&
+        gtfsId.isNotEmpty &&
+        RouteWaypoints.fileName(route) != null;
+    final String? siblingGtfsId = sibling.gtfsId?.trim();
+    return RouteEntry(
+      key: route.key,
+      slug: route.slug,
+      route: route.route,
+      serviceType: route.serviceType,
+      companies: route.companies,
+      orig: route.orig,
+      dest: route.dest,
+      stops: route.stops,
+      bound: route.bound,
+      seq: route.seq,
+      fares: route.fares ?? sibling.fares,
+      faresHoliday: route.faresHoliday ?? sibling.faresHoliday,
+      freq: route.freq ?? sibling.freq,
+      jt: route.jt ?? sibling.jt,
+      journeyTimes: route.journeyTimes ?? sibling.journeyTimes,
+      gtfsId: hasAlignment || siblingGtfsId == null || siblingGtfsId.isEmpty
+          ? route.gtfsId
+          : siblingGtfsId,
+      nlbId: route.nlbId,
+    );
+  }
 
   String? routeName(RouteEntry route, String language) {
     if (!route.companies.contains(BusCompany.ctb)) return null;
@@ -896,6 +924,20 @@ Map<String, Object?> _rowMap(Row row) {
 String? _text(Object? value) {
   final String text = value?.toString().trim() ?? '';
   return text.isEmpty ? null : text;
+}
+
+/// Whether [stops] is [row]'s own run, the terminus repeated at the end counted
+/// as the same run: 796P's `OI` entry carries its last stop twice.
+bool _sameRun(List<String> stops, List<String> row) {
+  return listEquals(_trimmedEnd(stops), _trimmedEnd(row));
+}
+
+List<String> _trimmedEnd(List<String> stops) {
+  int end = stops.length;
+  while (end > 1 && stops[end - 1] == stops[end - 2]) {
+    end--;
+  }
+  return stops.sublist(0, end);
 }
 
 /// `ROUTE_RDV` uses a zero-padded route prefix (for example `0A28-LHP-1`),

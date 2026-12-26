@@ -336,16 +336,21 @@ void main() {
       "('CTB', '796P', 'O', 'TST', 1, 'O', '將軍澳站', '尖沙咀東', 'Y', "
       "'0796P-TST-1', '796P-TST-1', '正常路線', '正常路線', 400, 1)",
     );
-    RouteEntry departure(String serviceType, String bound, {String? gtfsId}) =>
-        _route(
-          routeNumber: '796P',
-          serviceType: serviceType,
-          gtfsId: gtfsId,
-          orig: const Terminal(en: 'Tseung Kwan O Station', zh: '將軍澳站'),
-          dest: const Terminal(en: 'Tsim Sha Tsui East', zh: '尖沙咀東'),
-          bound: bound,
-          stops: <String>['101', '102', '103'],
-        );
+    RouteEntry departure(
+      String serviceType,
+      String bound, {
+      String? gtfsId,
+      Map<String, Map<String, List<String>?>>? freq,
+    }) => _route(
+      routeNumber: '796P',
+      serviceType: serviceType,
+      gtfsId: gtfsId,
+      freq: freq,
+      orig: const Terminal(en: 'Tseung Kwan O Station', zh: '將軍澳站'),
+      dest: const Terminal(en: 'Tsim Sha Tsui East', zh: '尖沙咀東'),
+      bound: bound,
+      stops: <String>['101', '102', '103'],
+    );
     final RouteEntry plain = departure('1', 'O');
     // Neither entry knows of an alignment, so the first answers the row.
     final RouteEntry noAlignment = reader.uniqueDepartures(<RouteEntry>[
@@ -356,15 +361,28 @@ void main() {
     expect(noAlignment.gtfsId, isNull);
 
     // The `OI` entry is the round trip of the plain one, so the plain departure
-    // answers the row and takes the `gtfsId` naming the road it drives.
+    // answers the row and takes from it what it has nothing for: the `gtfsId`
+    // naming the road it drives, and the timetable — the plain entry carries
+    // none, which left the page with no times.
     final List<RouteEntry> unique = reader.uniqueDepartures(<RouteEntry>[
       plain,
-      departure('2', 'O', gtfsId: '8091'),
+      departure(
+        '2',
+        'O',
+        gtfsId: '8091',
+        freq: <String, Map<String, List<String>?>>{
+          '287': <String, List<String>?>{
+            '0600': <String>['0630', '900'],
+          },
+        },
+      ),
     ], 'zh');
     expect(unique, hasLength(1));
     expect(unique.single.key, plain.key);
     expect(unique.single.serviceType, '1');
     expect(unique.single.gtfsId, '8091');
+    expect(unique.single.freq, isNotNull);
+    expect(unique.single.freq!['287']!['0600'], <String>['0630', '900']);
   });
 
   test('a number\'s rows are its departures, named as Citybus names them', () {
@@ -592,6 +610,7 @@ RouteEntry _route({
   String routeNumber = '792M',
   String serviceType = '1',
   String? gtfsId,
+  Map<String, Map<String, List<String>?>>? freq,
   required Terminal orig,
   required Terminal dest,
   required String bound,
@@ -603,6 +622,7 @@ RouteEntry _route({
     route: routeNumber,
     serviceType: serviceType,
     gtfsId: gtfsId,
+    freq: freq,
     companies: <BusCompany>[BusCompany.ctb],
     orig: orig,
     dest: dest,

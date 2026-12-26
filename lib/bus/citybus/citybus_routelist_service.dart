@@ -137,9 +137,9 @@ class CitybusRoutelistService {
       bundled.toList(growable: false),
       language,
     )) {
-      final CitybusRouteData? data = reader.routeData(entry, language);
-      if (data == null) continue;
-      byRow['${data.routeIndex}|${data.bound ?? ''}'] = entry;
+      final String? row = reader.rowKeyFor(entry, language);
+      if (row == null) continue;
+      byRow[row] = entry;
     }
     final String locale = language == 'en' ? 'en' : 'zh';
     final List<RouteEntry> entries = <RouteEntry>[];
