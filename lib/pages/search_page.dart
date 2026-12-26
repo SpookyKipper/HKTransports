@@ -324,25 +324,27 @@ class _SearchPageState extends State<SearchPage> {
                                             // departures and each of them has
                                             // its own wording, so printing one
                                             // would name the others wrongly.
-                                            // The count says how many are
-                                            // behind the row, and the list
-                                            // under it says which is which.
+                                            // The count says how many ways the
+                                            // number runs, and the list under
+                                            // it says which is which.
                                             Padding(
                                               padding: const EdgeInsets.only(
                                                 top: 2,
                                               ),
                                               child: Text(
                                                 settings.text(
-                                                  '${group.routes.length} 個班次',
-                                                  '${group.routes.length} departures',
+                                                  '${group.routes.length}種走線',
+                                                  '${group.routes.length} variants',
                                                 ),
                                                 style: Theme.of(context)
                                                     .textTheme
                                                     .bodySmall
                                                     ?.copyWith(
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .onSurfaceVariant,
+                                                      color: Theme.of(
+                                                        context,
+                                                      ).colorScheme.primary,
+                                                      fontWeight:
+                                                          FontWeight.w500,
                                                     ),
                                               ),
                                             )
