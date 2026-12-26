@@ -289,9 +289,10 @@ class RouteMapState extends State<RouteMap>
   /// The flight a camera move makes: [paced] for this page's own speed, the
   /// engine's own when the reader chose [MapTeleportSpeed.fast].
   ///
-  /// One place decides it, so the setting holds for every move the map makes:
-  /// opening on the nearest stop, expanding a stop, fitting the bus, fitting
-  /// the whole route, and centring on the reader's own position.
+  /// One place decides it, so the setting holds for every teleport the map
+  /// makes: opening on the nearest stop, expanding a stop, fitting the bus,
+  /// and fitting the whole route. The reader's own position is not one of
+  /// them; it flies in [_userFitFlight] whatever the setting says.
   @visibleForTesting
   static CameraAnimation teleportFlight(
     MapTeleportSpeed speed,
@@ -809,12 +810,12 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       bounds,
       padding: const EdgeInsets.all(32),
-      // The reader's own position is a move like any other, so the speed set
-      // for the map governs it too.
-      animation: teleportFlight(
-        _teleportSpeed,
-        CameraAnimation.fly(duration: _userFitFlight),
-      ),
+      // One second flat, whatever the teleport speed says: the engine's own
+      // flight takes its pace from the distance it crosses, and the reader's
+      // position can be the next district or the next street, so leaving it to
+      // the engine made a tap on the crosshair crawl across the territory.
+      // Told the duration, the engine still arcs there and lands at once.
+      animation: CameraAnimation.fly(duration: _userFitFlight),
     );
   }
 
