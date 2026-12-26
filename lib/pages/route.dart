@@ -1806,6 +1806,10 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
   /// first time they are shown.
   Map<String, String> _descriptions = const <String, String>{};
 
+  /// Whether the departure the page is showing carries a wording of its own.
+  bool get _hasDescription =>
+      (_descriptions[widget.current.key] ?? '').trim().isNotEmpty;
+
   /// What the closed row reads: the departure's own wording when it has one,
   /// and where it runs from and to when it does not. The spaces are kept in
   /// Chinese as well — `由 赤柱炮台, 黃麻角道 往 西灣河 (嘉亨灣)`.
@@ -1898,7 +1902,16 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
       selectedItemBuilder: (M3EDropdownItem<String> item) => FittedBox(
         fit: BoxFit.scaleDown,
         alignment: AlignmentDirectional.centerStart,
-        child: Text(item.label, maxLines: 1),
+        child: Text(
+          item.label,
+          maxLines: 1,
+          // The departure's own wording keeps the colour the rows print it in;
+          // the `由 X 往 Y` a departure without one falls back to stays in the
+          // field's own colour.
+          style: _hasDescription
+              ? TextStyle(color: Theme.of(context).colorScheme.primary)
+              : null,
+        ),
       ),
       itemStyle: itemStyle,
       itemBuilder:
