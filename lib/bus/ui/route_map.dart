@@ -286,24 +286,30 @@ class RouteMapState extends State<RouteMap>
     return _flightApex(currentZoom, ground);
   }
 
-  /// The flight a camera move makes: [paced] for this page's own speed, the
-  /// engine's own when the reader chose [MapTeleportSpeed.fast].
+  /// The flight a camera move makes: [paced] for the page's own speed, the
+  /// reader's one duration for every move when they set one.
   ///
-  /// One place decides it, so the setting holds for every teleport the map
-  /// makes: opening on the nearest stop, expanding a stop, fitting the bus,
-  /// and fitting the whole route. The reader's own position is not one of
-  /// them; it flies in [_userFitFlight] whatever the setting says.
+  /// One place decides it, so the setting holds for every flight the map makes:
+  /// opening on the nearest stop, expanding a stop, fitting the bus, fitting
+  /// the whole route, and centring on the reader's own position.
   @visibleForTesting
   static CameraAnimation teleportFlight(
     MapTeleportSpeed speed,
+    Duration custom,
     CameraAnimation paced,
   ) {
-    return speed == MapTeleportSpeed.fast ? const CameraAnimation.fly() : paced;
+    return speed == MapTeleportSpeed.custom
+        ? CameraAnimation.fly(duration: custom)
+        : paced;
   }
 
   /// The speed the reader chose for the map's camera moves.
   MapTeleportSpeed get _teleportSpeed =>
       context.read<AppSettings>().mapTeleportSpeed;
+
+  /// The one duration the reader asked every flight to take.
+  Duration get _teleportCustomFlight =>
+      Duration(milliseconds: context.read<AppSettings>().mapTeleportCustomMs);
 
   /// The middle of [box].
   static Geographic _boxCentre(GeoBox box) {
@@ -810,12 +816,14 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       bounds,
       padding: const EdgeInsets.all(32),
-      // One second flat, whatever the teleport speed says: the engine's own
-      // flight takes its pace from the distance it crosses, and the reader's
-      // position can be the next district or the next street, so leaving it to
-      // the engine made a tap on the crosshair crawl across the territory.
-      // Told the duration, the engine still arcs there and lands at once.
-      animation: CameraAnimation.fly(duration: _userFitFlight),
+      // The reader's own position can be the next district or the next street,
+      // so a flight the reader timed covers it like every other move; the paced
+      // flight takes the page's one second for it.
+      animation: teleportFlight(
+        _teleportSpeed,
+        _teleportCustomFlight,
+        CameraAnimation.fly(duration: _userFitFlight),
+      ),
     );
   }
 
@@ -1023,13 +1031,10 @@ class RouteMapState extends State<RouteMap>
     await _fitCameraTo(
       target,
       padding: const EdgeInsets.all(32),
-      // The engine's own flight is left bare: no duration, no apex, so it works
-      // the pacing and the arc out from the move itself. That arc only appears
-      // when the move also changes zoom, which is why the flight that opens the
-      // page — whole-territory view down to one stop — reads as a flight while a
-      // hop between two neighbouring stops is a quick flat pan. That is the move
-      // the setting asks for, measured on the device: a 300 m hop is moving at
-      // +0.4 s and still by about a second, and it was left that way on purpose.
+      // A flight the reader timed is left bare save for its duration: the
+      // engine works the arc out from the move and lands at once, which is why
+      // it is also the flight that never crawls across the territory the way
+      // the engine's own distance-based pace did.
       //
       // Ours is the same journey with a floor and a ceiling on its speed, and an
       // apex named even when the zoom does not change, which is what keeps two
@@ -1040,6 +1045,7 @@ class RouteMapState extends State<RouteMap>
       // crossing the same zooms in one move.
       animation: teleportFlight(
         _teleportSpeed,
+        _teleportCustomFlight,
         CameraAnimation.fly(
           duration: _stationFlightDuration(camera, target, ground),
           peakZoom: stationFlightPeakZoom(
@@ -1931,6 +1937,7 @@ class RouteMapState extends State<RouteMap>
       padding: const EdgeInsets.all(44),
       animation: teleportFlight(
         _teleportSpeed,
+        _teleportCustomFlight,
         CameraAnimation.fly(duration: _routeFitFlight),
       ),
     );

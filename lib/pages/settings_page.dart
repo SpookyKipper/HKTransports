@@ -91,6 +91,30 @@ class SettingsPage extends StatelessWidget {
             ],
             onChanged: settings.setMapTeleportSpeed,
           ),
+          if (settings.mapTeleportSpeed == MapTeleportSpeed.custom)
+            _SliderSetting(
+              icon: Icons.timer_outlined,
+              title: settings.text('跳轉時間', 'Teleport duration'),
+              footer: settings.text(
+                '${settings.mapTeleportCustomMs} 毫秒',
+                '${settings.mapTeleportCustomMs} ms',
+              ),
+              child: M3ESlider(
+                min: AppSettings.mapTeleportCustomMinMs.toDouble(),
+                max: AppSettings.mapTeleportCustomMaxMs.toDouble(),
+                divisions:
+                    (AppSettings.mapTeleportCustomMaxMs -
+                        AppSettings.mapTeleportCustomMinMs) ~/
+                    100,
+                value: settings.mapTeleportCustomMs.toDouble(),
+                label: settings.text(
+                  '${settings.mapTeleportCustomMs} 毫秒',
+                  '${settings.mapTeleportCustomMs} ms',
+                ),
+                onChanged: (double value) =>
+                    settings.setMapTeleportCustomMs(value.round()),
+              ),
+            ),
           SwitchListTile(
             secondary: const Icon(Icons.my_location_outlined),
             title: Text(settings.text('使用定位服務', 'Use location')),

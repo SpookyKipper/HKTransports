@@ -16,22 +16,25 @@ enum MapStyleChoice { landsDepartment, liberty }
 
 /// How the camera crosses the map when it teleports to another stop.
 ///
-/// [fast] hands the move to the engine's own flight, which works out its pace
-/// and apex from the distance alone. [balanced] uses the page's own flight,
-/// which is tuned to a minimum and a maximum speed so a neighbouring stop and a
-/// stop across the territory both read as one move rather than a snap or a
-/// crawl. The choice covers every teleport: opening the page on the stop nearest
-/// the reader, expanding a stop, and fitting a stop together with its bus.
-enum MapTeleportSpeed { fast, balanced }
+/// [balanced] uses the page's own flight, which is tuned to a minimum and a
+/// maximum speed so a neighbouring stop and a stop across the territory both
+/// read as one move rather than a snap or a crawl. [custom] gives every flight
+/// the one duration the reader set, [AppSettings.mapTeleportCustomMs]: told the
+/// duration, the engine still works the arc out from the move and lands at
+/// once, so a jump across the territory stops taking the long time its own pace
+/// made of it. Both choices cover every flight the map makes: opening the page
+/// on the stop nearest the reader, expanding a stop, fitting a stop with its
+/// bus, fitting the whole route, and centring on the reader's own position.
+enum MapTeleportSpeed { balanced, custom }
 
 extension MapTeleportSpeedInfo on MapTeleportSpeed {
   String label(String language) {
     final bool zh = language != 'en';
     switch (this) {
-      case MapTeleportSpeed.fast:
-        return zh ? '快速' : 'Fast';
       case MapTeleportSpeed.balanced:
         return zh ? '均衡' : 'Balanced';
+      case MapTeleportSpeed.custom:
+        return zh ? '自訂' : 'Custom';
     }
   }
 }
@@ -328,6 +331,15 @@ extension AppThemeChoiceInfo on AppThemeChoice {
 }
 
 class AppSettings extends ChangeNotifier {
+  /// The shortest and longest flight the reader can set, in milliseconds.
+  ///
+  /// Shorter than that floor the map reads as a cut rather than a move, which
+  /// is what the paced flight's own floor guards against; longer than the
+  /// ceiling a jump across the territory crawls the way the engine's own pace
+  /// made it, which is the thing the setting exists to stop.
+  static const int mapTeleportCustomMinMs = 200;
+  static const int mapTeleportCustomMaxMs = 3000;
+
   AppThemeChoice _themeChoice = AppThemeChoice.systemDynamic;
   PageTransitionStyle _transitionStyle = PageTransitionStyle.fade;
   String _language = 'zh';
@@ -338,6 +350,7 @@ class AppSettings extends ChangeNotifier {
   bool _dimMapInDarkMode = true;
   MapStyleChoice _mapStyle = MapStyleChoice.landsDepartment;
   MapTeleportSpeed _mapTeleportSpeed = MapTeleportSpeed.balanced;
+  int _mapTeleportCustomMs = 1000;
   bool _autoRenew = true;
   int _autoUpdateHours = 24;
   AutoUpdateNetwork _autoUpdateNetwork = AutoUpdateNetwork.wifiOrMobile;
@@ -362,6 +375,7 @@ class AppSettings extends ChangeNotifier {
   bool get dimMapInDarkMode => _dimMapInDarkMode;
   MapStyleChoice get mapStyle => _mapStyle;
   MapTeleportSpeed get mapTeleportSpeed => _mapTeleportSpeed;
+  int get mapTeleportCustomMs => _mapTeleportCustomMs;
   bool get autoRenew => _autoRenew;
   int get autoUpdateHours => _autoUpdateHours;
   AutoUpdateNetwork get autoUpdateNetwork => _autoUpdateNetwork;
@@ -417,9 +431,19 @@ class AppSettings extends ChangeNotifier {
     );
     final String storedTeleport =
         sp.getString('mapTeleportSpeed') ?? MapTeleportSpeed.balanced.name;
-    _mapTeleportSpeed = MapTeleportSpeed.values.firstWhere(
-      (MapTeleportSpeed value) => value.name == storedTeleport,
-      orElse: () => MapTeleportSpeed.balanced,
+    // `fast` left the pace to the engine, which made a jump across the
+    // territory crawl; a reader who had chosen it keeps a fixed one-second
+    // flight, the duration that setting was standing in for, rather than
+    // falling back to the paced one.
+    _mapTeleportSpeed = storedTeleport == 'fast'
+        ? MapTeleportSpeed.custom
+        : MapTeleportSpeed.values.firstWhere(
+            (MapTeleportSpeed value) => value.name == storedTeleport,
+            orElse: () => MapTeleportSpeed.balanced,
+          );
+    _mapTeleportCustomMs = (sp.getInt('mapTeleportCustomMs') ?? 1000).clamp(
+      mapTeleportCustomMinMs,
+      mapTeleportCustomMaxMs,
     );
     _autoRenew = sp.getBool('autoRenew') ?? true;
     _autoUpdateHours = (sp.getInt('autoUpdateHours') ?? 24).clamp(1, 168);
@@ -554,6 +578,17 @@ class AppSettings extends ChangeNotifier {
     if (_mapTeleportSpeed == value) return;
     _mapTeleportSpeed = value;
     sp.setString('mapTeleportSpeed', value.name);
+    notifyListeners();
+  }
+
+  void setMapTeleportCustomMs(int milliseconds) {
+    final int next = milliseconds.clamp(
+      mapTeleportCustomMinMs,
+      mapTeleportCustomMaxMs,
+    );
+    if (_mapTeleportCustomMs == next) return;
+    _mapTeleportCustomMs = next;
+    sp.setInt('mapTeleportCustomMs', next);
     notifyListeners();
   }
 

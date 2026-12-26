@@ -38,20 +38,21 @@ void main() {
       duration: Duration(milliseconds: 1500),
       peakZoom: 15.5,
     );
+    const Duration custom = Duration(milliseconds: 400);
 
-    test('gives every move to the engine in fast mode', () {
-      // Fast is the engine's own flight: no duration and no apex, so the pace
-      // and the arc come from the move itself. The reader's own position is a
-      // move like any other, which is why one rule covers all of them.
+    test('gives every flight the one duration the reader set', () {
+      // The stop jump, the bus fit, the whole-route fit and the reader's own
+      // position all fly through this: told the duration, the engine still
+      // works the arc out from the move and lands at once.
       expect(
-        RouteMapState.teleportFlight(MapTeleportSpeed.fast, paced),
-        const CameraAnimation.fly(),
+        RouteMapState.teleportFlight(MapTeleportSpeed.custom, custom, paced),
+        const CameraAnimation.fly(duration: custom),
       );
     });
 
     test('keeps the page pacing in balanced mode', () {
       expect(
-        RouteMapState.teleportFlight(MapTeleportSpeed.balanced, paced),
+        RouteMapState.teleportFlight(MapTeleportSpeed.balanced, custom, paced),
         paced,
       );
     });
