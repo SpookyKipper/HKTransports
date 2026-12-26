@@ -12,6 +12,7 @@ import 'package:hktransports/bus/ui/nlb_route_special_tag.dart';
 import 'package:hktransports/bus/ui/route_name_subtitle.dart';
 import 'package:hktransports/bus/ui/app_update_banner.dart';
 import 'package:hktransports/bus/ui/route_eta_view.dart';
+import 'package:hktransports/bus/ui/route_service_description.dart';
 import 'package:hktransports/bus/ui/route_special_tag.dart';
 import 'package:hktransports/pages/homeIndexPage/nearby_routes.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
@@ -500,6 +501,36 @@ class _FavoriteRouteTile extends StatelessWidget {
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
+                  ),
+                  // A saved departure says which trip it is, the way the search
+                  // row that opened it does: 14's 赤柱炮台開出，經赤柱警署和赤柱
+                  // 廣場班次 and 796P's 特別班 read the same here as there.
+                  RouteServiceDescription(
+                    route: route,
+                    language: settings.language,
+                    kmbEnabled: settings.isProprietaryEnabled(
+                      ProprietaryEndpoint.kmbRouteDatabase,
+                    ),
+                    citybusEnabled: settings.isProprietaryEnabled(
+                      ProprietaryEndpoint.citybusDatabase,
+                    ),
+                    fallback: '',
+                    builder: (BuildContext context, String label) {
+                      if (label.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
