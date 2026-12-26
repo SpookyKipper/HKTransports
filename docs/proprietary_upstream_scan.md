@@ -448,6 +448,24 @@ which is what lets the traceback reach the origin at all; it is still bounded by
 `maxUpstreamStops`, so a stop further than that from the origin is not confirmed.
 KMB's route-wide response already holds every stop.
 
+### When the first stop is not the origin
+
+The answer that lands on the list's first stop says the bus is still standing
+there, ready to leave it, so `originAnswerIsUnconfirmed` takes it back when
+either fact about that item contradicts it:
+
+- **the item does not print `1`.** Citybus numbers a line's two directions on
+  from each other, so route 14's 赤柱炮台 departures open at `24` and the
+  twenty-three stops above them are in no list the scan reads. The walk cannot
+  have reached the line's own origin, so it never confirmed one.
+- **the item reports a distance.** That number is road between the first stop and
+  the second, so a bus measured there has left the origin and the row is one
+  pulling in, not a departure.
+
+Either way the app says nothing — neither the banner nor the marker — rather than
+name a departure it cannot place, and the rows underneath keep counting down
+whatever is on its way. A distance at any other stop changes nothing.
+
 ## Previous-stop pin
 
 The pin is a fallback for a stop whose own row cannot say the bus is coming.

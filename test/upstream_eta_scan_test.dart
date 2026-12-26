@@ -76,6 +76,48 @@ void main() {
     expect(notice.eta, minutesFromNow(1));
   });
 
+  test('the first stop is not announced from a list that starts part-way', () {
+    // Route 14's 赤柱炮台 departures open at 24, because Citybus numbers a line's
+    // two directions on from each other: the stops above 24 are in no list the
+    // scan reads, so the walk never confirmed the line's own origin.
+    final UpstreamEtaNotice? notice = upstreamEtaNoticeFrom(
+      currentIndex: current,
+      target: const UpstreamTarget(stopIndex: 0, reachedBound: -1),
+      etaAtStop: minutesFromNow(4),
+      scheduled: true,
+      listStartsAtTheOrigin: false,
+      originDistanceKm: null,
+    );
+    expect(notice, isNull);
+  });
+
+  test('a distance on the first stop is not a departure from it', () {
+    // A distance at the first stop is road between it and the second, so the row
+    // there is a bus pulling in, not one ready to leave.
+    final UpstreamEtaNotice? notice = upstreamEtaNoticeFrom(
+      currentIndex: current,
+      target: const UpstreamTarget(stopIndex: 0, reachedBound: -1),
+      etaAtStop: minutesFromNow(4),
+      scheduled: true,
+      listStartsAtTheOrigin: true,
+      originDistanceKm: 1.2,
+    );
+    expect(notice, isNull);
+  });
+
+  test('a distance further along leaves the answer alone', () {
+    final UpstreamEtaNotice? notice = upstreamEtaNoticeFrom(
+      currentIndex: current,
+      target: const UpstreamTarget(stopIndex: 5, reachedBound: -1),
+      etaAtStop: minutesFromNow(9),
+      scheduled: false,
+      listStartsAtTheOrigin: false,
+      originDistanceKm: 1.2,
+    );
+    expect(notice, isNotNull);
+    expect(notice!.stopIndex, 5);
+  });
+
   test('an empty stop above ends the walk below it', () {
     final UpstreamEtaNotice? notice = findUpstreamEtaNotice(
       currentIndex: current,

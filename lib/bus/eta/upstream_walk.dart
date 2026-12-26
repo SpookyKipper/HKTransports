@@ -32,6 +32,7 @@ class UpstreamWalk {
     required this.target,
     required this.rows,
     required this.stopRows,
+    required this.originDistanceKm,
   });
 
   final UpstreamTarget target;
@@ -42,6 +43,16 @@ class UpstreamWalk {
   /// The rows the marker reads at each stop: the proprietary rows when that
   /// feed answered, because they are the ones that carry a distance.
   final Map<int, List<BusEta>> stopRows;
+
+  /// How far the list's first stop says the bus the walk follows still has to go
+  /// to it, or null when that stop reports no distance — or when the walk never
+  /// read it.
+  ///
+  /// A number here is road between the first stop and the second, so a bus
+  /// measured there has left the origin and the row is one pulling in: the
+  /// answer cannot name the first stop as the one the bus departs from. See
+  /// [originAnswerIsUnconfirmed].
+  final double? originDistanceKm;
 }
 
 /// The distance a row may be read as, or null when the number cannot be this
@@ -720,6 +731,10 @@ UpstreamWalk? walkKmbRoute({
     anchor,
   );
 
+  // The list's first stop reporting a distance is a bus past the origin, which
+  // no answer may call a departure from it.
+  final double? originDistanceKm = _stopDistanceKm(stopRows, 0, anchor);
+
   // A trip the feed has not sent out keeps the walk looking towards the origin;
   // the ladder decides whether it is really there. KMB answers the whole route
   // from one request, so every stop on the way is already in `rows`.
@@ -783,6 +798,7 @@ UpstreamWalk? walkKmbRoute({
     ),
     rows: rows,
     stopRows: stopRows,
+    originDistanceKm: originDistanceKm,
   );
 }
 
@@ -903,6 +919,12 @@ Future<UpstreamWalk?> walkStopByStop({
       ? _stopDistanceKm(stopRows, expandedIndex, anchor)
       : null;
 
+  // The list's first stop reporting a distance is a bus past the origin, which
+  // no answer may call a departure from it.
+  final double? originDistanceKm = readDistances
+      ? _stopDistanceKm(stopRows, 0, anchor)
+      : null;
+
   final DistanceLadder? ladder = readDistances
       ? _columnLadder(stopRows, expandedIndex)
       : null;
@@ -949,5 +971,6 @@ Future<UpstreamWalk?> walkStopByStop({
     ),
     rows: rows,
     stopRows: stopRows,
+    originDistanceKm: originDistanceKm,
   );
 }

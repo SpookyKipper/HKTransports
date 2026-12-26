@@ -56,6 +56,32 @@ bool isPlaceholderAtStop({
       isPlaceholderClock(clockAt(index + 1));
 }
 
+/// Whether the walk's answer landing on the list's first stop is one the app can
+/// stand behind.
+///
+/// That answer says the bus is still on the first stop, ready to leave it, and
+/// two facts take it away:
+///
+/// - the first item does not print `1`, so the list does not begin where the line
+///   does. Citybus numbers a line's two directions on from each other: route 14's
+///   赤柱炮台 departures open at `24` and the twenty-three stops above them are in
+///   no list the scan reads, so the stop it calls the origin is not the one the
+///   line starts from and the walk never saw the road the bus came down.
+/// - the first item reports a distance, which is road between it and the second
+///   stop: a bus measured there has left the origin, and the row is one pulling
+///   in rather than the departure the answer names.
+///
+/// Either way the app does not know where the bus is, so it says nothing; the
+/// rows underneath already count down whatever is on its way.
+bool originAnswerIsUnconfirmed({
+  required int stopIndex,
+  required bool listStartsAtTheOrigin,
+  required double? originDistanceKm,
+}) {
+  if (stopIndex != 0) return false;
+  return !listStartsAtTheOrigin || originDistanceKm != null;
+}
+
 /// What the page should say about the bus it found.
 class UpstreamEtaNotice {
   const UpstreamEtaNotice({
@@ -104,9 +130,25 @@ UpstreamEtaNotice? upstreamEtaNoticeFrom({
   /// Whether the bus holds the stop above this one, so this stop is where it
   /// calls next even though nothing here says a bus is coming.
   bool busAtPrevious = false,
+
+  /// Whether the list's first item is the line's own first stop, which only a
+  /// stop numbered `1` is. False where the list opens part-way along the line,
+  /// as route 14's 赤柱炮台 departures do at `24`.
+  required bool listStartsAtTheOrigin,
+
+  /// How far the list's first item says its bus still has to go, or null when
+  /// that stop reports no distance.
+  required double? originDistanceKm,
 }) {
   final int stopIndex = target.stopIndex;
   final DateTime? eta = etaAtStop;
+  if (originAnswerIsUnconfirmed(
+    stopIndex: stopIndex,
+    listStartsAtTheOrigin: listStartsAtTheOrigin,
+    originDistanceKm: originDistanceKm,
+  )) {
+    return null;
+  }
   if (stopIndex > currentIndex || eta == null) return null;
   if (stopIndex == currentIndex &&
       !busAtPrevious &&
@@ -141,6 +183,14 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
 
   /// Whether the viewed stop's own row still waits for its bus.
   bool viewedStopWaits = false,
+
+  /// Whether the list's first item is the line's own first stop, see
+  /// [upstreamEtaNoticeFrom].
+  bool listStartsAtTheOrigin = true,
+
+  /// How far the list's first item says its bus still has to go, see
+  /// [upstreamEtaNoticeFrom].
+  double? originDistanceKm,
 }) {
   // Every upstream function checks the toggle itself, so no caller can start a
   // walk while scanning is off.
@@ -176,6 +226,8 @@ UpstreamEtaNotice? findUpstreamEtaNotice({
     etaAtStop: rows[target.stopIndex]?.first,
     scheduled: scheduled,
     viewedStopWaits: viewedStopWaits,
+    listStartsAtTheOrigin: listStartsAtTheOrigin,
+    originDistanceKm: originDistanceKm,
     // The stop above reporting the bus there makes this stop the next one that
     // bus calls at, whether or not this stop's own row says a bus is coming.
     busAtPrevious: byIndex[currentIndex - 1]?.arrived ?? false,

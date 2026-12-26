@@ -1201,6 +1201,8 @@ class _RoutePageState extends State<_RoutePage> {
         // has left behind is the bus that has gone.
         viewedStopWaits: etaWaitsForItsBus(current, DateTime.now().toUtc()),
         busAtPrevious: busAtPreviousStop,
+        listStartsAtTheOrigin: _listStartsAtTheOrigin,
+        originDistanceKm: walk.originDistanceKm,
       ),
     );
   }
@@ -1225,6 +1227,17 @@ class _RoutePageState extends State<_RoutePage> {
   ) {
     final int stopIndex = walk.target.heldAt ?? walk.target.stopIndex;
     if (stopIndex < 0) return null;
+    // The answer that lands on the list's first item is a bus that has not left
+    // it, so it is drawn there at-stop. Where that item is not the line's own
+    // first stop, or reports a distance of its own, there is no such bus and no
+    // dot to draw; see [originAnswerIsUnconfirmed].
+    if (originAnswerIsUnconfirmed(
+      stopIndex: walk.target.stopIndex,
+      listStartsAtTheOrigin: _listStartsAtTheOrigin,
+      originDistanceKm: walk.originDistanceKm,
+    )) {
+      return null;
+    }
     final BusEta? row = firstRowWithTime(walk.stopRows[stopIndex]);
     if (row == null) return null;
     return _mapTargetFor(
@@ -1637,6 +1650,16 @@ class _RoutePageState extends State<_RoutePage> {
     }
     return numbers[index];
   }
+
+  /// Whether the list opens on the line's own first stop, which only a stop
+  /// numbered `1` is.
+  ///
+  /// Citybus numbers a line's two directions on from each other, so route 14's
+  /// 赤柱炮台 departures open at `24` and the twenty-three stops above them are in
+  /// no list the scan reads. The walk can then never confirm the origin, and the
+  /// answer that lands on the first item says nothing. See
+  /// [originAnswerIsUnconfirmed].
+  bool get _listStartsAtTheOrigin => _stopNumber(0) == 1;
 
   Widget _buildStopHeader(
     BuildContext context,

@@ -191,6 +191,30 @@ void main() {
       expect(result!.target.stopIndex, 0);
       expect(result.target.heldAt, isNull);
       expect(result.target.reachedBound, -1);
+      // Nothing measured the bus short of the first stop, so the answer is a
+      // departure the page may announce.
+      expect(result.originDistanceKm, isNull);
+    });
+
+    test('the distance left to the first stop is the walk’s own reading', () {
+      // The first stop's row reports the road between it and the second, which
+      // is a bus that has left: the page hides that answer (see
+      // [originAnswerIsUnconfirmed]).
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[at(12, 1), at(12, 20)]),
+          1: rows(<DateTime?>[at(12, 3), at(12, 22)]),
+          2: rows(<DateTime?>[at(12, 5), at(12, 24)]),
+          3: rows(<DateTime?>[at(12, 7), at(12, 26)]),
+        },
+        expanded: 3,
+        proprietary: <int, List<BusEta>>{
+          0: measured(at(12, 1), 1.2),
+          3: measured(at(12, 7), 0),
+        },
+        now: at(12, 10),
+      );
+      expect(result!.originDistanceKm, 1.2);
     });
 
     test('a diverted route steps over the stops it does not serve', () {
