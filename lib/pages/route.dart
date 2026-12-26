@@ -1862,10 +1862,20 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
     context.pushReplacement('/route/$slug?fade=1');
   }
 
+  /// The item's own styling, the one the settings dropdowns use: the widget's
+  /// defaults with a lighter surface in light mode.
+  M3EDropdownItemStyle _itemStyle(ThemeData theme) => M3EDropdownItemStyle(
+    outerRadius: 20,
+    backgroundColor: theme.brightness == Brightness.light
+        ? theme.colorScheme.surfaceContainerLow
+        : null,
+  );
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final String language = widget.settings.language;
+    final M3EDropdownItemStyle itemStyle = _itemStyle(theme);
     return M3EDropdownMenu<String>(
       // The closed field reads the selected item's label, so that one carries the
       // tag; the open list draws its own rows and never shows it.
@@ -1889,64 +1899,92 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
         alignment: AlignmentDirectional.centerStart,
         child: Text(item.label, maxLines: 1),
       ),
-      // The panel and its rows carry the widget's own colours, the same ones the
-      // settings dropdowns use; nothing here names a colour.
-      itemStyle: M3EDropdownItemStyle(
-        outerRadius: 20,
-        backgroundColor: theme.brightness == Brightness.light
-            ? theme.colorScheme.surfaceContainerLow
-            : null,
-      ),
+      itemStyle: itemStyle,
       itemBuilder:
           (
             M3EDropdownItem<String> item, {
             required bool selected,
             required VoidCallback onTap,
-          }) => _departureRow(item, onTap: onTap, selected: selected),
+          }) => _departureRow(
+            item,
+            onTap: onTap,
+            selected: selected,
+            style: itemStyle,
+          ),
       onSelectionChanged: _select,
     );
   }
 
+  /// One departure, drawn the way the widget draws its own items: the item card
+  /// in the item colours, the label in the item foreground, the check on the
+  /// departure the page is showing, and the origin and description beneath in the
+  /// same foreground.
   Widget _departureRow(
     M3EDropdownItem<String> item, {
     required VoidCallback onTap,
     required bool selected,
+    required M3EDropdownItemStyle style,
   }) {
-    final ThemeData theme = Theme.of(context);
+    final M3EThemeData m3eTheme = M3ETheme.of(context);
+    final M3EColorScheme scheme = m3eTheme.colorScheme;
+    final M3EDropdownMenuTheme menuTheme = m3eTheme.dropdownMenuTheme;
+    final Color background =
+        (selected ? style.selectedBackgroundColor : style.backgroundColor) ??
+        (selected
+            ? menuTheme.itemSelectedBackgroundColor(scheme)
+            : menuTheme.itemBackgroundColor(scheme));
+    final Color foreground =
+        (selected ? style.selectedTextColor : style.textColor) ??
+        (selected
+            ? menuTheme.itemSelectedForegroundColor(scheme)
+            : menuTheme.itemForegroundColor(scheme));
+    final TextStyle labelStyle = menuTheme
+        .itemTextStyle(m3eTheme.typeScale, scheme)
+        .copyWith(
+          color: foreground,
+          fontWeight: selected ? FontWeight.w600 : null,
+        );
+    final TextStyle supportingStyle = m3eTheme.typeScale.bodySmall.copyWith(
+      color: M3EColorUtils.withOpacity(foreground, 0.75),
+    );
     final String language = widget.settings.language;
     final RouteEntry route = widget.departures.routes.firstWhere(
       (RouteEntry candidate) => candidate.slug == item.value,
       orElse: () => widget.current,
     );
     final String description = (_descriptions[route.key] ?? '').trim();
-    return InkWell(
-      onTap: onTap,
+    return M3ECard(
+      variant: M3ECardVariant.filled,
+      color: background,
+      elevation: 0,
+      width: double.infinity,
       borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              '${widget.settings.text('往', 'to')} ${route.dest.get(language)}',
-              maxLines: 2,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: selected ? FontWeight.w600 : null,
-              ),
+      padding: style.itemPadding,
+      onPressed: onTap,
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '${widget.settings.text('往', 'to')} ${route.dest.get(language)}',
+                  style: labelStyle,
+                ),
+                Text(route.orig.get(language), style: supportingStyle),
+                if (description.isNotEmpty)
+                  Text(description, style: supportingStyle),
+              ],
             ),
-            Text(
-              route.orig.get(language),
-              maxLines: 2,
-              style: theme.textTheme.bodySmall,
+          ),
+          if (selected)
+            Icon(
+              Icons.check_rounded,
+              color: foreground,
+              size: m3eTheme.resolvedIconTheme.size,
             ),
-            if (description.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(description, style: theme.textTheme.bodySmall),
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }
