@@ -126,9 +126,17 @@ class CitybusRoutelistService {
     if (rows.isEmpty) return none;
 
     // Which bundled entry answers which Citybus row, so the entries keep the
-    // slug the app already knows the row by.
+    // slug the app already knows the row by. One entry per row, and the plain
+    // one where the list carries two: 796P towards 尖沙咀東 is an `O` entry of 20
+    // stops and an `OI` round trip of 21, numbered 2. Taking the `OI` entry's
+    // service type for the row marked the page 特別班 while Citybus calls the row
+    // 正常路線. The `OI` entry is still read — for the alignment it names, which
+    // the plain one does not carry.
     final Map<String, RouteEntry> byRow = <String, RouteEntry>{};
-    for (final RouteEntry entry in bundled) {
+    for (final RouteEntry entry in reader.uniqueDepartures(
+      bundled.toList(growable: false),
+      language,
+    )) {
       final CitybusRouteData? data = reader.routeData(entry, language);
       if (data == null) continue;
       byRow['${data.routeIndex}|${data.bound ?? ''}'] = entry;
