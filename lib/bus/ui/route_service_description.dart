@@ -55,6 +55,62 @@ class RouteServiceDescription extends StatefulWidget {
       _RouteServiceDescriptionState();
 }
 
+/// The name of [route]'s trip, or an empty string when no source has one.
+///
+/// A source that is switched off, or one that does not describe this entry,
+/// answers nothing, and a jointly operated line's two names are reduced to one by
+/// [preferredRouteDescription]. The page line and the route page's choice of
+/// departure both read it from here, so the two cannot name one trip two ways.
+Future<String> routeServiceDescription(
+  RouteEntry route, {
+  required String language,
+  required bool kmbEnabled,
+  required bool citybusEnabled,
+}) async {
+  final (String kmbName, String citybusName) = await (
+    _kmbDescription(route, language, kmbEnabled),
+    _citybusDescription(route, language, citybusEnabled),
+  ).wait;
+  return preferredRouteDescription(kmbName, citybusName);
+}
+
+Future<String> _kmbDescription(
+  RouteEntry route,
+  String language,
+  bool enabled,
+) {
+  if (!enabled || !route.companies.contains(BusCompany.kmb)) {
+    return Future<String>.value('');
+  }
+  return _read(
+    () => KmbRouteDataService.instance.serviceDescription(route, language),
+  );
+}
+
+Future<String> _citybusDescription(
+  RouteEntry route,
+  String language,
+  bool enabled,
+) {
+  if (!enabled ||
+      !route.isSpecial ||
+      !route.companies.contains(BusCompany.ctb)) {
+    return Future<String>.value('');
+  }
+  return _read(
+    () => CitybusRoutelistService.instance.specialDescription(route, language),
+  );
+}
+
+Future<String> _read(Future<String?> Function() read) async {
+  try {
+    return ((await read()) ?? '').trim();
+  } catch (error) {
+    debugPrint('Unable to read a route description: $error');
+    return '';
+  }
+}
+
 class _RouteServiceDescriptionState extends State<RouteServiceDescription> {
   late Future<String> _future;
 
@@ -76,51 +132,12 @@ class _RouteServiceDescriptionState extends State<RouteServiceDescription> {
   }
 
   void _load() {
-    _future = _describe();
-  }
-
-  Future<String> _describe() async {
-    final RouteEntry route = widget.route;
-    final (String kmbName, String citybusName) = await (
-      _kmbDescription(route),
-      _citybusDescription(route),
-    ).wait;
-    return preferredRouteDescription(kmbName, citybusName);
-  }
-
-  Future<String> _kmbDescription(RouteEntry route) {
-    if (!widget.kmbEnabled || !route.companies.contains(BusCompany.kmb)) {
-      return Future<String>.value('');
-    }
-    return _read(
-      () => KmbRouteDataService.instance.serviceDescription(
-        route,
-        widget.language,
-      ),
+    _future = routeServiceDescription(
+      widget.route,
+      language: widget.language,
+      kmbEnabled: widget.kmbEnabled,
+      citybusEnabled: widget.citybusEnabled,
     );
-  }
-
-  Future<String> _citybusDescription(RouteEntry route) {
-    if (!widget.citybusEnabled ||
-        !route.isSpecial ||
-        !route.companies.contains(BusCompany.ctb)) {
-      return Future<String>.value('');
-    }
-    return _read(
-      () => CitybusRoutelistService.instance.specialDescription(
-        route,
-        widget.language,
-      ),
-    );
-  }
-
-  Future<String> _read(Future<String?> Function() read) async {
-    try {
-      return ((await read()) ?? '').trim();
-    } catch (error) {
-      debugPrint('Unable to read a route description: $error');
-      return '';
-    }
   }
 
   @override

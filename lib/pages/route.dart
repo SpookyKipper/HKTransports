@@ -1770,9 +1770,10 @@ class _RouteTitleMeta extends StatelessWidget {
 ///
 /// The same number can be served from more than one origin, and Citybus gives
 /// each departure a description of its own. The page shows one of them, so this
-/// is where the reader swaps to another: the label carries the current one, and
-/// opening it lists every departure with its own origin and description.
-class _RouteDeparturePicker extends StatelessWidget {
+/// is where the reader swaps to another: the chip says which one they are on,
+/// and the menu it opens lists every departure at the width of the screen, with
+/// its origin and its whole description.
+class _RouteDeparturePicker extends StatefulWidget {
   const _RouteDeparturePicker({
     required this.departures,
     required this.current,
@@ -1784,107 +1785,137 @@ class _RouteDeparturePicker extends StatelessWidget {
   final AppSettings settings;
 
   @override
-  Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final String label = current.isSpecial
-        ? settings.text('特別班', 'Special')
-        : settings.text(
-            '${departures.routes.length} 個班次',
-            '${departures.routes.length} departures',
-          );
-    return PopupMenuButton<String>(
-      tooltip: settings.text('其他班次', 'Other departures'),
-      position: PopupMenuPosition.under,
-      onSelected: (String slug) {
-        if (slug == current.slug) return;
-        fadeCurrentRouteOut(context);
-        context.pushReplacement('/route/$slug?fade=1');
-      },
-      itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-        for (final RouteEntry route in departures.routes)
-          PopupMenuItem<String>(
+  State<_RouteDeparturePicker> createState() => _RouteDeparturePickerState();
+}
+
+class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
+  final GlobalKey _anchorKey = GlobalKey();
+
+  /// The description of each departure's trip, by route key. Read once when the
+  /// page opens rather than when the menu does, so the list is complete the
+  /// first time it is shown.
+  Map<String, String> _descriptions = const <String, String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadDescriptions());
+  }
+
+  @override
+  void didUpdateWidget(covariant _RouteDeparturePicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.current.key != widget.current.key ||
+        oldWidget.settings.language != widget.settings.language) {
+      unawaited(_loadDescriptions());
+    }
+  }
+
+  Future<void> _loadDescriptions() async {
+    final AppSettings settings = widget.settings;
+    final bool kmbEnabled = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.kmbRouteDatabase,
+    );
+    final bool citybusEnabled = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.citybusDatabase,
+    );
+    final Map<String, String> descriptions = <String, String>{};
+    for (final RouteEntry route in widget.departures.routes) {
+      descriptions[route.key] = await routeServiceDescription(
+        route,
+        language: settings.language,
+        kmbEnabled: kmbEnabled,
+        citybusEnabled: citybusEnabled,
+      );
+    }
+    if (!mounted) return;
+    setState(() => _descriptions = descriptions);
+  }
+
+  Future<void> _open() async {
+    final BuildContext? anchorContext = _anchorKey.currentContext;
+    if (anchorContext == null) return;
+    final Size screen = MediaQuery.sizeOf(anchorContext);
+    // The menu spans the screen: a departure is a line of description long, and
+    // the menu's own 280 dp cap would cut it.
+    final double width = screen.width - 24;
+    final Rect? anchor = m3eOverlayRectFor(anchorContext);
+    if (anchor == null) return;
+    final String? slug = await showM3EMenu<String>(
+      context: anchorContext,
+      anchor: anchor,
+      preferredWidth: width,
+      themeOverride: M3EMenuTheme.defaults.copyWith(
+        minWidth: width,
+        maxWidth: width,
+        maxHeight: screen.height * 0.7,
+        entryVerticalPadding: 10,
+      ),
+      children: <M3EMenuNode>[
+        for (final RouteEntry route in widget.departures.routes)
+          M3EMenuWidget(
             value: route.slug,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${settings.text('往', 'to')} ${route.dest.get(settings.language)}',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: route.key == current.key
-                        ? FontWeight.w600
-                        : null,
-                    color: route.key == current.key ? scheme.primary : null,
-                  ),
-                ),
-                Text(
-                  route.orig.get(settings.language),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                // The trip's own name, whole: a special departure is what the
-                // reader is choosing between, and the description is the only
-                // line that says how it differs.
-                RouteServiceDescription(
-                  route: route,
-                  language: settings.language,
-                  kmbEnabled: settings.isProprietaryEnabled(
-                    ProprietaryEndpoint.kmbRouteDatabase,
-                  ),
-                  citybusEnabled: settings.isProprietaryEnabled(
-                    ProprietaryEndpoint.citybusDatabase,
-                  ),
-                  fallback: '',
-                  builder: (BuildContext context, String label) {
-                    if (label.isEmpty) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        label,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodySmall?.copyWith(color: scheme.primary),
-                      ),
-                    );
-                  },
-                ),
-              ],
+            selected: route.key == widget.current.key,
+            semanticLabel: route.orig.get(widget.settings.language),
+            child: _departureRow(route),
+          ),
+      ],
+    );
+    if (!mounted || slug == null || slug == widget.current.slug) return;
+    fadeCurrentRouteOut(context);
+    context.pushReplacement('/route/$slug?fade=1');
+  }
+
+  Widget _departureRow(RouteEntry route) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final bool selected = route.key == widget.current.key;
+    final String description = (_descriptions[route.key] ?? '').trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          '${widget.settings.text('往', 'to')} ${route.dest.get(widget.settings.language)}',
+          maxLines: 2,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: selected ? scheme.primary : null,
+            fontWeight: selected ? FontWeight.w600 : null,
+          ),
+        ),
+        Text(
+          route.orig.get(widget.settings.language),
+          maxLines: 2,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        if (description.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              description,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
             ),
           ),
       ],
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: scheme.primaryContainer,
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 150),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: scheme.onPrimaryContainer,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              Icon(
-                Icons.arrow_drop_down,
-                size: 16,
-                color: scheme.onPrimaryContainer,
-              ),
-            ],
-          ),
-        ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String label = widget.current.isSpecial
+        ? widget.settings.text('特別班', 'Special')
+        : widget.settings.text(
+            '${widget.departures.routes.length} 個班次',
+            '${widget.departures.routes.length} departures',
+          );
+    return KeyedSubtree(
+      key: _anchorKey,
+      child: M3EChip(
+        label: label,
+        trailing: const Icon(Icons.arrow_drop_down, size: 18),
+        onPressed: _open,
       ),
     );
   }
