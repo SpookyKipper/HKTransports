@@ -319,55 +319,84 @@ class _SearchPageState extends State<SearchPage> {
                                                       .onSurfaceVariant,
                                                 ),
                                           ),
-                                          RouteServiceDescription(
-                                            route: route,
-                                            language: settings.language,
-                                            kmbEnabled: settings
-                                                .isProprietaryEnabled(
-                                                  ProprietaryEndpoint
-                                                      .kmbRouteDatabase,
+                                          if (group.hasVariants)
+                                            // The row stands for several
+                                            // departures and each of them has
+                                            // its own wording, so printing one
+                                            // would name the others wrongly.
+                                            // The count says how many are
+                                            // behind the row, and the list
+                                            // under it says which is which.
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: 2,
+                                              ),
+                                              child: Text(
+                                                settings.text(
+                                                  '${group.routes.length} 個班次',
+                                                  '${group.routes.length} departures',
                                                 ),
-                                            citybusEnabled: settings
-                                                .isProprietaryEnabled(
-                                                  ProprietaryEndpoint
-                                                      .citybusDatabase,
-                                                ),
-                                            fallback: '',
-                                            builder:
-                                                (
-                                                  BuildContext context,
-                                                  String label,
-                                                ) {
-                                                  if (label.isEmpty) {
-                                                    return const SizedBox.shrink();
-                                                  }
-                                                  return Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                          top: 2,
-                                                        ),
-                                                    child: Text(
-                                                      label,
-                                                      maxLines: 2,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: Theme.of(context)
-                                                          .textTheme
-                                                          .bodySmall
-                                                          ?.copyWith(
-                                                            color:
-                                                                Theme.of(
-                                                                      context,
-                                                                    )
-                                                                    .colorScheme
-                                                                    .primary,
-                                                            fontWeight:
-                                                                FontWeight.w500,
-                                                          ),
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall
+                                                    ?.copyWith(
+                                                      color: Theme.of(context)
+                                                          .colorScheme
+                                                          .onSurfaceVariant,
                                                     ),
-                                                  );
-                                                },
-                                          ),
+                                              ),
+                                            )
+                                          else
+                                            RouteServiceDescription(
+                                              route: route,
+                                              language: settings.language,
+                                              kmbEnabled: settings
+                                                  .isProprietaryEnabled(
+                                                    ProprietaryEndpoint
+                                                        .kmbRouteDatabase,
+                                                  ),
+                                              citybusEnabled: settings
+                                                  .isProprietaryEnabled(
+                                                    ProprietaryEndpoint
+                                                        .citybusDatabase,
+                                                  ),
+                                              fallback: '',
+                                              builder:
+                                                  (
+                                                    BuildContext context,
+                                                    String label,
+                                                  ) {
+                                                    if (label.isEmpty) {
+                                                      return const SizedBox.shrink();
+                                                    }
+                                                    return Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                            top: 2,
+                                                          ),
+                                                      child: Text(
+                                                        label,
+                                                        maxLines: 2,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .bodySmall
+                                                            ?.copyWith(
+                                                              color:
+                                                                  Theme.of(
+                                                                        context,
+                                                                      )
+                                                                      .colorScheme
+                                                                      .primary,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w500,
+                                                            ),
+                                                      ),
+                                                    );
+                                                  },
+                                            ),
                                         ],
                                       ),
                                     ),
