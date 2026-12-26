@@ -399,10 +399,10 @@ class _PinnedChip extends StatelessWidget {
       final String message = <String>[
         if (proprietary != null) proprietary,
         if (remark.isNotEmpty) remark,
-        if (eta.status(settings.language) != null)
-          eta.status(settings.language)!,
-        if (eta.distanceLabel(settings.language) != null)
-          eta.distanceLabel(settings.language)!,
+        if (etaStatusLabel(eta, settings.language) != null)
+          etaStatusLabel(eta, settings.language)!,
+        if (etaDistanceLabel(eta, settings.language) != null)
+          etaDistanceLabel(eta, settings.language)!,
         ?trailing,
       ].join(' · ');
       return message.isEmpty ? '--' : message;
@@ -418,8 +418,8 @@ class _PinnedChip extends StatelessWidget {
       EtaFormat.mixed => wait == null ? clock : '$clock · $wait',
     };
     final String liveStatus = <String?>[
-      eta.status(settings.language),
-      eta.distanceLabel(settings.language),
+      etaStatusLabel(eta, settings.language, minutes: minutes),
+      etaDistanceLabel(eta, settings.language, minutes: minutes),
       trailing,
     ].whereType<String>().where((String value) => value.isNotEmpty).join(' · ');
     if (base.isEmpty) return liveStatus.isEmpty ? '--' : liveStatus;

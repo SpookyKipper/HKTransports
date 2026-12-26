@@ -79,4 +79,112 @@ void main() {
       '5 分鐘',
     );
   });
+
+  BusEta ctbEta({
+    required int minutesAway,
+    double? distanceKm,
+    String? statusZh,
+    String? statusEn,
+  }) => BusEta(
+    company: BusCompany.ctb,
+    eta: DateTime.now().toUtc().add(Duration(minutes: minutesAway)),
+    remarkZh: '',
+    remarkEn: '',
+    destZh: '',
+    destEn: '',
+    etaSeq: 1,
+    distanceKm: distanceKm,
+    statusZh: statusZh,
+    statusEn: statusEn,
+  );
+
+  test('hides a distance that says arrived on a departure still ten away', () {
+    expect(
+      etaDistanceLabel(
+        ctbEta(minutesAway: 10, distanceKm: 0),
+        'zh',
+        minutes: 10,
+      ),
+      isNull,
+    );
+    expect(
+      etaDistanceLabel(
+        ctbEta(minutesAway: 20, distanceKm: 0.05),
+        'zh',
+        minutes: 20,
+      ),
+      isNull,
+    );
+    // A bus that really is a few streets away keeps its number.
+    expect(
+      etaDistanceLabel(
+        ctbEta(minutesAway: 10, distanceKm: 3.4),
+        'zh',
+        minutes: 10,
+      ),
+      '3.4 公里',
+    );
+    // Close enough that the clock and the board agree.
+    expect(
+      etaDistanceLabel(ctbEta(minutesAway: 1, distanceKm: 0), 'zh', minutes: 1),
+      '0.0 公里',
+    );
+  });
+
+  test('drops a Citybus arrived status three minutes or more out', () {
+    expect(
+      etaStatusLabel(
+        ctbEta(minutesAway: 3, statusZh: '已到達', statusEn: 'Arrived'),
+        'zh',
+        minutes: 3,
+      ),
+      isNull,
+    );
+    expect(
+      etaStatusLabel(
+        ctbEta(minutesAway: 10, statusZh: '已到達', statusEn: 'Arrived'),
+        'zh',
+        minutes: 10,
+      ),
+      isNull,
+    );
+    // Inside three minutes the board and the clock read the same way.
+    expect(
+      etaStatusLabel(
+        ctbEta(minutesAway: 1, statusZh: '已到達', statusEn: 'Arrived'),
+        'zh',
+        minutes: 1,
+      ),
+      '已到達',
+    );
+    // Other states are not an arrival and stay.
+    expect(
+      etaStatusLabel(
+        ctbEta(minutesAway: 10, statusZh: '未開出', statusEn: 'Not yet departed'),
+        'zh',
+        minutes: 10,
+      ),
+      '未開出',
+    );
+    // KMB is left alone.
+    expect(
+      etaStatusLabel(
+        BusEta(
+          company: BusCompany.kmb,
+          eta: DateTime.now().toUtc().add(const Duration(minutes: 10)),
+          remarkZh: '',
+          remarkEn: '',
+          destZh: '',
+          destEn: '',
+          etaSeq: 1,
+          statusZh: '已到達',
+          statusEn: 'Arrived',
+          kmbProprietary: true,
+        ),
+        'zh',
+        minutes: 10,
+      ),
+      '已到達',
+    );
+  });
 }

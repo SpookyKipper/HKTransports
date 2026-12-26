@@ -2048,10 +2048,10 @@ class _EtaLine extends StatelessWidget {
         if (showCompany && eta.isDelayedJourney) company,
         if (proprietary != null) proprietary,
         if (placedRemark.isNotEmpty) placedRemark,
-        if (eta.status(settings.language) != null)
-          eta.status(settings.language)!,
-        if (eta.distanceLabel(settings.language) != null)
-          eta.distanceLabel(settings.language)!,
+        if (etaStatusLabel(eta, settings.language) != null)
+          etaStatusLabel(eta, settings.language)!,
+        if (etaDistanceLabel(eta, settings.language) != null)
+          etaDistanceLabel(eta, settings.language)!,
         ?rowTrailing,
       ].join(' · ');
       return withCitybusNote(
@@ -2134,8 +2134,16 @@ class _EtaLine extends StatelessWidget {
     final String via = eta.company == BusCompany.nlb
         ? eta.dest(settings.language).trim()
         : '';
-    final String? status = eta.status(settings.language);
-    final String? distance = eta.distanceLabel(settings.language);
+    final String? status = etaStatusLabel(
+      eta,
+      settings.language,
+      minutes: minutes,
+    );
+    final String? distance = etaDistanceLabel(
+      eta,
+      settings.language,
+      minutes: minutes,
+    );
     final String? platform = eta.platform;
     final List<String> segments = [
       parts,

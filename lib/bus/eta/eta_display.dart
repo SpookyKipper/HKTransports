@@ -1,3 +1,4 @@
+import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/state/app_settings.dart';
@@ -76,6 +77,54 @@ bool etaBusAtStop(BusEta eta) {
   return _statusArrived(eta) ||
       _statusLeaving(eta) ||
       text.contains('departing');
+}
+
+/// How far ahead a departure has to be before a distance that says it is at the
+/// stop is taken to describe another bus.
+const int staleDistanceMinutes = 10;
+
+/// The distance a row shows, or null when the board's reading cannot be this
+/// departure's.
+///
+/// A stop's board answers where the bus it last saw at that stop is, so a
+/// departure still ten minutes out can come back with `0.0 公里` — the bus in
+/// front, already at the stop. Printed next to the clock that reads as a
+/// contradiction, a bus ten minutes away that is already here, so the row leaves
+/// the distance out. [unarrivedDistanceKm] is the same tenth of a kilometre the
+/// walk treats as road still to drive, so a bus a few streets away keeps its
+/// number.
+String? etaDistanceLabel(BusEta eta, String language, {int? minutes}) {
+  final String? label = eta.distanceLabel(language);
+  if (label == null) return null;
+  final double? distance = eta.distanceKm;
+  if (distance == null || distance >= unarrivedDistanceKm) return label;
+  if (minutes != null && minutes >= staleDistanceMinutes) return null;
+  return label;
+}
+
+/// How far ahead a departure has to be before a Citybus `已到達` beside it is
+/// taken to describe the bus in front rather than this one.
+const int staleArrivedStatusMinutes = 3;
+
+/// The live status a row shows, or null when the feed's words cannot be this
+/// departure's.
+///
+/// Citybus answers where the bus last seen at the stop is, so a departure three
+/// minutes or more out can still come back `已到達`. The row drops those words at
+/// that distance: the bus is not here yet, and a reader who sees both stops
+/// trusting the clock. A closer departure keeps them, because a board that says
+/// the bus is at the stop and a clock that says a minute is the same moment read
+/// two ways.
+String? etaStatusLabel(BusEta eta, String language, {int? minutes}) {
+  final String? status = eta.status(language);
+  if (status == null) return null;
+  if (eta.company != BusCompany.ctb) return status;
+  if (minutes != null &&
+      minutes >= staleArrivedStatusMinutes &&
+      _statusArrived(eta)) {
+    return null;
+  }
+  return status;
 }
 
 /// The minute portion of an ETA row.
