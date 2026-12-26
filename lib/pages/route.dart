@@ -190,15 +190,21 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
   @override
   Widget build(BuildContext context) {
     final BusRepository repository = context.watch<BusRepository>();
-    final RouteEntry? route =
+    final RouteEntry? stored =
         _citybusRoute ?? repository.routeBySlug(widget.slug);
-    if (route == null) {
+    if (stored == null) {
       final AppSettings settings = context.watch<AppSettings>();
       return Scaffold(
         appBar: buildPageBar(context, title: settings.text('路線', 'Route')),
         body: Center(child: Text(settings.text('找不到路線', 'Route not found'))),
       );
     }
+    // What the number runs in this direction. NLB answers with its variants
+    // merged into the one line, and the page is then that whole line rather than
+    // one departure of it.
+    final RouteDepartures departures =
+        _departures ?? repository.routeDepartures(stored);
+    final RouteEntry route = departures.merged ? departures.primary : stored;
     return _RoutePage(
       key: ValueKey<String>(
         '${route.key}|${route.stops[BusCompany.ctb]?.join(',') ?? ''}'
@@ -210,7 +216,7 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
       route: route,
       initialStopId: widget.initialStopId,
       stopNumbers: _citybusStopNumbers,
-      departures: _departures,
+      departures: departures,
     );
   }
 }
@@ -219,17 +225,17 @@ class _RoutePage extends StatefulWidget {
   const _RoutePage({
     super.key,
     required this.route,
+    required this.departures,
     this.initialStopId,
     this.stopNumbers,
-    this.departures,
   });
 
   final RouteEntry route;
-  final String? initialStopId;
 
-  /// The number's departures as Citybus publishes them, where its database is
-  /// the one answering; null leaves the bundled grouping alone.
-  final RouteDepartures? departures;
+  /// The number's departures in this direction, or the line its variants were
+  /// merged into.
+  final RouteDepartures departures;
+  final String? initialStopId;
 
   /// The number each stop prints, where the operator numbers its own stops.
   ///
@@ -1410,8 +1416,7 @@ class _RoutePageState extends State<_RoutePage> {
     // The number's other departures in this direction: Citybus publishes a
     // special trip as an entry of its own, same number and same bound, so the
     // page offers them as a choice rather than as a separate route.
-    final RouteDepartures departures =
-        widget.departures ?? repository.routeDepartures(route);
+    final RouteDepartures departures = widget.departures;
     final ({BusEta eta, int stopIndex, bool atStop})? nextBus = _nextBusForMap(
       settings,
     );
@@ -1566,6 +1571,7 @@ class _RoutePageState extends State<_RoutePage> {
                           index,
                           holiday,
                           isExpanded,
+                          departures.partialStopIds.contains(stopIds[index]),
                           () => _onExpansionChanged(index, !isExpanded),
                         ),
                         body: _buildStopBody(
@@ -1606,6 +1612,7 @@ class _RoutePageState extends State<_RoutePage> {
     int index,
     bool holiday,
     bool expanded,
+    bool partial,
     VoidCallback onToggle,
   ) {
     final AppSettings settings = context.watch<AppSettings>();
@@ -1651,6 +1658,15 @@ class _RoutePageState extends State<_RoutePage> {
                   spacing: 8,
                   runSpacing: 4,
                   children: [
+                    // A stop the line's variants do not all call at: 1 towards
+                    // 大澳 skips 梅窩熟食市場 on five of its six trips.
+                    if (partial)
+                      Text(
+                        '[${settings.text('只限部分班次', 'Some trips only')}]',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     if (isTerminus)
                       Container(
                         padding: const EdgeInsets.symmetric(

@@ -238,15 +238,14 @@ class BusRepository extends ChangeNotifier {
   /// The departures [route] is listed under: its own number and bound.
   ///
   /// The page shows one of them and offers the rest as a choice, which is how a
-  /// number served more than once in a direction is read as one line.
+  /// number served more than once in a direction is read as one line. NLB's are
+  /// one merged line instead, see [departuresFor].
   RouteDepartures routeDepartures(RouteEntry route) {
     final String key = routeDepartureKey(route);
-    return RouteDepartures(
-      routes: plainDepartureFirst(
-        routesForNumber(
-          route.route,
-        ).where((RouteEntry candidate) => routeDepartureKey(candidate) == key),
-      ),
+    return departuresFor(
+      routesForNumber(
+        route.route,
+      ).where((RouteEntry candidate) => routeDepartureKey(candidate) == key),
     );
   }
 

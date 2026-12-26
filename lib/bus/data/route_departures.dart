@@ -1,4 +1,5 @@
 import 'package:hktransports/bus/model/bus_models.dart';
+import 'package:hktransports/bus/nlb/nlb_route_merge.dart';
 
 /// The departures the route list shows as one row.
 ///
@@ -9,10 +10,21 @@ import 'package:hktransports/bus/model/bus_models.dart';
 /// reader wants a row per number and bound with the departures under it rather
 /// than one row per departure.
 class RouteDepartures {
-  const RouteDepartures({required this.routes});
+  const RouteDepartures({
+    required this.routes,
+    this.merged = false,
+    this.partialStopIds = const <String>{},
+  });
 
   /// The entries of one number and bound, the plain departure first.
   final List<RouteEntry> routes;
+
+  /// Whether [routes] is the line's every variant merged into the one entry the
+  /// page shows, rather than the departures the reader can pick between.
+  final bool merged;
+
+  /// The stops of a [merged] line that only some of its variants call at.
+  final Set<String> partialStopIds;
 
   /// The departure the row shows when it is closed.
   RouteEntry get primary => routes.first;
@@ -45,9 +57,24 @@ List<RouteDepartures> groupRouteDepartures(Iterable<RouteEntry> routes) {
         .add(route);
   }
   return <RouteDepartures>[
-    for (final List<RouteEntry> group in grouped.values)
-      RouteDepartures(routes: plainDepartureFirst(group)),
+    for (final List<RouteEntry> group in grouped.values) departuresFor(group),
   ];
+}
+
+/// [group] as the row the list shows.
+///
+/// NLB's variants are one line and the row is the merged one; every other
+/// operator's are departures the reader picks between, the plain one first.
+RouteDepartures departuresFor(Iterable<RouteEntry> group) {
+  final List<RouteEntry> routes = plainDepartureFirst(group);
+  final ({RouteEntry route, Set<String> partialStopIds})? merged =
+      mergeNlbVariants(routes);
+  if (merged == null) return RouteDepartures(routes: routes);
+  return RouteDepartures(
+    routes: <RouteEntry>[merged.route],
+    merged: true,
+    partialStopIds: merged.partialStopIds,
+  );
 }
 
 /// The plain departure first, so a closed row leads with the line's normal trip.
