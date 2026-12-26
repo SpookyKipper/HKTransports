@@ -2394,6 +2394,7 @@ class _EtaList extends StatelessWidget {
             key: ValueKey<String>(etaDisplayKey(visible[index])),
             child: _EtaLine(
               route: route,
+              rows: etas ?? const <BusEta>[],
               eta: visible[index],
               first: index == 0,
               showCompany: showCompany,
@@ -2411,6 +2412,7 @@ class _EtaList extends StatelessWidget {
 class _EtaLine extends StatelessWidget {
   const _EtaLine({
     required this.route,
+    required this.rows,
     required this.eta,
     required this.first,
     required this.showCompany,
@@ -2421,6 +2423,10 @@ class _EtaLine extends StatelessWidget {
   });
 
   final RouteEntry route;
+
+  /// Every row the stop answered with, this one included: a distance cannot be
+  /// printed without them, because one stale reading takes the stop's with it.
+  final List<BusEta> rows;
   final BusEta eta;
   final bool first;
   final bool showCompany;
@@ -2484,8 +2490,8 @@ class _EtaLine extends StatelessWidget {
         if (placedRemark.isNotEmpty) placedRemark,
         if (etaStatusLabel(eta, settings.language) != null)
           etaStatusLabel(eta, settings.language)!,
-        if (etaDistanceLabel(eta, settings.language) != null)
-          etaDistanceLabel(eta, settings.language)!,
+        if (etaDistanceLabel(rows, eta, settings.language) != null)
+          etaDistanceLabel(rows, eta, settings.language)!,
         ?rowTrailing,
       ].join(' · ');
       return withCitybusNote(
@@ -2569,7 +2575,7 @@ class _EtaLine extends StatelessWidget {
         ? eta.dest(settings.language).trim()
         : '';
     final String? status = etaStatusLabel(eta, settings.language);
-    final String? distance = etaDistanceLabel(eta, settings.language);
+    final String? distance = etaDistanceLabel(rows, eta, settings.language);
     final String? platform = eta.platform;
     final List<String> segments = [
       parts,

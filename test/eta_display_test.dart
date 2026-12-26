@@ -99,24 +99,13 @@ void main() {
   );
 
   test('hides a distance that says arrived on a departure still ten away', () {
-    expect(
-      etaDistanceLabel(ctbEta(minutesAway: 12, distanceKm: 0), 'zh'),
-      isNull,
-    );
-    expect(
-      etaDistanceLabel(ctbEta(minutesAway: 20, distanceKm: 0.05), 'zh'),
-      isNull,
-    );
+    String? label(BusEta eta) => etaDistanceLabel(<BusEta>[eta], eta, 'zh');
+    expect(label(ctbEta(minutesAway: 12, distanceKm: 0)), isNull);
+    expect(label(ctbEta(minutesAway: 20, distanceKm: 0.05)), isNull);
     // A bus that really is a few streets away keeps its number.
-    expect(
-      etaDistanceLabel(ctbEta(minutesAway: 12, distanceKm: 3.4), 'zh'),
-      '3.4 公里',
-    );
+    expect(label(ctbEta(minutesAway: 12, distanceKm: 3.4)), '3.4 公里');
     // Close enough that the clock and the board agree.
-    expect(
-      etaDistanceLabel(ctbEta(minutesAway: 1, distanceKm: 0), 'zh'),
-      '0.0 公里',
-    );
+    expect(label(ctbEta(minutesAway: 1, distanceKm: 0)), '0.0 公里');
     // The scan reads that row by its clock too, so the reading it cannot print
     // is not a reading that says the bus is here.
     expect(etaBusAtStop(ctbEta(minutesAway: 12, distanceKm: 0)), isFalse);
@@ -132,6 +121,11 @@ void main() {
     // beside that answer were read off the same position.
     expect(stopDistancesAreStale(<BusEta>[stale, further]), isTrue);
     expect(stopDistancesAreStale(<BusEta>[further]), isFalse);
+    // Every row at that stop loses its distance, not only the stale one: the
+    // numbers beside it were read off the same position.
+    expect(etaDistanceLabel(<BusEta>[stale, further], stale, 'zh'), isNull);
+    expect(etaDistanceLabel(<BusEta>[stale, further], further, 'zh'), isNull);
+    expect(etaDistanceLabel(<BusEta>[further], further, 'zh'), '3.2 公里');
   });
 
   test('counts the minutes from a popup that sends only minutes', () {
@@ -160,8 +154,10 @@ void main() {
     expect(etaMinutesAway(minutesOnly('9 分鐘', distanceKm: 0)), 9);
     expect(etaMinutesAway(ctbEta(minutesAway: 0)), lessThanOrEqualTo(0));
 
-    expect(etaDistanceLabel(minutesOnly('10分鐘', distanceKm: 0), 'zh'), isNull);
-    expect(etaDistanceLabel(minutesOnly('2分鐘', distanceKm: 0), 'zh'), '0.0 公里');
+    final BusEta tenOut = minutesOnly('10分鐘', distanceKm: 0);
+    final BusEta twoOut = minutesOnly('2分鐘', distanceKm: 0);
+    expect(etaDistanceLabel(<BusEta>[tenOut], tenOut, 'zh'), isNull);
+    expect(etaDistanceLabel(<BusEta>[twoOut], twoOut, 'zh'), '0.0 公里');
     expect(etaStatusLabel(minutesOnly('9分鐘', statusZh: '已到達'), 'zh'), isNull);
     expect(etaStatusLabel(minutesOnly('2分鐘', statusZh: '已到達'), 'zh'), isNull);
     expect(etaStatusLabel(minutesOnly('即將到達', statusZh: '已到達'), 'zh'), '已到達');

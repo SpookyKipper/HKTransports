@@ -125,12 +125,15 @@ bool stopDistancesAreStale(Iterable<BusEta> rows) =>
     rows.any(etaDistanceIsStale);
 
 /// The distance a row shows, or null when the board's reading cannot be this
-/// departure's.
+/// departure's — or when it cannot be any other row's at the same stop.
 ///
 /// Printed next to the clock a distance of `0.0 公里` on a departure ten minutes
 /// out reads as a contradiction, a bus ten minutes away that is already here, so
-/// the row leaves it out; see [etaReadableDistanceKm].
-String? etaDistanceLabel(BusEta eta, String language) {
+/// the row leaves it out; see [etaReadableDistanceKm]. And because the board
+/// answered with the bus it last saw there, every row beside it was read off that
+/// same position, so [rows] — the stop's rows — decides for all of them at once.
+String? etaDistanceLabel(Iterable<BusEta> rows, BusEta eta, String language) {
+  if (stopDistancesAreStale(rows)) return null;
   if (etaReadableDistanceKm(eta) == null) return null;
   return eta.distanceLabel(language);
 }

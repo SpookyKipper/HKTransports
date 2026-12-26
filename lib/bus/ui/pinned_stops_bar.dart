@@ -251,6 +251,7 @@ class _PinnedStopsBarState extends State<PinnedStopsBar> {
           pin: pin,
           route: route,
           stopName: stop?.displayName(settings.language) ?? stopId,
+          rows: etas ?? const <BusEta>[],
           eta: next,
         ),
       );
@@ -296,12 +297,17 @@ class _PinnedChipData {
     required this.pin,
     required this.route,
     required this.stopName,
+    required this.rows,
     required this.eta,
   });
 
   final PinnedStation pin;
   final RouteEntry route;
   final String stopName;
+
+  /// Every row the stop answered with, the chip's own [eta] included: one stale
+  /// distance takes the stop's with it, so the label needs them all.
+  final List<BusEta> rows;
   final BusEta? eta;
 }
 
@@ -319,7 +325,7 @@ class _PinnedChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final String label = _etaLabel(item.eta, settings);
+    final String label = _etaLabel(item, settings);
     return Container(
       width: 214,
       padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
@@ -388,7 +394,8 @@ class _PinnedChip extends StatelessWidget {
     );
   }
 
-  String _etaLabel(BusEta? eta, AppSettings settings) {
+  String _etaLabel(_PinnedChipData item, AppSettings settings) {
+    final BusEta? eta = item.eta;
     if (eta == null) return '--';
     final DateTime? time = eta.eta;
     // Whatever the page cannot place is kept to the end of the label.
@@ -401,8 +408,8 @@ class _PinnedChip extends StatelessWidget {
         if (remark.isNotEmpty) remark,
         if (etaStatusLabel(eta, settings.language) != null)
           etaStatusLabel(eta, settings.language)!,
-        if (etaDistanceLabel(eta, settings.language) != null)
-          etaDistanceLabel(eta, settings.language)!,
+        if (etaDistanceLabel(item.rows, eta, settings.language) != null)
+          etaDistanceLabel(item.rows, eta, settings.language)!,
         ?trailing,
       ].join(' · ');
       return message.isEmpty ? '--' : message;
@@ -419,7 +426,7 @@ class _PinnedChip extends StatelessWidget {
     };
     final String liveStatus = <String?>[
       etaStatusLabel(eta, settings.language),
-      etaDistanceLabel(eta, settings.language),
+      etaDistanceLabel(item.rows, eta, settings.language),
       trailing,
     ].whereType<String>().where((String value) => value.isNotEmpty).join(' · ');
     if (base.isEmpty) return liveStatus.isEmpty ? '--' : liveStatus;
