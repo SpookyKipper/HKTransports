@@ -1825,6 +1825,32 @@ class _RouteDeparturePicker extends StatelessWidget {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
+                // The trip's own name, whole: a special departure is what the
+                // reader is choosing between, and the description is the only
+                // line that says how it differs.
+                RouteServiceDescription(
+                  route: route,
+                  language: settings.language,
+                  kmbEnabled: settings.isProprietaryEnabled(
+                    ProprietaryEndpoint.kmbRouteDatabase,
+                  ),
+                  citybusEnabled: settings.isProprietaryEnabled(
+                    ProprietaryEndpoint.citybusDatabase,
+                  ),
+                  fallback: '',
+                  builder: (BuildContext context, String label) {
+                    if (label.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        label,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(color: scheme.primary),
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),
