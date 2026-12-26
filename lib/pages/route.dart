@@ -1532,6 +1532,9 @@ class _RoutePageState extends State<_RoutePage> {
             child: RouteMap(
               key: _mapKey,
               route: route,
+              // A merged line's trips take different roads, and the map draws
+              // them all rather than only the one the page opened on.
+              variants: departures.variants,
               stations: mapStations,
               onStationTap: _onMapStationTap,
               nextBus: nextBus?.eta,

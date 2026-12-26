@@ -14,6 +14,7 @@ class RouteDepartures {
     required this.routes,
     this.merged = false,
     this.partialStopIds = const <String>{},
+    this.variants = const <RouteEntry>[],
   });
 
   /// The entries of one number and bound, the plain departure first.
@@ -25,6 +26,10 @@ class RouteDepartures {
 
   /// The stops of a [merged] line that only some of its variants call at.
   final Set<String> partialStopIds;
+
+  /// The departures a [merged] line was folded from, each with the road it takes,
+  /// so the map can draw them over one another.
+  final List<RouteEntry> variants;
 
   /// The departure the row shows when it is closed.
   RouteEntry get primary => routes.first;
@@ -74,6 +79,7 @@ RouteDepartures departuresFor(Iterable<RouteEntry> group) {
     routes: <RouteEntry>[merged.route],
     merged: true,
     partialStopIds: merged.partialStopIds,
+    variants: routes,
   );
 }
 

@@ -85,6 +85,26 @@ class RouteWaypoints {
     }
   }
 
+  /// Every alignment [routes] drive, each file once.
+  ///
+  /// An NLB number is one line over the roads its several trips take, and they
+  /// do not all take the same ones, so the map draws them all: 1 towards 大澳
+  /// runs through 梅窩熟食市場 on the plain trip and straight past it on five
+  /// others.
+  static Future<List<Map<String, dynamic>>> fetchEach(
+    Iterable<RouteEntry> routes,
+  ) async {
+    final List<Map<String, dynamic>> documents = <Map<String, dynamic>>[];
+    final Set<String> seen = <String>{};
+    for (final RouteEntry route in routes) {
+      final String? file = fileName(route);
+      if (file == null || !seen.add(file)) continue;
+      final Map<String, dynamic>? document = await fetch(route);
+      if (document != null) documents.add(document);
+    }
+    return documents;
+  }
+
   @visibleForTesting
   static void clearCache() => _cache.clear();
 }

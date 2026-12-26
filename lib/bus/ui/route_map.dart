@@ -39,9 +39,14 @@ class RouteMap extends StatefulWidget {
     this.busAtStop = false,
     this.expandedStopIndex,
     this.onBusMarkerChanged,
+    this.variants = const <RouteEntry>[],
   });
 
   final RouteEntry route;
+
+  /// The departures a merged line was folded from, whose alignments are drawn
+  /// over its own: an NLB number's trips do not all take the same roads.
+  final List<RouteEntry> variants;
   final List<RouteMapStation> stations;
   final ValueChanged<int> onStationTap;
 
@@ -340,6 +345,9 @@ class RouteMapState extends State<RouteMap>
   Future<String>? _styleFuture;
   Future<String>? _mapFuture;
   Future<Map<String, dynamic>?>? _waypointsFuture;
+
+  /// The alignment of each of [RouteMap.variants], drawn over the route's own.
+  Future<List<Map<String, dynamic>>>? _variantWaypointsFuture;
   bool? _isChinese;
   String? _styleKey;
   bool _layersReady = false;
@@ -406,6 +414,7 @@ class RouteMapState extends State<RouteMap>
           ..addListener(_onBusTrailTick)
           ..addStatusListener(_onBusTrailStatus);
     _waypointsFuture = RouteWaypoints.fetch(widget.route);
+    _variantWaypointsFuture = RouteWaypoints.fetchEach(widget.variants);
   }
 
   @override
@@ -1281,10 +1290,15 @@ class RouteMapState extends State<RouteMap>
     await _removeLayers(style);
 
     final Map<String, dynamic>? waypoints = await _waypointsFuture;
+    final List<Map<String, dynamic>> variants =
+        await _variantWaypointsFuture ?? const <Map<String, dynamic>>[];
     if (!mounted || !identical(_styleController, style)) return;
     _routePath = waypoints == null ? null : RoutePath.fromGeoJson(waypoints);
     final Map<String, dynamic> fallback = _fallbackRouteGeoJson(points);
-    Map<String, dynamic> routeData = waypoints ?? fallback;
+    Map<String, dynamic> routeData = _withVariants(
+      waypoints ?? fallback,
+      variants,
+    );
     try {
       await style.sources.add(
         GeoJsonSource.data(
@@ -1836,6 +1850,27 @@ class RouteMapState extends State<RouteMap>
           },
       ],
     };
+  }
+
+  /// [route] with the alignment of each of [variants] drawn along it.
+  ///
+  /// They are all roads of the one number, so they belong in the one source the
+  /// route line is drawn from: 1 towards 大澳 calls at 梅窩熟食市場 on the plain
+  /// trip and runs straight past it on five others, and both are the line's.
+  Map<String, dynamic> _withVariants(
+    Map<String, dynamic> route,
+    List<Map<String, dynamic>> variants,
+  ) {
+    if (variants.isEmpty) return route;
+    final List<dynamic> features = <dynamic>[
+      ...?(route['features'] as List<dynamic>?),
+    ];
+    for (final Map<String, dynamic> document in variants) {
+      final List<dynamic>? own = document['features'] as List<dynamic>?;
+      if (own == null) continue;
+      features.addAll(own);
+    }
+    return <String, dynamic>{'type': 'FeatureCollection', 'features': features};
   }
 
   Map<String, dynamic> _fallbackRouteGeoJson(List<Geographic> points) {
