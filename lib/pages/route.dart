@@ -2053,7 +2053,21 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
   @override
   void didUpdateWidget(covariant _RouteDeparturePicker oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.current.key != widget.current.key ||
+    // The page opens with the list the bundled data gives it and replaces it
+    // with Citybus' own rows when they arrive, so the departures the list names
+    // are not the ones it started with: 14 towards 赤柱 begins with two entries
+    // and becomes seven, and a wording read for the first two left the other
+    // five unnamed.
+    final bool sameDepartures = listEquals(
+      <String>[
+        for (final RouteEntry route in oldWidget.departures.routes) route.key,
+      ],
+      <String>[
+        for (final RouteEntry route in widget.departures.routes) route.key,
+      ],
+    );
+    if (!sameDepartures ||
+        oldWidget.current.key != widget.current.key ||
         oldWidget.settings.language != widget.settings.language) {
       unawaited(_loadDescriptions());
     }

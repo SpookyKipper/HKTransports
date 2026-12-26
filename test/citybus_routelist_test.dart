@@ -378,7 +378,8 @@ void main() {
         COMPANY_CODE TEXT, SERVICE_NO TEXT, DIRECTION TEXT, DEST_LOCATION TEXT,
         ROUTING_SEQ INTEGER, BOUND TEXT, WEB_ORIGIN TEXT, WEB_DESTIN TEXT,
         WEB_SHOW TEXT, ROUTE_RDV TEXT, RDV TEXT, ROUTING_REMARK TEXT,
-        VARDESC TEXT, ROUTE_INDEX INTEGER, START_STOP_SEQ INTEGER, CDEST TEXT
+        VARDESC TEXT, ROUTE_INDEX INTEGER, START_STOP_SEQ INTEGER,
+        END_STOP_SEQ INTEGER, CDEST TEXT
       )
     ''');
     own.execute('''
@@ -395,12 +396,12 @@ void main() {
       CREATE TABLE ROUTELIST (service_no TEXT, dest_location TEXT)
     ''');
     const String direction = '赤柱炮台 (閘口)／馬坑';
-    void row(int index, String bound, int start, String wording) {
+    void row(int index, String bound, int start, int end, String wording) {
       own.execute(
         'INSERT INTO ROUTE (COMPANY_CODE, SERVICE_NO, DIRECTION, '
         'DEST_LOCATION, ROUTING_SEQ, BOUND, WEB_ORIGIN, WEB_DESTIN, '
-        'ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ, CDEST) '
-        'VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ, END_STOP_SEQ, '
+        'CDEST) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         <Object?>[
           'CTB',
           '14',
@@ -413,6 +414,7 @@ void main() {
           wording,
           index,
           start,
+          end,
           direction,
         ],
       );
@@ -434,12 +436,14 @@ void main() {
 
     // 10405 is 西灣河 to 赤柱廣場; 10409 goes out and comes back, so it carries
     // two directions over one index.
-    row(10405, 'O', 1, '經赤柱村、赤柱炮台往赤柱廣場班次');
+    row(10405, 'O', 1, 3, '經赤柱村、赤柱炮台往赤柱廣場班次');
     stops(10405, <String>['a1', 'a2', 'a3']);
-    row(10409, 'O', 1, '下午班次，經赤柱村、赤柱炮台、赤柱監獄往赤柱廣場');
-    row(10409, 'I', 3, '下午班次，赤柱炮台開出經赤柱監獄、赤柱警署和赤柱廣場');
+    // 10409's two directions overlap: the outbound run is 1..5 and the inbound
+    // one begins at 3 on the stops it comes back over.
+    row(10409, 'O', 1, 5, '下午班次，經赤柱村、赤柱炮台、赤柱監獄往赤柱廣場');
+    row(10409, 'I', 3, 5, '下午班次，赤柱炮台開出經赤柱監獄、赤柱警署和赤柱廣場');
     // A run that comes back ends on the stop it set off from, which is how a
-    // route index says it is one of those.
+    // direction says it is one of those.
     stops(10409, <String>['b1', 'b2', 'b3', 'b4', 'b1']);
 
     final List<CitybusDepartureData> departures = CitybusRoutelistReader(
@@ -453,17 +457,21 @@ void main() {
       departures.first.stops.map((CitybusStopData s) => s.stopId),
       <String>['a1', 'a2', 'a3'],
     );
-    // The run that comes back has no last stop of its own, so it lets off where
-    // Citybus says the direction goes.
+    // The run that comes back ends where it set off, so it has no last stop of
+    // its own and lets off where Citybus says the direction goes.
     final CitybusDepartureData circular = departures.firstWhere(
       (CitybusDepartureData d) => d.routeIndex == 10409 && d.bound == 'O',
     );
     expect(circular.destination, direction);
     expect(circular.destinationName, direction);
-    // Each direction of the index answers with its own half of the run.
+    // The outbound direction reaches its own `END_STOP_SEQ`, past the stop the
+    // inbound one begins at.
     expect(circular.stops.map((CitybusStopData s) => s.stopId), <String>[
       'b1',
       'b2',
+      'b3',
+      'b4',
+      'b1',
     ]);
     final CitybusDepartureData inbound = departures.firstWhere(
       (CitybusDepartureData d) => d.routeIndex == 10409 && d.bound == 'I',
@@ -473,8 +481,82 @@ void main() {
       'b4',
       'b1',
     ]);
-    // Both halves of it let off where Citybus says the direction goes.
-    expect(inbound.destination, direction);
+    // The inbound direction ends on a stop of its own, so it lets off there.
+    expect(inbound.destination, 'stop 1');
+  });
+
+  test('a row Citybus does not show is not one of its departures', () {
+    // 14 towards 嘉亨灣 is six rows, and Citybus flags the sixth — 11962,
+    // 特別班次，只往筲箕灣(南安里) — `WEB_SHOW` `N`: its own app lists five.
+    void row(int index, String show, String wording) {
+      database.execute(
+        'INSERT INTO ROUTE (COMPANY_CODE, SERVICE_NO, DIRECTION, DEST_LOCATION, '
+        'ROUTING_SEQ, BOUND, WEB_ORIGIN, WEB_DESTIN, WEB_SHOW, ROUTE_RDV, RDV, '
+        'ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ) '
+        "VALUES ('CTB', '14', 'I', 'GRP', 1, 'I', '赤柱炮台 (閘口)／馬坑', "
+        "'嘉亨灣', ?, '14-GRP-1', '14-GRP-1', '', ?, ?, 1)",
+        <Object?>[show, wording, index],
+      );
+      for (final String stopId in <String>['c1', 'c2']) {
+        database.execute(
+          'INSERT INTO ROUTESTOP (COMPANY_CODE, SERVICE_NO, ROUTE_INDEX, '
+          "BSA_SEQ, STOP_ID, ADULT_FARE) VALUES ('CTB', '14', ?, ?, ?, 12.1)",
+          <Object?>[index, stopId == 'c1' ? 1 : 2, stopId],
+        );
+        database.execute('INSERT INTO STOP VALUES (?, ?)', <Object?>[
+          stopId,
+          stopId == 'c1' ? '赤柱炮台, 黃麻角道' : '嘉亨灣',
+        ]);
+      }
+    }
+
+    row(10411, 'Y', '赤柱炮台開出，經赤柱警署班次');
+    row(11962, 'N', '特別班次，只往筲箕灣(南安里)，經赤柱警署和赤柱廣場');
+
+    final List<CitybusDepartureData> departures = reader.departuresFor('14');
+    expect(departures.map((CitybusDepartureData d) => d.routeIndex), <int>[
+      10411,
+    ]);
+    expect(departures.single.specialDescription, '赤柱炮台開出，經赤柱警署班次');
+    expect(departures.single.destination, '嘉亨灣');
+  });
+
+  test('a departure is named by the wording of its own row', () {
+    // The plain trip carries no wording, and the trip beside it keeps its own
+    // rather than the number's: 14's rows are read one by one, never as one.
+    database.execute(
+      'INSERT INTO ROUTE (COMPANY_CODE, SERVICE_NO, DIRECTION, DEST_LOCATION, '
+      'ROUTING_SEQ, BOUND, WEB_ORIGIN, WEB_DESTIN, WEB_SHOW, ROUTE_RDV, RDV, '
+      'ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ) '
+      "VALUES ('CTB', '14', 'O', 'MAH', 1, 'O', '嘉亨灣', '赤柱炮台 (閘口)／馬坑', "
+      "'Y', '14-SFG-1', '14-SFG-1', '', '正常路線', 10406, 1)",
+    );
+    database.execute(
+      'INSERT INTO ROUTE (COMPANY_CODE, SERVICE_NO, DIRECTION, DEST_LOCATION, '
+      'ROUTING_SEQ, BOUND, WEB_ORIGIN, WEB_DESTIN, WEB_SHOW, ROUTE_RDV, RDV, '
+      'ROUTING_REMARK, VARDESC, ROUTE_INDEX, START_STOP_SEQ) '
+      "VALUES ('CTB', '14', 'O', 'MAH', 2, 'O', '嘉亨灣', '赤柱炮台 (閘口)／馬坑', "
+      "'Y', '14-SFG-2', '14-SFG-2', '', '星期一至六晨早班次，只往赤柱廣場', "
+      '10407, 1)',
+    );
+    for (final int index in <int>[10406, 10407]) {
+      database.execute(
+        'INSERT INTO ROUTESTOP (COMPANY_CODE, SERVICE_NO, ROUTE_INDEX, BSA_SEQ, '
+        "STOP_ID, ADULT_FARE) VALUES ('CTB', '14', ?, 1, 'd1', 12.1)",
+        <Object?>[index],
+      );
+      database.execute(
+        'INSERT INTO ROUTESTOP (COMPANY_CODE, SERVICE_NO, ROUTE_INDEX, BSA_SEQ, '
+        "STOP_ID, ADULT_FARE) VALUES ('CTB', '14', ?, 2, 'd2', 0)",
+        <Object?>[index],
+      );
+    }
+
+    final List<String?> wordings = <String?>[
+      for (final CitybusDepartureData departure in reader.departuresFor('14'))
+        departure.specialDescription,
+    ];
+    expect(wordings, <String?>[null, '星期一至六晨早班次，只往赤柱廣場']);
   });
 
   test('prepares indexes before the database is stored', () {

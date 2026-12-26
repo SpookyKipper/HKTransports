@@ -107,17 +107,20 @@ class CitybusRoutelistService {
     final CitybusRouteData? anchor = reader.routeData(route, language);
     if (anchor == null) return none;
     final String? name = anchor.destinationName;
+    final String? bound = anchor.bound;
     final List<CitybusDepartureData> rows = <CitybusDepartureData>[
       for (final CitybusDepartureData departure in reader.departuresFor(
         route.route,
       ))
-        // Without a name for the direction — a database stored before CDEST was
-        // there — the page keeps the departure it opened rather than every row of
-        // the number in both directions.
-        if (name == null
-            ? departure.routeIndex == anchor.routeIndex &&
-                  departure.bound == anchor.bound
-            : departure.destinationName == name)
+        // The direction is Citybus' own `BOUND`, not the name it gives that
+        // direction: 14's outbound rows that come back carry `CDEST` 嘉亨灣 as
+        // well, because that is where the line returns to, so reading the name
+        // put 10409/O (`經赤柱村、赤柱炮台往赤柱廣場班次`) among the 嘉亨灣-bound
+        // departures and offered eight where Citybus offers five. A database
+        // stored before `CDEST` was there has the index to go by.
+        if (bound == null || bound.isEmpty
+            ? departure.routeIndex == anchor.routeIndex
+            : departure.bound == bound)
           departure,
     ];
     if (rows.isEmpty) return none;
@@ -130,17 +133,26 @@ class CitybusRoutelistService {
       if (data == null) continue;
       byRow['${data.routeIndex}|${data.bound ?? ''}'] = entry;
     }
-    return (
-      routes: <RouteEntry>[
-        for (final CitybusDepartureData departure in rows)
-          _entryFor(
-            route,
-            departure,
-            byRow['${departure.routeIndex}|${departure.bound ?? ''}'],
-          ),
-      ],
-      destination: name,
-    );
+    final String locale = language == 'en' ? 'en' : 'zh';
+    final List<RouteEntry> entries = <RouteEntry>[];
+    for (final CitybusDepartureData departure in rows) {
+      final RouteEntry entry = _entryFor(
+        route,
+        departure,
+        byRow['${departure.routeIndex}|${departure.bound ?? ''}'],
+      );
+      entries.add(entry);
+      // An entry built from a row answers that row's wording: the picker names
+      // every departure of the number, and the rows of one direction can share
+      // their stops — 14's 10409/O and 10889/O both drive the 赤柱 road, and 25's
+      // 10438, 10439 and 10440 are one road under three timetables — so a row
+      // found again by matching stops can be the neighbouring departure and
+      // print its wording instead of its own.
+      _descriptionCache['${entry.key}|$locale'] = Future<String?>.value(
+        departure.specialDescription,
+      );
+    }
+    return (routes: entries, destination: name);
   }
 
   /// [departure] as the route entry the page opens, [source] being the bundled
