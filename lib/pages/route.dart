@@ -117,10 +117,15 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     final bool sameStops = listEquals(<String>[
       for (final CitybusStopData stop in stops) stop.stopId,
     ], route.stops[BusCompany.ctb]);
+    // The page's own departure as Citybus' row leaves it: the same trip, and the
+    // `gtfsId` of the entry that names the road it drives, so the map draws the
+    // alignment instead of the straight lines between its stops.
+    final RouteEntry own = unique.firstWhere(
+      (RouteEntry entry) => entry.key == route.key,
+      orElse: () => route,
+    );
     setState(() {
-      _citybusRoute = sameStops
-          ? _citybusRoute
-          : _withCitybusStops(route, stops);
+      _citybusRoute = sameStops ? own : _withCitybusStops(own, stops);
       _citybusStopNumbers = numbers;
       _departures = unique.length == bundled.routes.length
           ? null
@@ -197,7 +202,10 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     return _RoutePage(
       key: ValueKey<String>(
         '${route.key}|${route.stops[BusCompany.ctb]?.join(',') ?? ''}'
-        '|${_citybusStopNumbers?.join(',') ?? ''}',
+        '|${_citybusStopNumbers?.join(',') ?? ''}'
+        // The map reads its alignment once, when it is built, so the page is a
+        // new one when the entry that names it does.
+        '|${route.gtfsId ?? ''}',
       ),
       route: route,
       initialStopId: widget.initialStopId,

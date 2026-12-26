@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:hktransports/bus/data/route_waypoints.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -290,28 +291,65 @@ class CitybusRoutelistReader {
   /// [routes] reduced to one entry per Citybus route row.
   ///
   /// Citybus publishes one row per direction of a line and the bundled list can
-  /// hold more entries for the same row: 796P towards 尖沙咀東 is an `O` entry and
-  /// an `OI` one of 21 stops, where Citybus has the single route 10958. With
-  /// Citybus' own database answering, a departure is its row, so the entries that
-  /// answer the same row are one departure — the first of them, because the
-  /// bundled list puts the plain one first. An entry Citybus knows nothing about
-  /// is left where it is rather than dropped.
+  /// hold more entries for the same row: 796P towards 尖沙咀東 is an `O` entry of
+  /// 20 stops and an `OI` one that repeats the terminus for 21, where Citybus has
+  /// the single route 10958, `VARDESC` 正常路線. With Citybus' own database
+  /// answering, a departure is its row, so the entries answering the same row are
+  /// one departure — the first of them, which is the plain trip the `OI` entry is
+  /// a round trip of.
+  ///
+  /// Only the alignment moves across: 796P's `O` entry carries no `gtfsId`, so its
+  /// route was drawn as the straight lines between the stops, while the `OI` entry
+  /// carries 8091, whose `8091-O.json` follows the roads. An entry Citybus knows
+  /// nothing about is left where it is rather than dropped.
   List<RouteEntry> uniqueDepartures(
     Iterable<RouteEntry> routes,
     String language,
   ) {
     final List<RouteEntry> result = <RouteEntry>[];
-    final Set<String> seen = <String>{};
+    final Map<String, int> rowAt = <String, int>{};
     for (final RouteEntry route in routes) {
       final CitybusRouteData? data = routeData(route, language);
       final String key = data == null
           ? 'route|${route.key}'
           : '${data.routeIndex}|${data.bound ?? ''}';
-      if (!seen.add(key)) continue;
-      result.add(route);
+      final int? index = rowAt[key];
+      if (index == null) {
+        rowAt[key] = result.length;
+        result.add(route);
+        continue;
+      }
+      final RouteEntry kept = result[index];
+      final String? gtfsId = route.gtfsId?.trim();
+      if (RouteWaypoints.fileName(kept) == null &&
+          gtfsId != null &&
+          gtfsId.isNotEmpty) {
+        result[index] = _withGtfsId(kept, gtfsId);
+      }
     }
     return result;
   }
+
+  /// [route] naming [gtfsId] as its alignment, every other field its own.
+  RouteEntry _withGtfsId(RouteEntry route, String gtfsId) => RouteEntry(
+    key: route.key,
+    slug: route.slug,
+    route: route.route,
+    serviceType: route.serviceType,
+    companies: route.companies,
+    orig: route.orig,
+    dest: route.dest,
+    stops: route.stops,
+    bound: route.bound,
+    seq: route.seq,
+    fares: route.fares,
+    faresHoliday: route.faresHoliday,
+    freq: route.freq,
+    jt: route.jt,
+    journeyTimes: route.journeyTimes,
+    gtfsId: gtfsId,
+    nlbId: route.nlbId,
+  );
 
   String? routeName(RouteEntry route, String language) {
     if (!route.companies.contains(BusCompany.ctb)) return null;

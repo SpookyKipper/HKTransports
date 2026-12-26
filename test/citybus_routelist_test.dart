@@ -330,23 +330,34 @@ void main() {
       "('CTB', '796P', 'O', 'TST', 1, 'O', '將軍澳站', '尖沙咀東', 'Y', "
       "'0796P-TST-1', '796P-TST-1', '正常路線', '正常路線', 400, 1)",
     );
-    RouteEntry departure(String serviceType, String bound) => _route(
-      routeNumber: '796P',
-      serviceType: serviceType,
-      orig: const Terminal(en: 'Tseung Kwan O Station', zh: '將軍澳站'),
-      dest: const Terminal(en: 'Tsim Sha Tsui East', zh: '尖沙咀東'),
-      bound: bound,
-      stops: <String>['101', '102', '103'],
-    );
+    RouteEntry departure(String serviceType, String bound, {String? gtfsId}) =>
+        _route(
+          routeNumber: '796P',
+          serviceType: serviceType,
+          gtfsId: gtfsId,
+          orig: const Terminal(en: 'Tseung Kwan O Station', zh: '將軍澳站'),
+          dest: const Terminal(en: 'Tsim Sha Tsui East', zh: '尖沙咀東'),
+          bound: bound,
+          stops: <String>['101', '102', '103'],
+        );
     final RouteEntry plain = departure('1', 'O');
-    final RouteEntry circular = departure('2', 'O');
+    // Neither entry knows of an alignment, so the first answers the row.
+    final RouteEntry noAlignment = reader
+        .uniqueDepartures(<RouteEntry>[plain, departure('2', 'O')], 'zh')
+        .single;
+    expect(noAlignment.key, plain.key);
+    expect(noAlignment.gtfsId, isNull);
 
+    // The `OI` entry is the round trip of the plain one, so the plain departure
+    // answers the row and takes the `gtfsId` naming the road it drives.
     final List<RouteEntry> unique = reader.uniqueDepartures(<RouteEntry>[
       plain,
-      circular,
+      departure('2', 'O', gtfsId: '8091'),
     ], 'zh');
     expect(unique, hasLength(1));
     expect(unique.single.key, plain.key);
+    expect(unique.single.serviceType, '1');
+    expect(unique.single.gtfsId, '8091');
   });
 
   test('prepares indexes before the database is stored', () {
@@ -381,6 +392,7 @@ void main() {
 RouteEntry _route({
   String routeNumber = '792M',
   String serviceType = '1',
+  String? gtfsId,
   required Terminal orig,
   required Terminal dest,
   required String bound,
@@ -391,6 +403,7 @@ RouteEntry _route({
     slug: '$routeNumber-ctb',
     route: routeNumber,
     serviceType: serviceType,
+    gtfsId: gtfsId,
     companies: <BusCompany>[BusCompany.ctb],
     orig: orig,
     dest: dest,
