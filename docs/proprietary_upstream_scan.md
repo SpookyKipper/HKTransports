@@ -251,15 +251,24 @@ still ten minutes out can come back `0 公里` — the bus in front, already at 
 stop. Taken as this row's own, that number proves the stop reached and the banner
 waves at it for a bus ten minutes away.
 
-`etaReadableDistanceKm` is the one place that decides: a reading under
+`etaDistanceIsStale` is the one place that decides: a reading under
 `unarrivedDistanceKm` on a departure `staleDistanceMinutes` or more out belongs to
-another bus and is dropped, and a bus a few streets away keeps its number. Every
-distance the scan reads arrives through `etaDistanceKm`, which is that function,
-so the row is then read by its times alone: the ladder gets no rung from it, the
-reached rule proves nothing with it, the stop above the answer has no distance to
-compare, and the marker is not drawn from it. The minutes come from the row
-itself (`etaMinutesAway`) — its own clock when the feed sends one, and the
-`9 分鐘` words of a popup that sends no clock at all.
+another bus, and a bus a few streets away keeps its number. The minutes come from
+the row itself (`etaSecondsAway`, and `etaMinutesAway` from it) — its own clock
+when the feed sends one, and the `9 分鐘` words of a popup that sends no clock at
+all.
+
+One such row takes the whole stop with it (`stopDistancesAreStale`): the board
+printed its other rows beside that same answer, so none of them can place a bus
+either. The stop then has no column at all — the ladder gets no rung there, the
+reached rule proves nothing, the stop above has nothing to compare, and the marker
+is not drawn from it — because every distance the scan reads arrives through
+`etaDistanceKm`, which reads this rule.
+
+At the viewed stop the answer is blunter: nothing upstream is read at all. The
+page asks for no stop above, and the banner and the marker have no column to come
+from, so the row's own times are all there is. A walk there would only be the
+times of this stop compared with a column that cannot place a bus.
 
 ### The ladder the column shows
 
@@ -538,6 +547,16 @@ side leaves the comparison undecided.
 
 The pin needs `g`, so a route without waypoints can only pin on an arrival. It
 reads the stop above, so it only exists while upstream scanning is on.
+
+### A board that says the bus is here
+
+`已到達` and `即將到達` are the board's words for a bus at the stop, and beside a
+clock for the same bus they only hold for the minute they describe: from
+`staleArrivedStatusSeconds` (61 s) out they belong to the bus in front, and the
+row drops them (`etaStatusLabel`) and counts down from its own clock
+(`citybusWaitLabel`). A `即將到達` in the minutes field is judged the same way.
+Under the minute the words stay, because a board that says the bus is at the stop
+and a clock that says twenty seconds is one moment read two ways.
 
 ### A stop shown as arrived
 

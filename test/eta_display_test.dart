@@ -123,6 +123,17 @@ void main() {
     expect(etaBusAtStop(ctbEta(minutesAway: 1, distanceKm: 0)), isTrue);
   });
 
+  test('one impossible distance takes the whole stop with it', () {
+    final BusEta stale = ctbEta(minutesAway: 15, distanceKm: 0);
+    final BusEta further = ctbEta(minutesAway: 40, distanceKm: 3.2);
+    expect(etaDistanceIsStale(stale), isTrue);
+    expect(etaDistanceIsStale(further), isFalse);
+    // The board answered with the bus it last saw there, so the rows printed
+    // beside that answer were read off the same position.
+    expect(stopDistancesAreStale(<BusEta>[stale, further]), isTrue);
+    expect(stopDistancesAreStale(<BusEta>[further]), isFalse);
+  });
+
   test('counts the minutes from a popup that sends only minutes', () {
     // Citybus can answer `9 分鐘` with no clock at all; the count is read from
     // those words so the readings below can still be judged.
@@ -152,36 +163,58 @@ void main() {
     expect(etaDistanceLabel(minutesOnly('10分鐘', distanceKm: 0), 'zh'), isNull);
     expect(etaDistanceLabel(minutesOnly('2分鐘', distanceKm: 0), 'zh'), '0.0 公里');
     expect(etaStatusLabel(minutesOnly('9分鐘', statusZh: '已到達'), 'zh'), isNull);
-    expect(etaStatusLabel(minutesOnly('2分鐘', statusZh: '已到達'), 'zh'), '已到達');
+    expect(etaStatusLabel(minutesOnly('2分鐘', statusZh: '已到達'), 'zh'), isNull);
+    expect(etaStatusLabel(minutesOnly('即將到達', statusZh: '已到達'), 'zh'), '已到達');
   });
 
-  test('drops a Citybus arrived status three minutes or more out', () {
+  test('drops a Citybus arrived or arriving status past a minute out', () {
+    BusEta secondsAway(int seconds, {String? statusZh, String? statusEn}) =>
+        BusEta(
+          company: BusCompany.ctb,
+          eta: DateTime.now().toUtc().add(Duration(seconds: seconds)),
+          remarkZh: '',
+          remarkEn: '',
+          destZh: '',
+          destEn: '',
+          etaSeq: 1,
+          statusZh: statusZh,
+          statusEn: statusEn,
+        );
+
+    // Sixty-one seconds out is past the minute those words describe.
     expect(
       etaStatusLabel(
-        ctbEta(minutesAway: 4, statusZh: '已到達', statusEn: 'Arrived'),
+        secondsAway(90, statusZh: '已到達', statusEn: 'Arrived'),
         'zh',
       ),
       isNull,
     );
     expect(
       etaStatusLabel(
-        ctbEta(minutesAway: 10, statusZh: '已到達', statusEn: 'Arrived'),
+        secondsAway(90, statusZh: '即將到達', statusEn: 'Arriving'),
         'zh',
       ),
       isNull,
     );
-    // Inside three minutes the board and the clock read the same way.
+    // Inside the minute the board and the clock read the same way.
     expect(
       etaStatusLabel(
-        ctbEta(minutesAway: 1, statusZh: '已到達', statusEn: 'Arrived'),
+        secondsAway(20, statusZh: '已到達', statusEn: 'Arrived'),
         'zh',
       ),
       '已到達',
     );
-    // Other states are not an arrival and stay.
     expect(
       etaStatusLabel(
-        ctbEta(minutesAway: 10, statusZh: '未開出', statusEn: 'Not yet departed'),
+        secondsAway(20, statusZh: '即將到達', statusEn: 'Arriving'),
+        'zh',
+      ),
+      '即將到達',
+    );
+    // Other states say nothing about where the bus is and stay.
+    expect(
+      etaStatusLabel(
+        secondsAway(600, statusZh: '未開出', statusEn: 'Not yet departed'),
         'zh',
       ),
       '未開出',
@@ -205,5 +238,28 @@ void main() {
       ),
       '已到達',
     );
+  });
+
+  test('counts from the clock when the board claims the bus is here', () {
+    BusEta citybusRow(int seconds, {double? distanceKm}) => BusEta(
+      company: BusCompany.ctb,
+      eta: DateTime.now().toUtc().add(Duration(seconds: seconds)),
+      remarkZh: '',
+      remarkEn: '',
+      destZh: '',
+      destEn: '',
+      etaSeq: 1,
+      distanceKm: distanceKm,
+      statusZh: '已到達',
+      statusEn: 'Arrived',
+      proprietaryMinutes: '即將到達',
+    );
+
+    // The popup says the bus is here while its own clock says four minutes: the
+    // clock wins, and the row counts down like any other.
+    expect(citybusWaitLabel(citybusRow(240), 4, '分鐘'), '4 分鐘');
+    // Under the minute those words are the answer, and the status is shown
+    // instead of a countdown.
+    expect(citybusWaitLabel(citybusRow(20, distanceKm: 0), 0, '分鐘'), isNull);
   });
 }

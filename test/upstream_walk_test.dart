@@ -232,6 +232,28 @@ void main() {
       expect(result!.target.stopIndex, 5);
     });
 
+    test('a stop whose board answered another bus proves nothing', () {
+      // The stop above the viewed one lists an earlier bus with 20 m left to it
+      // and, behind it, a departure fifteen minutes out reading zero: the board
+      // answered with the bus it last saw there, so neither row's number can
+      // place a bus. Nothing is proved reached.
+      final DateTime clock = DateTime.now().toUtc();
+      final UpstreamWalk? result = walk(
+        <int, List<BusEta>>{
+          0: rows(<DateTime?>[clock.add(const Duration(minutes: 3))]),
+          1: rows(<DateTime?>[clock.add(const Duration(minutes: 6))]),
+          2: <BusEta>[
+            row(clock.subtract(const Duration(minutes: 2)), distanceKm: 0.02),
+            row(clock.add(const Duration(minutes: 15)), distanceKm: 0),
+          ],
+          3: rows(<DateTime?>[clock.add(const Duration(minutes: 18))]),
+        },
+        expanded: 3,
+        now: clock,
+      );
+      expect(result!.target.reachedBound, -1);
+    });
+
     test('a stop the feed does not answer ends the walk below it', () {
       final UpstreamWalk? result = walk(<int, List<BusEta>>{
         0: rows(<DateTime?>[at(12, 1)]),

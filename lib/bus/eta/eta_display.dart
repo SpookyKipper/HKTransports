@@ -22,6 +22,14 @@ bool _statusArrived(BusEta eta) {
       text.contains('arrived');
 }
 
+/// Whether the row says its bus is arriving, which the Citybus popup words
+/// `即將到達`.
+bool _statusArriving(BusEta eta) {
+  final String text = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
+      .toLowerCase();
+  return text.contains('即將到達') || text.contains('arriving');
+}
+
 bool _statusLeaving(BusEta eta) {
   final String text = '${eta.statusZh ?? ''} ${eta.statusEn ?? ''}'
       .toLowerCase();
@@ -83,25 +91,38 @@ bool etaBusAtStop(BusEta eta) {
 /// stop is taken to describe another bus.
 const int staleDistanceMinutes = 10;
 
-/// The distance a row reports, or null when the board's number cannot be this
-/// departure's.
+/// Whether the distance a row reports cannot belong to the departure beside it.
 ///
 /// A stop's board answers where the bus it last saw at that stop is, so a
 /// departure still ten minutes out can come back with `0.0 公里` — the bus in
-/// front, already at the stop. Every reader of a distance takes it from here, so
-/// a number the list will not print is a number nothing else acts on: the
-/// upstream scan reads such a row by its clock alone, and the stop the distance
-/// seemed to prove reached is not reached. Without that, a bus ten minutes away
-/// waved at the stop it was measured at. [unarrivedDistanceKm] is the same tenth
-/// of a kilometre the walk treats as road still to drive, so a bus a few streets
-/// away keeps its number.
-double? etaReadableDistanceKm(BusEta eta) {
+/// front, already at the stop. [unarrivedDistanceKm] is the same tenth of a
+/// kilometre the walk treats as road still to drive, so a bus a few streets away
+/// keeps its number.
+bool etaDistanceIsStale(BusEta eta) {
   final double? distance = eta.distanceKm;
-  if (distance == null || distance >= unarrivedDistanceKm) return distance;
+  if (distance == null || distance >= unarrivedDistanceKm) return false;
   final int? minutes = etaMinutesAway(eta);
-  if (minutes != null && minutes >= staleDistanceMinutes) return null;
-  return distance;
+  return minutes != null && minutes >= staleDistanceMinutes;
 }
+
+/// The distance a row reports, or null when the board's number cannot be this
+/// departure's.
+///
+/// Every reader of a distance takes it from here, so a number the list will not
+/// print is a number nothing else acts on, and without that a bus ten minutes
+/// away waved at the stop it was measured at.
+double? etaReadableDistanceKm(BusEta eta) =>
+    etaDistanceIsStale(eta) ? null : eta.distanceKm;
+
+/// Whether the board at one stop reports a distance that cannot belong to the
+/// departure beside it.
+///
+/// One such row takes the whole stop with it: the board answered with the bus it
+/// last saw there, so the other rows printed beside that answer were read off
+/// the same position. The stop then has no distance at all, and a scan that would
+/// compare it with the stops above has nothing to compare with.
+bool stopDistancesAreStale(Iterable<BusEta> rows) =>
+    rows.any(etaDistanceIsStale);
 
 /// The distance a row shows, or null when the board's reading cannot be this
 /// departure's.
@@ -114,46 +135,66 @@ String? etaDistanceLabel(BusEta eta, String language) {
   return eta.distanceLabel(language);
 }
 
-/// The minutes this row still has to run, worked out from the row itself.
+/// The seconds this row still has to run, worked out from the row itself.
 ///
 /// The clock is the row's own when the feed sends one. Citybus' popup can answer
 /// only `9 分鐘` with no clock at all, and then the count is read from those words:
 /// a board saying nine minutes is nine minutes away, and the readings below need
-/// that number to be judged even though there is no time to subtract from.
-int? etaMinutesAway(BusEta eta) {
+/// that number to be judged even though there is no time to subtract from. Words
+/// for a bus at the stop — `即將到達`, `<1 分鐘` — count as no seconds at all.
+int? etaSecondsAway(BusEta eta) {
   final DateTime? time = eta.eta;
-  if (time != null) return time.difference(DateTime.now().toUtc()).inMinutes;
+  if (time != null) return time.difference(DateTime.now().toUtc()).inSeconds;
   final String? literal = proprietaryMinutesLabel(eta);
   if (literal == null) return null;
   final Match? digits = RegExp(r'\d+').firstMatch(literal);
-  if (digits != null) return int.tryParse(digits.group(0) ?? '');
+  if (digits != null) {
+    final int? minutes = int.tryParse(digits.group(0) ?? '');
+    return minutes == null ? null : minutes * 60;
+  }
   return _literalUnderOneMinute(literal) ? 0 : null;
 }
 
-/// How far ahead a departure has to be before a Citybus `已到達` beside it is
-/// taken to describe the bus in front rather than this one.
-const int staleArrivedStatusMinutes = 3;
+/// The minutes this row still has to run, worked out from the row itself.
+int? etaMinutesAway(BusEta eta) {
+  final int? seconds = etaSecondsAway(eta);
+  return seconds == null ? null : seconds ~/ 60;
+}
+
+/// How far ahead a departure has to be before a Citybus `已到達` or `即將到達`
+/// beside it is taken to describe the bus in front rather than this one.
+///
+/// The boards answer where the bus they last saw at the stop is, and a row
+/// sixty-one seconds out cannot already be there, so from that long on those
+/// words describe another bus. Under a minute they are the same moment the clock
+/// names, read two ways, and the row keeps them.
+const int staleArrivedStatusSeconds = 61;
+
+/// Whether the row's status says its bus is at the stop, arrived or arriving.
+bool _statusSaysHere(BusEta eta) => _statusArrived(eta) || _statusArriving(eta);
+
+/// Whether the row's own clock is far enough out that the board's words for a bus
+/// at the stop cannot be this departure's.
+bool _boardIsStale(BusEta eta) {
+  final int? seconds = etaSecondsAway(eta);
+  return seconds != null && seconds >= staleArrivedStatusSeconds;
+}
+
+/// Whether that claim is past the shelf life [staleArrivedStatusSeconds] gives it.
+bool _statusIsStale(BusEta eta) => _statusSaysHere(eta) && _boardIsStale(eta);
 
 /// The live status a row shows, or null when the feed's words cannot be this
 /// departure's.
 ///
-/// Citybus answers where the bus last seen at the stop is, so a departure three
-/// minutes or more out can still come back `已到達`. The row drops those words at
-/// that distance: the bus is not here yet, and a reader who sees both stops
-/// trusting the clock. A closer departure keeps them, because a board that says
-/// the bus is at the stop and a clock that says a minute is the same moment read
-/// two ways.
+/// A departure a minute or more out that still comes back `已到達` or `即將到達`
+/// drops those words: the bus is not here yet, and a reader who sees both trusts
+/// the clock. The row then counts down from its own clock, so nothing is lost but
+/// the claim.
 String? etaStatusLabel(BusEta eta, String language) {
   final String? status = eta.status(language);
   if (status == null) return null;
   if (eta.company != BusCompany.ctb) return status;
-  final int? minutes = etaMinutesAway(eta);
-  if (minutes != null &&
-      minutes >= staleArrivedStatusMinutes &&
-      _statusArrived(eta)) {
-    return null;
-  }
-  return status;
+  return _statusIsStale(eta) ? null : status;
 }
 
 /// The minute portion of an ETA row.
@@ -189,18 +230,41 @@ String? etaWaitLabel(
     return etaMinuteWaitLabel(eta.eta, minuteUnit);
   }
 
-  if (_statusArrived(eta)) return null;
+  return citybusWaitLabel(
+    eta,
+    minutes,
+    minuteUnit,
+    shortMinuteUnit: shortMinuteUnit,
+  );
+}
+
+/// The minute portion of a Citybus proprietary row.
+///
+/// The popup answers words of its own — `9 分鐘`, `即將到達`, and the `已到達`
+/// status shown in place of a countdown — beside a clock for the same bus. Its
+/// words are the answer while they can be this departure's; past a minute out
+/// they describe the bus in front (see [staleArrivedStatusSeconds]), so the clock
+/// counts down instead.
+String? citybusWaitLabel(
+  BusEta eta,
+  int? minutes,
+  String minuteUnit, {
+  bool shortMinuteUnit = false,
+}) {
+  final bool boardIsStale = _boardIsStale(eta);
   final String? literal = proprietaryMinutesLabel(eta);
-  final bool underOne =
-      (minutes != null && minutes < 1) ||
-      (literal != null && _literalUnderOneMinute(literal));
+  final bool literalSaysHere =
+      literal != null && _literalUnderOneMinute(literal);
+  if (_statusArrived(eta) && !boardIsStale) return null;
   if (_statusLeaving(eta)) {
     return '- $minuteUnit';
   }
+  final bool underOne =
+      (minutes != null && minutes < 1) || (!boardIsStale && literalSaysHere);
   if (underOne) {
     return etaUnderOneWaitLabel(eta.distanceKm != null, minuteUnit);
   }
-  if (literal != null) {
+  if (literal != null && !(boardIsStale && literalSaysHere)) {
     return shortMinuteUnit ? literal.replaceAll('分鐘', '分') : literal;
   }
   if (minutes == null) return null;

@@ -215,6 +215,12 @@ BusEta? followedRowAt(
   return best ?? first;
 }
 
+/// Whether a stop's board reports a distance that cannot be the departure beside
+/// it, which leaves the whole stop without a distance (see
+/// [stopDistancesAreStale]).
+bool _stopDistancesAreStale(Map<int, List<BusEta>> stopRows, int index) =>
+    stopDistancesAreStale(stopRows[index] ?? const <BusEta>[]);
+
 /// The distance the row of the followed bus at one stop reports, read the way
 /// the marker reads it.
 ///
@@ -225,17 +231,25 @@ double? _stopDistanceKm(
   Map<int, List<BusEta>> stopRows,
   int index,
   DateTime? anchor,
-) => etaDistanceKm(followedRowAt(stopRows, index, anchor));
+) => _stopDistancesAreStale(stopRows, index)
+    ? null
+    : etaDistanceKm(followedRowAt(stopRows, index, anchor));
 
 /// The column's rows at a stop, as the ladder reads them.
 ///
 /// A row from another trip's bus measured its distance on that trip's road, and
 /// a row with no distance cannot be a rung, so both are left out here.
 List<ColumnRow> _columnRows(Map<int, List<BusEta>> stopRows, int index) {
+  // A stop whose board answered with another bus has no distance for any of its
+  // rows, so the run ends there rather than climbing a column built from it.
+  final bool stale = _stopDistancesAreStale(stopRows, index);
   return <ColumnRow>[
     for (final BusEta row in stopRows[index] ?? const <BusEta>[])
       if (!row.otherServiceBus)
-        ColumnRow(time: row.usableEta, distanceKm: etaDistanceKm(row)),
+        ColumnRow(
+          time: row.usableEta,
+          distanceKm: stale ? null : etaDistanceKm(row),
+        ),
   ];
 }
 
@@ -292,6 +306,7 @@ double? _reachedDistanceKm(
   int index,
   DateTime now,
 ) {
+  if (_stopDistancesAreStale(stopRows, index)) return null;
   final BusEta? row = firstRowWithTime(stopRows[index]);
   if (row == null || row.otherServiceBus) return null;
   final DateTime? time = row.usableEta;

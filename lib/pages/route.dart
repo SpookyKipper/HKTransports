@@ -855,8 +855,9 @@ class _RoutePageState extends State<_RoutePage> {
   /// every other operator one stop at a time; what happens once the rows are in
   /// hand is the same for both.
   ///
-  /// Returns null when there is no upstream to walk: MTR, the origin, or a stop
-  /// with no rows to read.
+  /// Returns null when there is no upstream to walk: MTR, the origin, a stop
+  /// with no rows to read, or a stop whose own distances cannot be its
+  /// departures'.
   Future<UpstreamWalk?> _resolveUpstream(
     int index, {
     bool useCache = true,
@@ -869,6 +870,12 @@ class _RoutePageState extends State<_RoutePage> {
 
     final List<BusEta>? expandedRows = _etasWithoutPlaceholder(index);
     if (expandedRows == null || expandedRows.isEmpty) return null;
+
+    // A stop whose board reports a distance that cannot be the departure beside
+    // it has no column to read: the board answered with the bus it last saw
+    // there, so every row it printed was read off that same position. Nothing is
+    // asked of the stops above — the times at this stop are all there is.
+    if (stopDistancesAreStale(expandedRows)) return null;
 
     // The pin compares the distance left to the expanded stop with the road
     // between the two stops, so the walk needs the route's waypoints.
