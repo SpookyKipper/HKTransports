@@ -1947,6 +1947,11 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
     final TextStyle supportingStyle = m3eTheme.typeScale.bodySmall.copyWith(
       color: M3EColorUtils.withOpacity(foreground, 0.75),
     );
+    // The trip's own name keeps the colour the page prints it in further down,
+    // so the row and the line under the title read as one fact.
+    final TextStyle descriptionStyle = supportingStyle.copyWith(
+      color: Theme.of(context).colorScheme.primary,
+    );
     final String language = widget.settings.language;
     final RouteEntry route = widget.departures.routes.firstWhere(
       (RouteEntry candidate) => candidate.slug == item.value,
@@ -1974,7 +1979,7 @@ class _RouteDeparturePickerState extends State<_RouteDeparturePicker> {
                 ),
                 Text(route.orig.get(language), style: supportingStyle),
                 if (description.isNotEmpty)
-                  Text(description, style: supportingStyle),
+                  Text(description, style: descriptionStyle),
               ],
             ),
           ),
