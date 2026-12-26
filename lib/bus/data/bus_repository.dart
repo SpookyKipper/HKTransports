@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:hktransports/bus/data/bus_data_updater.dart';
 import 'package:hktransports/bus/data/network_policy.dart';
+import 'package:hktransports/bus/data/route_departures.dart';
 import 'package:hktransports/bus/data/route_search.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/favorite_group.dart';
@@ -233,6 +234,21 @@ class BusRepository extends ChangeNotifier {
   }
 
   RouteEntry? routeBySlug(String slug) => _database?.routeBySlug(slug);
+
+  /// The departures [route] is listed under: its own number and bound.
+  ///
+  /// The page shows one of them and offers the rest as a choice, which is how a
+  /// number served more than once in a direction is read as one line.
+  RouteDepartures routeDepartures(RouteEntry route) {
+    final String key = routeDepartureKey(route);
+    return RouteDepartures(
+      routes: plainDepartureFirst(
+        routesForNumber(
+          route.route,
+        ).where((RouteEntry candidate) => routeDepartureKey(candidate) == key),
+      ),
+    );
+  }
 
   /// Whether [route]'s line runs a special trip in the same direction, so the
   /// page can say which trip each arrival belongs to.

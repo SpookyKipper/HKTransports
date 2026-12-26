@@ -12,6 +12,7 @@ import 'package:hktransports/bus/data/bus_data_updater.dart';
 import 'package:hktransports/bus/data/route_path.dart';
 import 'package:hktransports/bus/data/route_waypoints.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
+import 'package:hktransports/bus/data/route_departures.dart';
 import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/eta/eta_service.dart';
@@ -1244,6 +1245,10 @@ class _RoutePageState extends State<_RoutePage> {
     }
 
     final RouteEntry? reverse = repository.findReverse(route);
+    // The number's other departures in this direction: Citybus publishes a
+    // special trip as an entry of its own, same number and same bound, so the
+    // page offers them as a choice rather than as a separate route.
+    final RouteDepartures departures = repository.routeDepartures(route);
     final ({BusEta eta, int stopIndex, bool atStop})? nextBus = _nextBusForMap(
       settings,
     );
@@ -1253,7 +1258,13 @@ class _RoutePageState extends State<_RoutePage> {
         title: routeDisplayName(route, settings.language, fullEnglish: true),
         titleTrailing: _RouteTitleMeta(
           company: route.companiesLabel(settings.language),
-          special: route.isSpecial
+          special: departures.hasVariants
+              ? _RouteDeparturePicker(
+                  departures: departures,
+                  current: route,
+                  settings: settings,
+                )
+              : route.isSpecial
               ? _RouteSpecialTag(label: settings.text('特別班', 'Special'))
               : route.companies.contains(BusCompany.nlb)
               ? NlbRouteSpecialTag(
@@ -1750,6 +1761,105 @@ class _RouteTitleMeta extends StatelessWidget {
         if (company.isNotEmpty && special != null) const SizedBox(width: 8),
         ?special,
       ],
+    );
+  }
+}
+
+/// The number's departures in this direction, offered where the special tag
+/// used to sit.
+///
+/// The same number can be served from more than one origin, and Citybus gives
+/// each departure a description of its own. The page shows one of them, so this
+/// is where the reader swaps to another: the label carries the current one, and
+/// opening it lists every departure with its own origin and description.
+class _RouteDeparturePicker extends StatelessWidget {
+  const _RouteDeparturePicker({
+    required this.departures,
+    required this.current,
+    required this.settings,
+  });
+
+  final RouteDepartures departures;
+  final RouteEntry current;
+  final AppSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final String label = current.isSpecial
+        ? settings.text('特別班', 'Special')
+        : settings.text(
+            '${departures.routes.length} 個班次',
+            '${departures.routes.length} departures',
+          );
+    return PopupMenuButton<String>(
+      tooltip: settings.text('其他班次', 'Other departures'),
+      position: PopupMenuPosition.under,
+      onSelected: (String slug) {
+        if (slug == current.slug) return;
+        fadeCurrentRouteOut(context);
+        context.pushReplacement('/route/$slug?fade=1');
+      },
+      itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+        for (final RouteEntry route in departures.routes)
+          PopupMenuItem<String>(
+            value: route.slug,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${settings.text('往', 'to')} ${route.dest.get(settings.language)}',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: route.key == current.key
+                        ? FontWeight.w600
+                        : null,
+                    color: route.key == current.key ? scheme.primary : null,
+                  ),
+                ),
+                Text(
+                  route.orig.get(settings.language),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onPrimaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.arrow_drop_down,
+                size: 16,
+                color: scheme.onPrimaryContainer,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

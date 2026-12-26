@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
+import 'package:hktransports/bus/data/route_departures.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_category.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
@@ -27,6 +28,9 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   String _query = '';
   RouteCategory _category = RouteCategory.all;
+
+  /// The numbers the list has opened, each with the direction it was opened in.
+  final Set<String> _openDepartures = <String>{};
 
   void _appendNumber(String value) {
     setState(() => _query += value);
@@ -69,6 +73,10 @@ class _SearchPageState extends State<SearchPage> {
     final List<RouteEntry> results = allResults
         .where((RouteEntry route) => routeMatchesCategory(route, _category))
         .toList();
+    // One row per number and bound, with the departures listed under it: a
+    // special trip is published as an entry of its own, and the reader wants the
+    // number, not every departure of it.
+    final List<RouteDepartures> groups = groupRouteDepartures(results);
     final double leftColumnWidth = results.fold<double>(
       routeCompactColumnWidth,
       (double width, RouteEntry route) =>
@@ -135,12 +143,17 @@ class _SearchPageState extends State<SearchPage> {
                           padding: EdgeInsets.only(
                             bottom: keypadVisible ? 368 : 120,
                           ),
-                          itemCount: results.length,
+                          itemCount: groups.length,
                           separatorBuilder: (context, index) =>
                               const Divider(height: 1),
                           itemBuilder: (context, index) {
-                            final RouteEntry route = results[index];
-                            return InkWell(
+                            final RouteDepartures group = groups[index];
+                            final RouteEntry route = group.primary;
+                            final String groupKey = routeDepartureKey(route);
+                            final bool open = _openDepartures.contains(
+                              groupKey,
+                            );
+                            final Widget line = InkWell(
                               onTap: () {
                                 repository.addRecent(route);
                                 context.push('/route/${route.slug}');
@@ -307,9 +320,57 @@ class _SearchPageState extends State<SearchPage> {
                                         ],
                                       ),
                                     ),
+                                    if (group.hasVariants)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          left: 4,
+                                          right: 4,
+                                        ),
+                                        child: M3EIconButton(
+                                          tooltip: settings.text(
+                                            '所有班次',
+                                            'All departures',
+                                          ),
+                                          variant:
+                                              M3EIconButtonVariant.standard,
+                                          onPressed: () => setState(() {
+                                            if (!_openDepartures.remove(
+                                              groupKey,
+                                            )) {
+                                              _openDepartures.add(groupKey);
+                                            }
+                                          }),
+                                          icon: Icon(
+                                            open
+                                                ? Icons.expand_less
+                                                : Icons.expand_more,
+                                          ),
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),
+                            );
+                            if (!group.hasVariants) return line;
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                line,
+                                if (open)
+                                  for (final RouteEntry departure
+                                      in group.routes)
+                                    _RouteDepartureLine(
+                                      route: departure,
+                                      settings: settings,
+                                      selected: departure.key == route.key,
+                                      onTap: () {
+                                        repository.addRecent(departure);
+                                        context.push(
+                                          '/route/${departure.slug}',
+                                        );
+                                      },
+                                    ),
+                              ],
                             );
                           },
                         ),
@@ -391,6 +452,101 @@ class _SearchPageState extends State<SearchPage> {
                 icon: const Icon(Icons.close),
               ),
             const SizedBox(width: 8),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One departure of the number the list has open, read under its own row.
+///
+/// The same number in the same direction can be served from more than one
+/// origin, and Citybus gives each of those a description of its own, so the line
+/// says where the departure starts and what makes it special.
+class _RouteDepartureLine extends StatelessWidget {
+  const _RouteDepartureLine({
+    required this.route,
+    required this.settings,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final RouteEntry route;
+  final AppSettings settings;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(32, 8, 16, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    '${settings.text('往', 'to')} ${route.dest.get(settings.language)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: selected ? scheme.primary : null,
+                      fontWeight: selected ? FontWeight.w600 : null,
+                    ),
+                  ),
+                ),
+                if (route.isSpecial) ...[
+                  const SizedBox(width: 6),
+                  RouteSpecialTag(label: settings.text('特別班', 'Special')),
+                ],
+              ],
+            ),
+            RouteNameSubtitle(
+              key: ValueKey<String>(
+                '${route.key}|${settings.language}|'
+                '${routeNameEnabled(route, settings)}',
+              ),
+              route: route,
+              text: route.orig.get(settings.language),
+              language: settings.language,
+              enabled: routeNameEnabled(route, settings),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            RouteServiceDescription(
+              route: route,
+              language: settings.language,
+              kmbEnabled: settings.isProprietaryEnabled(
+                ProprietaryEndpoint.kmbRouteDatabase,
+              ),
+              citybusEnabled: settings.isProprietaryEnabled(
+                ProprietaryEndpoint.citybusDatabase,
+              ),
+              fallback: '',
+              builder: (BuildContext context, String label) {
+                if (label.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),
