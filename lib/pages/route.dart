@@ -2027,9 +2027,9 @@ class _EtaLine extends StatelessWidget {
         children: <Widget>[
           row,
           Padding(
-            // The note belongs to the row above it, so it sits close under it
-            // and keeps a gap of its own from the row that follows.
-            padding: const EdgeInsets.only(top: 2, bottom: 4),
+            // The note belongs to the row above it, so it takes no room from
+            // above and keeps a gap of its own from the row that follows.
+            padding: const EdgeInsets.only(bottom: 4),
             child: Text(
               citybusNote,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
