@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:hktransports/bus/data/bus_data_updater.dart';
 import 'package:hktransports/dataStore/objectbox.dart';
 import 'package:http/http.dart' as http;
 
@@ -26,7 +25,8 @@ class TdRouteOperators {
 
   /// The stripped file: the numbers KMB answers for and the numbers LWB answers
   /// for, `{"kmb": [...], "lwb": [...]}`.
-  static const String url = '$busDataBaseUrl/tdOperators.min.json';
+  static const String url =
+      'https://static.data.gov.hk/td/routes-fares-geojson/JSON_BUS.json';
   static const Duration timeout = Duration(seconds: 20);
 
   /// The Department republishes weekly, so a copy this old is read again.
@@ -53,6 +53,23 @@ class TdRouteOperators {
     return null;
   }
 
+  /// The size of the copy this device holds, for the update page.
+  static int get storedBytes => (sp.getString(_dataKey) ?? '').length;
+
+  /// When this device last read the Department's file, or null when it never has.
+  static DateTime? get storedUpdatedAt {
+    final int? seconds = sp.getInt(_fetchedKey);
+    if (seconds == null || seconds <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  }
+
+  /// Reads the Department's file now, whatever the device already holds.
+  static Future<bool> refresh({http.Client? client}) async {
+    _loading = null;
+    await _load(client, force: true);
+    return isLoaded;
+  }
+
   /// Reads what the device holds and asks for a newer copy when that is a week
   /// old or missing. Safe to call more than once; a failure keeps what it had.
   static Future<void> load({http.Client? client}) {
@@ -63,7 +80,7 @@ class TdRouteOperators {
     return future;
   }
 
-  static Future<void> _load(http.Client? client) async {
+  static Future<void> _load(http.Client? client, {bool force = false}) async {
     final String? stored = sp.getString(_dataKey);
     if (stored != null) _apply(stored);
     final int? fetchedAt = sp.getInt(_fetchedKey);
@@ -71,21 +88,18 @@ class TdRouteOperators {
         fetchedAt != null &&
         DateTime.now().millisecondsSinceEpoch - fetchedAt * 1000 <
             lifetime.inMilliseconds;
-    if (fresh && isLoaded) return;
+    if (!force && fresh && isLoaded) return;
     final http.Client httpClient = client ?? http.Client();
     try {
-      final http.Response response = await httpClient
-          .get(Uri.parse(url))
-          .timeout(timeout);
-      if (response.statusCode != 200) return;
-      final String raw = utf8.decode(response.bodyBytes, allowMalformed: true);
-      final ({Set<String> kmb, Set<String> lwb}) answer = tdOperatorsFromJson(
-        raw,
+      final TrimmedOperators? trimmed = await trimOperators(
+        httpClient,
+        Uri.parse(url),
+        timeout: timeout,
       );
-      if (answer.kmb.isEmpty && answer.lwb.isEmpty) return;
-      _kmb = answer.kmb;
-      _lwb = answer.lwb;
-      sp.setString(_dataKey, raw);
+      if (trimmed == null) return;
+      _kmb = trimmed.kmb;
+      _lwb = trimmed.lwb;
+      sp.setString(_dataKey, trimmed.json);
       sp.setInt(_fetchedKey, DateTime.now().millisecondsSinceEpoch ~/ 1000);
     } catch (error) {
       // The numbers' shape still answers without the file: a fetch that failed
@@ -113,6 +127,73 @@ class TdRouteOperators {
     _lwb = lwb;
     _loading = null;
   }
+}
+
+/// The numbers KMB and LWB answer for, as read from the Department's file.
+class TrimmedOperators {
+  const TrimmedOperators({
+    required this.kmb,
+    required this.lwb,
+    required this.json,
+  });
+
+  final Set<String> kmb;
+  final Set<String> lwb;
+
+  /// The stripped answer in the shape [tdOperatorsFromJson] reads.
+  final String json;
+}
+
+/// Reads the Department's file as it streams and keeps only the two numbers
+/// lists.
+///
+/// The file is 77 MB of stop points, and parsing it whole would hold every
+/// feature's properties in memory at once. Only the company and the number of
+/// each feature are needed and they sit beside each other, so the document is
+/// scanned in chunks and everything before the last pair seen is dropped.
+Future<TrimmedOperators?> trimOperators(
+  http.Client client,
+  Uri uri, {
+  Duration timeout = const Duration(minutes: 2),
+}) async {
+  final Set<String> kmb = <String>{};
+  final Set<String> lwb = <String>{};
+  final RegExp company = RegExp(r'"companyCode"\s*:\s*"([^"]*)"');
+  final RegExp number = RegExp(r'"routeNameC"\s*:\s*"([^"]*)"');
+  final http.StreamedResponse response = await client
+      .send(http.Request('GET', uri))
+      .timeout(timeout);
+  if (response.statusCode != 200) return null;
+  String carry = '';
+  await for (final List<int> chunk in response.stream.timeout(timeout)) {
+    carry += utf8.decode(chunk, allowMalformed: true);
+    final List<RegExpMatch> companies = company.allMatches(carry).toList();
+    for (final RegExpMatch match in companies) {
+      final RegExpMatch? name = number.firstMatch(carry.substring(match.end));
+      if (name == null) continue;
+      final String code = match.group(1)!.toUpperCase();
+      final String route = name.group(1)!.trim().toUpperCase();
+      if (route.isEmpty) continue;
+      if (code.contains('LWB')) {
+        lwb.add(route);
+      } else if (code.contains('KMB')) {
+        kmb.add(route);
+      }
+    }
+    // Keep the last company seen: its number may still be on its way, and
+    // everything before it has been read.
+    if (companies.isNotEmpty) {
+      carry = carry.substring(companies.last.start);
+    } else if (carry.length > 1 << 16) {
+      carry = carry.substring(carry.length - (1 << 16));
+    }
+  }
+  if (kmb.isEmpty && lwb.isEmpty) return null;
+  final String json = jsonEncode(<String, List<String>>{
+    'kmb': kmb.toList()..sort(),
+    'lwb': lwb.toList()..sort(),
+  });
+  return TrimmedOperators(kmb: kmb, lwb: lwb, json: json);
 }
 
 /// Reads the stripped file: the numbers KMB answers for and the numbers LWB
