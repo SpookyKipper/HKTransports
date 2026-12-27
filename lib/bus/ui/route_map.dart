@@ -165,6 +165,67 @@ class RouteMapState extends State<RouteMap>
   static const String _libertyStyleUrl =
       'https://tiles.openfreemap.org/styles/liberty';
 
+  /// [style] with Liberty's extruded buildings dropped, which is the 2D map.
+  ///
+  /// Liberty draws its buildings twice: a flat footprint layer at street zooms
+  /// and a `building-3d` fill-extrusion from zoom 14 that stands each one up.
+  /// The extrusion is the only part carrying height, so leaving it out is what
+  /// makes the 2D entry flat instead of 3D seen from a different camera. A
+  /// style that cannot be read is returned as it arrived rather than losing the
+  /// whole map over the difference.
+  static String _withoutExtrudedBuildings(String style) {
+    final dynamic document = jsonDecode(style);
+    if (document is! Map) return style;
+    final dynamic layers = document['layers'];
+    if (layers is! List) return style;
+    layers.removeWhere(
+      (dynamic layer) => layer is Map && layer['type'] == 'fill-extrusion',
+    );
+    return jsonEncode(document);
+  }
+
+  /// Esri's World Imagery, which is the satellite map.
+  ///
+  /// Imagery arrives as photographs rather than a vector style, so the style is
+  /// written here: one raster source, a background for the frames still loading
+  /// and nothing else. The page's own route, stations and bus are drawn over it
+  /// as they are over every other basemap. The credit is the service's own
+  /// copyright text, verbatim and in English: the operator publishes that
+  /// wording, and the Lands Department's Chinese credit exists because they
+  /// asked for one.
+  static String _esriSatelliteStyle() {
+    return jsonEncode(<String, dynamic>{
+      'version': 8,
+      'name': 'ESRI Satellite',
+      'sources': <String, dynamic>{
+        'esri-imagery': <String, dynamic>{
+          'type': 'raster',
+          'tiles': <String>[
+            'https://server.arcgisonline.com/ArcGIS/rest/services/'
+                'World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          ],
+          'tileSize': 256,
+          'maxzoom': 19,
+          'attribution':
+              'Source: Esri, Vantor, Earthstar Geographics, and the GIS User '
+              'Community',
+        },
+      },
+      'layers': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'background',
+          'type': 'background',
+          'paint': <String, dynamic>{'background-color': _mapBackgroundColor},
+        },
+        <String, dynamic>{
+          'id': 'esri-imagery',
+          'type': 'raster',
+          'source': 'esri-imagery',
+        },
+      ],
+    });
+  }
+
   static final Map<String, String> _styleCache = {};
   static const String _routeSourceId = 'route-path';
   static const String _routeLayerId = 'route-path-line';
@@ -2022,14 +2083,24 @@ class RouteMapState extends State<RouteMap>
     final String? cached = _styleCache[cacheKey];
     if (cached != null) return cached;
 
-    if (choice == MapStyleChoice.liberty) {
+    if (choice == MapStyleChoice.esriSatellite) {
+      final String style = _esriSatelliteStyle();
+      _styleCache[cacheKey] = style;
+      return style;
+    }
+
+    if (choice == MapStyleChoice.liberty2D ||
+        choice == MapStyleChoice.liberty3D) {
       final http.Response response = await http
           .get(Uri.parse(_libertyStyleUrl))
           .timeout(const Duration(seconds: 30));
       if (response.statusCode != 200) {
         throw Exception('Unable to load map style');
       }
-      final String style = utf8.decode(response.bodyBytes);
+      final String served = utf8.decode(response.bodyBytes);
+      final String style = choice == MapStyleChoice.liberty2D
+          ? _withoutExtrudedBuildings(served)
+          : served;
       _styleCache[cacheKey] = style;
       return style;
     }

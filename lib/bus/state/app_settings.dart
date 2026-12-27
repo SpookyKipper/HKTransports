@@ -8,11 +8,12 @@ enum AutoUpdateNetwork { wifiOnly, wifiOrMobile }
 /// Which online style the route map draws under the route line.
 ///
 /// [landsDepartment] is the Hong Kong map the app has always used: the Lands
-/// Department's vector tiles with their own labels. [liberty] is the Liberty
-/// style from OpenStreetMap data, served by OpenFreeMap, which covers the whole
-/// world at every zoom and names places in OpenStreetMap's own languages rather
-/// than following the app's language setting.
-enum MapStyleChoice { landsDepartment, liberty }
+/// Department's vector tiles with their own labels. [liberty2D] and [liberty3D]
+/// are the Liberty style from OpenStreetMap data, served by OpenFreeMap, which
+/// covers the whole world at every zoom and names places in OpenStreetMap's own
+/// languages rather than following the app's language setting. [esriSatellite]
+/// is Esri's World Imagery, whose photographs show no names at all.
+enum MapStyleChoice { landsDepartment, liberty2D, liberty3D, esriSatellite }
 
 /// How the camera crosses the map when it teleports to another stop.
 ///
@@ -425,10 +426,14 @@ class AppSettings extends ChangeNotifier {
     _dimMapInDarkMode = sp.getBool('dimMapInDarkMode') ?? true;
     final String storedMapStyle =
         sp.getString('mapStyle') ?? MapStyleChoice.landsDepartment.name;
-    _mapStyle = MapStyleChoice.values.firstWhere(
-      (MapStyleChoice value) => value.name == storedMapStyle,
-      orElse: () => MapStyleChoice.landsDepartment,
-    );
+    // `liberty` was the one Liberty entry before it was offered as 2D and 3D;
+    // a reader who had it keeps the 3D one, which is where the label was.
+    _mapStyle = storedMapStyle == 'liberty'
+        ? MapStyleChoice.liberty3D
+        : MapStyleChoice.values.firstWhere(
+            (MapStyleChoice value) => value.name == storedMapStyle,
+            orElse: () => MapStyleChoice.landsDepartment,
+          );
     final String storedTeleport =
         sp.getString('mapTeleportSpeed') ?? MapTeleportSpeed.balanced.name;
     // `fast` left the pace to the engine, which made a jump across the

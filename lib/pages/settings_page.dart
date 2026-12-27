@@ -72,8 +72,16 @@ class SettingsPage extends StatelessWidget {
                 value: MapStyleChoice.landsDepartment,
               ),
               M3EDropdownItem(
-                label: 'OpenStreetMap Liberty (3D)',
-                value: MapStyleChoice.liberty,
+                label: 'Liberty (2D)',
+                value: MapStyleChoice.liberty2D,
+              ),
+              M3EDropdownItem(
+                label: 'Liberty (3D)',
+                value: MapStyleChoice.liberty3D,
+              ),
+              M3EDropdownItem(
+                label: 'ESRI Satellite',
+                value: MapStyleChoice.esriSatellite,
               ),
             ],
             onChanged: settings.setMapStyle,
