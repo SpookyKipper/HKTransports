@@ -135,13 +135,32 @@ class _SearchPageState extends State<SearchPage> {
       }
     }
     if (citybus) {
-      final List<RouteDepartures> unique = <RouteDepartures>[];
+      // Citybus' own rows are the Citybus rows: the bundled entries for a number
+      // are not drawn beside them. They are also the only ones that know a
+      // special trip is a trip of the line rather than a line of its own — 20A's
+      // 經旺角 departure is named after a different destination in the bundled
+      // list, so grouping that list first left it as a row of its own — and the
+      // rows Citybus answers with are grouped here, after the swap.
+      final List<RouteEntry> own = <RouteEntry>[];
       for (final RouteDepartures group in resolved) {
-        final List<RouteEntry> routes = await CitybusRoutelistService.instance
-            .uniqueDepartures(group.routes, language);
-        unique.add(RouteDepartures(routes: routes));
+        final ({List<RouteEntry> routes, String? destination}) answer =
+            await CitybusRoutelistService.instance.departuresFor(
+              group.routes.first,
+              language,
+              group.routes,
+            );
+        final List<RouteEntry> routes = answer.routes.isEmpty
+            ? group.routes
+            : answer.routes;
+        own.addAll(
+          await CitybusRoutelistService.instance.uniqueDepartures(
+            routes,
+            language,
+          ),
+        );
       }
-      resolved = unique;
+      own.sort(compareRoutes);
+      resolved = groupRouteDepartures(own);
     }
     if (!mounted || key != _proprietaryGroupsKey) return;
     setState(() => _proprietaryGroups = resolved);
