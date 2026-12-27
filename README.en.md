@@ -29,6 +29,7 @@
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | ETA: Arrival Time | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 
 | ETA: Scheduled Status | ✅ | ✅* | ✅ | ✅ | ✅ | ❌️ | ✅ |
+| ETA: Regular/Normal Departure Note | ✅* | ✅* | ✅ | ❌️ | ❌️ | ❌️ | ❌️ | 
 | ETA: Bus slow | ✅ | ✅* | ✅ | ✅ | ✅ | ❌️ | 🟡 |
 | ETA: Bus-to-stop distance | ✅* | ✅* | ❌️ | ❌️ | ❌️ | ❌️ | ❌️ | 
 | RT: Route fare | ✅ | ✅ | ✅ | 🟡️ | 🟡 | ❌️ | ✅ |
@@ -55,7 +56,7 @@
 GMB: Main pages do not provide section fare info (See below for how to check)<br>
 MTR Bus: Some routes have timetable and fare info<br>
 NLB: Some routes have timetable info in Open API, use proprietary for full coverage.<br>
-\^ Two-way section fare:<br>
+\^ Two-way short-haul section fare:<br>
 &nbsp;&nbsp;\- KMB/LWB: Route Properties -> Notices -> Octopus and E-Payment Section Fare<br>
 &nbsp;&nbsp;\- Citybus: Route Properties -> Remarks "Short-haul Section Fare"<br>
 &nbsp;&nbsp;\- GMB: Route Properties -> Timetable -> GMB "Faretable"<br>
