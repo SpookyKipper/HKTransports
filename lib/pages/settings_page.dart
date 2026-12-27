@@ -80,7 +80,7 @@ class SettingsPage extends StatelessWidget {
                 value: MapStyleChoice.liberty3D,
               ),
               M3EDropdownItem(
-                label: 'ESRI Satellite',
+                label: settings.text('ESRI Satellite (衞星圖像)', 'ESRI Satellite'),
                 value: MapStyleChoice.esriSatellite,
               ),
             ],
