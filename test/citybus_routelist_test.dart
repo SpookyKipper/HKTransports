@@ -503,6 +503,34 @@ void main() {
     expect(inbound.destination, 'stop 1');
   });
 
+  test('a direction is named by the rows that agree on it', () {
+    // 14 towards 赤柱: the direction reads 赤柱炮台 (閘口)／馬坑, and 10409/O — the
+    // round trip, listed in both bounds — carries 嘉亨灣, which is where that run
+    // comes back to. Reading the name off the row the page opened named the
+    // 赤柱-bound page 往 嘉亨灣.
+    CitybusDepartureData row(String? name) => CitybusDepartureData(
+      routeIndex: 10405,
+      bound: 'O',
+      stops: const <CitybusStopData>[],
+      destinationName: name,
+    );
+    expect(
+      citybusDirectionName(<CitybusDepartureData>[
+        row('赤柱炮台 (閘口)／馬坑'),
+        row('嘉亨灣'),
+        row('赤柱炮台 (閘口)／馬坑'),
+      ]),
+      '赤柱炮台 (閘口)／馬坑',
+    );
+    // A direction whose rows all agree keeps that name, and one whose rows give
+    // none answers nothing.
+    expect(
+      citybusDirectionName(<CitybusDepartureData>[row('嘉亨灣'), row('嘉亨灣')]),
+      '嘉亨灣',
+    );
+    expect(citybusDirectionName(<CitybusDepartureData>[row(null)]), isNull);
+  });
+
   test('a row Citybus does not show is not one of its departures', () {
     // 14 towards 嘉亨灣 is six rows, and Citybus flags the sixth — 11962,
     // 特別班次，只往筲箕灣(南安里) — `WEB_SHOW` `N`: its own app lists five.

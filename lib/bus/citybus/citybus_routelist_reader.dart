@@ -93,6 +93,33 @@ class CitybusDepartureData {
       _nonNormalDescription(routingRemark);
 }
 
+/// Citybus' own name for a direction, as the rows of that direction agree on it.
+///
+/// A direction is named once rather than per departure — 14 towards 赤柱 reads
+/// 赤柱炮台 (閘口)／馬坑 whether the trip ends at 赤柱廣場, 赤柱炮台 or 赤柱監獄 —
+/// but one row can carry the other direction's name: 10409 is the round trip,
+/// listed in both bounds, so 10409/O reads 嘉亨灣, which is where that run comes
+/// back to. Reading the name off whichever row answered named the 赤柱-bound page
+/// 往 嘉亨灣; the name the rest of the direction's rows give is the one it goes to,
+/// and where the rows split evenly the first of them wins.
+String? citybusDirectionName(Iterable<CitybusDepartureData> rows) {
+  final Map<String, int> counts = <String, int>{};
+  for (final CitybusDepartureData row in rows) {
+    final String name = row.destinationName?.trim() ?? '';
+    if (name.isEmpty) continue;
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
+  String? best;
+  int bestCount = 0;
+  for (final MapEntry<String, int> entry in counts.entries) {
+    if (entry.value > bestCount) {
+      best = entry.key;
+      bestCount = entry.value;
+    }
+  }
+  return best;
+}
+
 class CitybusRouteData {
   const CitybusRouteData({
     required this.routeIndex,

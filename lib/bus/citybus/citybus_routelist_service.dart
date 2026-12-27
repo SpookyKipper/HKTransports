@@ -117,7 +117,6 @@ class CitybusRoutelistService {
     if (reader == null) return none;
     final CitybusRouteData? anchor = reader.routeData(route, language);
     if (anchor == null) return none;
-    final String? name = anchor.destinationName;
     final String? bound = anchor.bound;
     final List<CitybusDepartureData> rows = <CitybusDepartureData>[
       for (final CitybusDepartureData departure in reader.departuresFor(
@@ -135,6 +134,9 @@ class CitybusRoutelistService {
           departure,
     ];
     if (rows.isEmpty) return none;
+    // The direction's own name, as its rows agree on it: the row the page opened
+    // can carry the way back's name — 14's 10409/O reads 嘉亨灣 on the 赤柱 run.
+    final String? name = citybusDirectionName(rows) ?? anchor.destinationName;
 
     // Which bundled entry answers which Citybus row, so the entries keep the
     // slug the app already knows the row by. One entry per row, and the plain
