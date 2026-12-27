@@ -159,6 +159,11 @@ class _SearchPageState extends State<SearchPage> {
         // bundled departure until it is taken out.
         final List<RouteEntry> unique = await CitybusRoutelistService.instance
             .uniqueDepartures(own, language);
+        // The row opens by its slug, so the departures Citybus publishes alone —
+        // 14's 10889, which the bundled list does not carry — have to answer to
+        // one; see [BusDatabase.registerRoute]. A departure that leads a row
+        // without being registered is a row the page cannot open.
+        repository.registerRoutes(unique);
         resolved =
             <RouteDepartures>[...groupCitybusDepartures(unique), ...unanswered]
               ..sort(

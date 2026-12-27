@@ -154,12 +154,19 @@ class CitybusRoutelistService {
     }
     final String locale = language == 'en' ? 'en' : 'zh';
     final List<RouteEntry> entries = <RouteEntry>[];
+    final Set<String> taken = <String>{};
     for (final CitybusDepartureData departure in rows) {
       final RouteEntry entry = _entryFor(
         route,
         departure,
         byRow['${departure.routeIndex}|${departure.bound ?? ''}'],
       );
+      // Two rows can be one entry, and the picker opens a departure by its key:
+      // 14's 10405/O and 10409/O drive the same thirty stops and carry the same
+      // wording, so the row already found answers for the second too and both
+      // came back under the one key — the picker then offered that departure
+      // twice, in one chip drawn as two lines.
+      if (!taken.add(entry.key)) continue;
       entries.add(entry);
       // An entry built from a row answers that row's wording: the picker names
       // every departure of the number, and the rows of one direction can share
