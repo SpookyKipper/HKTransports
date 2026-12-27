@@ -10,26 +10,37 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-/// The road [departure] drives, named by the bundled entries of its own direction.
+/// What the bundled list says about the trip [departure] runs, where no entry
+/// answers it stop for stop: the road it drives, and which trip of the number it is.
 ///
-/// A row the bundled list matches stop for stop answers for itself, and its entry
-/// carries the alignment. One it does not still drives that direction's road, and
-/// without an alignment the page draws the straight lines between its stops: 20A
-/// towards 啟德郵輪碼頭 is 38 stops to Citybus and 37 to the list, which answered
-/// no row at all and left both departures drawn as lines across the harbour. The
-/// entry sharing the most of the trip's stops names the road — the one per trip,
-/// `1000405` for the plain run and `1000406` for the 沐安街 one.
-String? citybusAlignmentFor(
+/// A row the list matches answers for itself and keeps its own entry. One it does
+/// not still runs that direction's trip, and leaving both blank cost the page two
+/// things: 20A towards 啟德郵輪碼頭 is 38 stops to Citybus and 37 to the list, so
+/// its departures were drawn as the straight lines between their stops, and the
+/// 沐安街 one — a 特別班次 to Citybus and `2` to the list — was read as the plain
+/// trip and lost its 特別班 tag.
+///
+/// The entry sharing the most of the trip's stops names the road: `1000405` for the
+/// plain run and `1000406` for the one through 沐安街. Which trip it is only where
+/// one entry stands clear — 20A's inbound plain row sits on the plain entry and the
+/// 沐安街 one alike, and naming it after either would tag the normal trip or drop
+/// the tag from the one that is special.
+({String? alignment, String? serviceType}) citybusRoadFor(
   CitybusDepartureData departure,
   Iterable<RouteEntry> bundled,
 ) {
+  const ({String? alignment, String? serviceType}) none = (
+    alignment: null,
+    serviceType: null,
+  );
   final String bound = departure.bound ?? '';
   final Set<String> stops = <String>{
     for (final CitybusStopData stop in departure.stops) stop.stopId,
   };
-  if (stops.isEmpty) return null;
-  String? best;
+  if (stops.isEmpty) return none;
+  RouteEntry? best;
   int bestShared = 0;
+  int bestCount = 0;
   for (final RouteEntry entry in bundled) {
     final String? gtfsId = entry.gtfsId?.trim();
     if (gtfsId == null || gtfsId.isEmpty) continue;
@@ -38,19 +49,32 @@ String? citybusAlignmentFor(
     final List<String> road = entry.stops[BusCompany.ctb] ?? const <String>[];
     final int shared = road.where(stops.contains).length;
     if (shared > bestShared) {
-      best = gtfsId;
+      best = entry;
       bestShared = shared;
+      bestCount = 1;
+    } else if (shared == bestShared && shared > 0) {
+      bestCount++;
     }
   }
   // Less than half the trip in common is another trip's road.
-  if (bestShared * 2 < stops.length) return null;
-  return best;
+  if (best == null || bestShared * 2 < stops.length) return none;
+  return (
+    alignment: best.gtfsId?.trim(),
+    serviceType: bestCount == 1 ? best.serviceType : null,
+  );
 }
 
 class CitybusRoutelistService {
   CitybusRoutelistService._();
 
   static final CitybusRoutelistService instance = CitybusRoutelistService._();
+
+  /// The entries the bundled list carries for a number, set by [BusRepository].
+  ///
+  /// A page hands in only the printing it shows — 20A's 沐安街 trip is a printing
+  /// of its own, so the plain direction's page never saw the entry that says `2` —
+  /// and the trip a row is comes from the list's own entries. See [citybusRoadFor].
+  Iterable<RouteEntry> Function(String number)? entriesProvider;
 
   static const Duration _timeout = Duration(seconds: 60);
   static const String _host = 'mobile.citybus.com.hk';
@@ -193,6 +217,12 @@ class CitybusRoutelistService {
     }
     final String locale = language == 'en' ? 'en' : 'zh';
     final List<RouteEntry> entries = <RouteEntry>[];
+    // Every printing of the number, not only the ones this page shows together: a
+    // row is named by the entry of the list that matches it.
+    final List<RouteEntry> listed = <RouteEntry>[
+      ...bundled,
+      ...?entriesProvider?.call(route.route),
+    ];
     final Set<String> taken = <String>{};
     for (final CitybusDepartureData departure in rows) {
       final RouteEntry? source =
@@ -201,10 +231,9 @@ class CitybusRoutelistService {
         route,
         departure,
         source,
-        // A row no entry answers still drives the road its direction names, and
-        // the map needs it: without a `gtfsId` the page draws the straight lines
-        // between its stops.
-        source == null ? citybusAlignmentFor(departure, bundled) : null,
+        // A row no entry answers still runs its direction's trip, and the page
+        // needs the road it drives and the trip it is.
+        source == null ? citybusRoadFor(departure, listed) : null,
       );
       // Two rows can be one entry, and the picker opens a departure by its key:
       // 14's 10405/O and 10409/O drive the same thirty stops and carry the same
@@ -227,13 +256,13 @@ class CitybusRoutelistService {
   }
 
   /// [departure] as the route entry the page opens, [source] being the bundled
-  /// entry answering the same row when there is one, and [alignment] the road it
-  /// drives where no entry answers it.
+  /// entry answering the same row when there is one, and [road] what the list says
+  /// about the trip where none answers it.
   RouteEntry _entryFor(
     RouteEntry route,
     CitybusDepartureData departure,
     RouteEntry? source,
-    String? alignment,
+    ({String? alignment, String? serviceType})? road,
   ) {
     final List<String> stopIds = <String>[
       for (final CitybusStopData stop in departure.stops) stop.stopId,
@@ -261,7 +290,7 @@ class CitybusRoutelistService {
           '${route.route.toLowerCase()}-ctb-'
               '${departure.routeIndex}${bound.toLowerCase()}',
       route: route.route,
-      serviceType: source?.serviceType ?? '1',
+      serviceType: source?.serviceType ?? road?.serviceType ?? '1',
       companies: <BusCompany>[BusCompany.ctb],
       orig:
           source?.orig ??
@@ -280,7 +309,7 @@ class CitybusRoutelistService {
       freq: source?.freq,
       jt: source?.jt,
       journeyTimes: source?.journeyTimes,
-      gtfsId: source?.gtfsId ?? alignment,
+      gtfsId: source?.gtfsId ?? road?.alignment,
       nlbId: null,
     );
   }

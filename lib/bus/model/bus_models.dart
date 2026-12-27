@@ -409,7 +409,7 @@ class BusDatabase {
     required this.stopMap,
     required this.holidays,
     required this.serviceDayMap,
-  });
+  }) : bundledKeys = routesByKey.keys.toSet();
 
   final Map<String, RouteEntry> routesByKey;
   final Map<String, RouteEntry> routesBySlug;
@@ -418,6 +418,13 @@ class BusDatabase {
   final Map<String, List<StopRef>> stopMap;
   final List<String> holidays;
   final Map<String, List<bool>> serviceDayMap;
+
+  /// The keys the bundled list itself carries, taken when it was read.
+  ///
+  /// Registering a departure can stand a built row where a list entry was, and a
+  /// row this app built carries the service type the app worked out rather than the
+  /// list's, so the entries read from the list are the ones still under these keys.
+  final Set<String> bundledKeys;
 
   int get routeCount => routesByKey.length;
   int get stopCount => stops.length;
@@ -462,6 +469,16 @@ class BusDatabase {
 
   List<RouteEntry> routesForNumber(String number) {
     return routesByNumber[number.toUpperCase()] ?? const [];
+  }
+
+  /// The entries the bundled list carries for [number], without the rows this app
+  /// built for departures it does not.
+  List<RouteEntry> bundledRoutesForNumber(String number) {
+    final List<RouteEntry> entries = routesForNumber(number);
+    return <RouteEntry>[
+      for (final RouteEntry entry in entries)
+        if (bundledKeys.contains(entry.key)) entry,
+    ];
   }
 
   /// Whether [route]'s line runs a special trip in the same direction.

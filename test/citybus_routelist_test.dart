@@ -531,11 +531,12 @@ void main() {
     expect(citybusDirectionName(<CitybusDepartureData>[row(null)]), isNull);
   });
 
-  test('a row the list does not match keeps the direction\'s road', () {
-    // 20A towards 啟德郵輪碼頭: Citybus' plain row is 38 stops and the list's is 37,
-    // so no entry answers it, and without an alignment the map drew the straight
-    // lines between the stops. The entry of that direction sharing most of the trip
-    // names the road, and the 沐安街 trip keeps its own.
+  test('a row the list does not match keeps the trip it runs', () {
+    // 20A towards 啟德郵輪碼頭: Citybus' rows are 38 and 39 stops and the list's are
+    // 37 and 38, so no entry answers either. The entry of that direction sharing
+    // most of the trip names the road — and, where one stands clear, the trip: the
+    // 沐安街 run is `2` to the list and must keep its 特別班 tag, while the plain
+    // row sits on both entries alike and stays the plain trip.
     final List<String> plain = <String>[
       for (int index = 1; index <= 37; index++) 'p$index',
     ];
@@ -549,6 +550,7 @@ void main() {
         );
     final RouteEntry plainEntry = _route(
       routeNumber: '20A',
+      serviceType: '1',
       gtfsId: '1000405',
       orig: const Terminal(en: 'HSR WEST KOWLOON STATION', zh: '高鐵西九龍站'),
       dest: const Terminal(en: 'KAI TAK CRUISE TERMINAL', zh: '啟德郵輪碼頭'),
@@ -557,6 +559,7 @@ void main() {
     );
     final RouteEntry viaEntry = _route(
       routeNumber: '20A',
+      serviceType: '2',
       gtfsId: '1000406',
       orig: const Terminal(en: 'HSR WEST KOWLOON STATION', zh: '高鐵西九龍站'),
       dest: const Terminal(en: 'KAI TAK CRUISE TERMINAL', zh: '啟德郵輪碼頭'),
@@ -564,29 +567,34 @@ void main() {
       stops: <String>[...plain, 'muk on street'],
     );
     final List<RouteEntry> bundled = <RouteEntry>[plainEntry, viaEntry];
-    expect(
-      citybusAlignmentFor(
-        row('I', <String>[...plain, 'one stop more']),
-        bundled,
-      ),
-      '1000405',
+
+    // The 沐安街 trip: one entry stands clear, so both its road and its trip come
+    // from it.
+    final ({String? alignment, String? serviceType}) via = citybusRoadFor(
+      row('I', <String>[...plain, 'muk on street', 'one stop more']),
+      bundled,
     );
-    expect(
-      citybusAlignmentFor(
-        row('I', <String>[...plain, 'muk on street', 'one stop more']),
-        bundled,
-      ),
-      '1000406',
+    expect(via.alignment, '1000406');
+    expect(via.serviceType, '2');
+
+    // The plain run sits on both entries equally: the road is named, the trip is
+    // not.
+    final ({String? alignment, String? serviceType}) unpicked = citybusRoadFor(
+      row('I', <String>[...plain, 'one stop more']),
+      bundled,
     );
+    expect(unpicked.alignment, '1000405');
+    expect(unpicked.serviceType, isNull);
+
     // Another direction, or a trip sharing almost nothing, is not this road.
-    expect(
-      citybusAlignmentFor(row('O', <String>[...plain, 'x']), bundled),
-      isNull,
-    );
-    expect(
-      citybusAlignmentFor(row('I', <String>['a', 'b', 'c', 'd']), bundled),
-      isNull,
-    );
+    expect(citybusRoadFor(row('O', <String>[...plain, 'x']), bundled), (
+      alignment: null,
+      serviceType: null,
+    ));
+    expect(citybusRoadFor(row('I', <String>['a', 'b', 'c', 'd']), bundled), (
+      alignment: null,
+      serviceType: null,
+    ));
   });
 
   test('a row Citybus does not show is not one of its departures', () {

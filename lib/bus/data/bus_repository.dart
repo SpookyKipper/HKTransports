@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:hktransports/bus/citybus/citybus_routelist_service.dart';
 import 'package:hktransports/bus/data/bus_data_updater.dart';
 import 'package:hktransports/bus/data/network_policy.dart';
 import 'package:hktransports/bus/data/route_departures.dart';
@@ -38,6 +39,13 @@ class BusRepository extends ChangeNotifier {
         for (final StopEntry stop in database.stops.values)
           if (stop.lat != 0 && stop.lng != 0) (stop.lat, stop.lng, stop.id),
       ];
+    };
+    // The bundled list's own printings of a number name the road and the trip each
+    // of its Citybus rows is; the rows this app built are not among them.
+    CitybusRoutelistService.instance.entriesProvider = (String number) {
+      final BusDatabase? database = _database;
+      if (database == null) return const <RouteEntry>[];
+      return database.bundledRoutesForNumber(number);
     };
   }
 
