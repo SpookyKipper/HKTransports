@@ -24,6 +24,7 @@ import 'package:hktransports/bus/eta/upstream_walk.dart';
 import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/citybus_retry.dart';
 import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
+import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
 import 'package:hktransports/bus/kmb/kmb_stop_codes.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
@@ -72,12 +73,15 @@ class RoutePageRoute extends StatefulWidget {
 class _RoutePageRouteState extends State<RoutePageRoute> {
   RouteEntry? _citybusRoute;
   List<int>? _citybusStopNumbers;
+  RouteEntry? _kmbRoute;
+  bool _kmbFilling = false;
   RouteDepartures? _departures;
 
   @override
   void initState() {
     super.initState();
     unawaited(_readCitybusRoute());
+    unawaited(_readKmbRoute());
   }
 
   @override
@@ -86,9 +90,84 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     if (oldWidget.slug != widget.slug) {
       _citybusRoute = null;
       _citybusStopNumbers = null;
+      _kmbRoute = null;
+      _kmbFilling = false;
       _departures = null;
       unawaited(_readCitybusRoute());
+      unawaited(_readKmbRoute());
     }
+  }
+
+  /// [route] with its road read from KMB.
+  ///
+  /// The bundled list lags KMB: 49E is not in it, so the row the search list
+  /// draws for it has no stops, and the page would open on an empty list. KMB's
+  /// own stop sequence is read for it, each stop kept in the app's own terms
+  /// where the bundled stop list knows it and asked of KMB where it does not.
+  Future<void> _readKmbRoute() async {
+    final AppSettings settings = context.read<AppSettings>();
+    if (!settings.isProprietaryEnabled(ProprietaryEndpoint.kmbRouteDatabase)) {
+      return;
+    }
+    final BusRepository repository = context.read<BusRepository>();
+    final RouteEntry? route = repository.routeBySlug(widget.slug);
+    if (route == null || !route.companies.contains(BusCompany.kmb)) return;
+    // Every route the bundled list carries keeps that list's road, which is the
+    // one the rows and the map already read.
+    if (route.primaryStops.isNotEmpty) return;
+    setState(() => _kmbFilling = true);
+    final List<String>? stops = await KmbRouteListService.instance.stopIds(
+      route,
+    );
+    final List<String> appStops = <String>[];
+    final List<StopEntry> unknown = <StopEntry>[];
+    for (final String stop in stops ?? const <String>[]) {
+      final List<String> known = repository.physicalStopIds(
+        BusCompany.kmb,
+        stop,
+      );
+      if (known.isNotEmpty && repository.stopById(known.first) != null) {
+        appStops.add(known.first);
+        continue;
+      }
+      final StopEntry? entry = await KmbRouteListService.instance.stop(stop);
+      if (entry != null) unknown.add(entry);
+      appStops.add(entry?.id ?? stop);
+    }
+    if (!mounted) return;
+    if (appStops.isEmpty) {
+      setState(() => _kmbFilling = false);
+      return;
+    }
+    final RouteEntry filled = _withKmbStops(route, appStops);
+    repository.registerStops(unknown);
+    repository.registerRoutes(<RouteEntry>[filled]);
+    setState(() {
+      _kmbRoute = filled;
+      _kmbFilling = false;
+    });
+  }
+
+  RouteEntry _withKmbStops(RouteEntry route, List<String> stops) {
+    return RouteEntry(
+      key: route.key,
+      slug: route.slug,
+      route: route.route,
+      serviceType: route.serviceType,
+      companies: route.companies,
+      orig: route.orig,
+      dest: route.dest,
+      stops: <BusCompany, List<String>>{...route.stops, BusCompany.kmb: stops},
+      bound: route.bound,
+      seq: stops.length,
+      fares: route.fares,
+      faresHoliday: route.faresHoliday,
+      freq: route.freq,
+      jt: route.jt,
+      journeyTimes: route.journeyTimes,
+      gtfsId: route.gtfsId,
+      nlbId: route.nlbId,
+    );
   }
 
   Future<void> _readCitybusRoute() async {
@@ -219,12 +298,24 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
   Widget build(BuildContext context) {
     final BusRepository repository = context.watch<BusRepository>();
     final RouteEntry? stored =
-        _citybusRoute ?? repository.routeBySlug(widget.slug);
+        _kmbRoute ?? _citybusRoute ?? repository.routeBySlug(widget.slug);
     if (stored == null) {
       final AppSettings settings = context.watch<AppSettings>();
       return Scaffold(
         appBar: buildPageBar(context, title: settings.text('路線', 'Route')),
         body: Center(child: Text(settings.text('找不到路線', 'Route not found'))),
+      );
+    }
+    // A route KMB carries and the bundled list does not has no stops until its
+    // road is read, and a list of nothing is not what the page draws.
+    if (_kmbFilling && stored.primaryStops.isEmpty) {
+      final AppSettings settings = context.watch<AppSettings>();
+      return Scaffold(
+        appBar: buildPageBar(
+          context,
+          title: routeDisplayName(stored, settings.language, fullEnglish: true),
+        ),
+        body: const Center(child: CircularProgressIndicator()),
       );
     }
     // What the number runs in this direction. NLB answers with its variants
@@ -237,6 +328,7 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
       key: ValueKey<String>(
         '${route.key}|${route.stops[BusCompany.ctb]?.join(',') ?? ''}'
         '|${_citybusStopNumbers?.join(',') ?? ''}'
+        '|${route.stops[BusCompany.kmb]?.length ?? 0}'
         // The map reads its alignment once, when it is built, so the page is a
         // new one when the entry that names it does.
         '|${route.gtfsId ?? ''}',

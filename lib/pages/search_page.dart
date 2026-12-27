@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:hktransports/bus/citybus/citybus_routelist_service.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
 import 'package:hktransports/bus/data/route_departures.dart';
+import 'package:hktransports/bus/kmb/kmb_route_list.dart';
+import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_category.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
@@ -34,50 +36,114 @@ class _SearchPageState extends State<SearchPage> {
   /// The numbers the list has opened, each with the direction it was opened in.
   final Set<String> _openDepartures = <String>{};
 
-  /// The rows of the last search once Citybus has answered which bundled entries
-  /// are one departure, and what that answer was for.
-  List<RouteDepartures>? _citybusGroups;
-  String? _citybusGroupsKey;
+  /// The rows of the last search once the operators' own lists have answered,
+  /// and what those answers were for.
+  List<RouteDepartures>? _proprietaryGroups;
+  String? _proprietaryGroupsKey;
 
-  /// [groups] with the departures Citybus does not publish taken out of them.
+  /// [groups] with the operators' own answers in place of the bundled list.
   ///
   /// Citybus publishes 796P towards 尖沙咀東 once, where the bundled list holds an
   /// `O` entry and an `OI` one for it, so the shape of the list is Citybus'
-  /// answer. That answer is read from its database asynchronously, so the rows
-  /// are drawn grouped as bundled and redrawn when it arrives.
-  List<RouteDepartures> _citybusOnlyGroups(
+  /// answer. KMB answers with a route list of its own: 49E is not in the bundled
+  /// list at all, X42C is missing trips, and 43 of its directions are still
+  /// named after the stop the open list ends them at, so its rows are KMB's.
+  /// Both answers are read asynchronously, so the rows are drawn grouped as
+  /// bundled and redrawn when they arrive.
+  List<RouteDepartures> _proprietaryRows(
     AppSettings settings,
+    BusRepository repository,
+    List<RouteEntry> results,
     List<RouteDepartures> groups,
   ) {
-    if (!settings.isProprietaryEnabled(ProprietaryEndpoint.citybusDatabase)) {
-      return groups;
-    }
-    final String key = '$_query|${_category.name}|${settings.language}';
-    if (key != _citybusGroupsKey) {
-      _citybusGroupsKey = key;
-      _citybusGroups = null;
+    final bool kmb = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.kmbRouteDatabase,
+    );
+    final bool citybus = settings.isProprietaryEnabled(
+      ProprietaryEndpoint.citybusDatabase,
+    );
+    if (!kmb && !citybus) return groups;
+    final String key =
+        '$_query|${_category.name}|${settings.language}|$kmb|$citybus';
+    if (key != _proprietaryGroupsKey) {
+      _proprietaryGroupsKey = key;
+      _proprietaryGroups = null;
       final String language = settings.language;
+      final RouteCategory category = _category;
+      final String query = _query;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        unawaited(_resolveGroups(groups, key, language));
+        unawaited(
+          _resolveGroups(
+            repository,
+            query,
+            results,
+            groups,
+            key: key,
+            language: language,
+            kmb: kmb,
+            citybus: citybus,
+            category: category,
+          ),
+        );
       });
     }
-    return _citybusGroups ?? groups;
+    return _proprietaryGroups ?? groups;
   }
 
   Future<void> _resolveGroups(
-    List<RouteDepartures> groups,
-    String key,
-    String language,
-  ) async {
-    final List<RouteDepartures> resolved = <RouteDepartures>[];
-    for (final RouteDepartures group in groups) {
-      final List<RouteEntry> routes = await CitybusRoutelistService.instance
-          .uniqueDepartures(group.routes, language);
-      resolved.add(RouteDepartures(routes: routes));
+    BusRepository repository,
+    String query,
+    List<RouteEntry> results,
+    List<RouteDepartures> groups, {
+    required String key,
+    required String language,
+    required bool kmb,
+    required bool citybus,
+    required RouteCategory category,
+  }) async {
+    List<RouteDepartures> resolved = groups;
+    if (kmb) {
+      final List<KmbRouteRow>? rows = await KmbRouteListService.instance.rows();
+      if (rows != null) {
+        final List<RouteEntry> bundled = repository.searchRouteNumbers(query);
+        final Set<String> bundledKeys = <String>{
+          for (final RouteEntry route in bundled) route.key,
+        };
+        final List<RouteEntry> entries = kmbRouteEntries(
+          query: query,
+          rows: rows,
+          bundled: bundled,
+        );
+        // A number the bundled list does not carry at all — 49E — is a route the
+        // app can open by itself, so it answers to its key and its slug like the
+        // rest, and the number pad offers its letters.
+        repository.registerRoutes(
+          entries.where((RouteEntry route) => !bundledKeys.contains(route.key)),
+        );
+        // KMB's own rows are the KMB rows: the bundled entries for the number
+        // are not drawn beside them.
+        final List<RouteEntry> shown = <RouteEntry>[
+          for (final RouteEntry route in results)
+            if (!route.companies.contains(BusCompany.kmb)) route,
+          ...entries.where(
+            (RouteEntry route) => routeMatchesCategory(route, category),
+          ),
+        ]..sort(compareRoutes);
+        resolved = groupRouteDepartures(shown);
+      }
     }
-    if (!mounted || key != _citybusGroupsKey) return;
-    setState(() => _citybusGroups = resolved);
+    if (citybus) {
+      final List<RouteDepartures> unique = <RouteDepartures>[];
+      for (final RouteDepartures group in resolved) {
+        final List<RouteEntry> routes = await CitybusRoutelistService.instance
+            .uniqueDepartures(group.routes, language);
+        unique.add(RouteDepartures(routes: routes));
+      }
+      resolved = unique;
+    }
+    if (!mounted || key != _proprietaryGroupsKey) return;
+    setState(() => _proprietaryGroups = resolved);
   }
 
   void _appendNumber(String value) {
@@ -124,8 +190,10 @@ class _SearchPageState extends State<SearchPage> {
     // One row per number and bound, with the departures listed under it: a
     // special trip is published as an entry of its own, and the reader wants the
     // number, not every departure of it.
-    final List<RouteDepartures> groups = _citybusOnlyGroups(
+    final List<RouteDepartures> groups = _proprietaryRows(
       settings,
+      repository,
+      results,
       groupRouteDepartures(results),
     );
     final double leftColumnWidth = results.fold<double>(

@@ -436,6 +436,17 @@ class BusDatabase {
     }
   }
 
+  /// Makes the stops of [entries] answerable by id.
+  ///
+  /// KMB carries routes the bundled list has not caught up with — 49E — and
+  /// three of the stops on its road have no name in the bundled stop list; KMB
+  /// is asked for those, and the page reads a stop by its id like any other.
+  void registerStops(Iterable<StopEntry> entries) {
+    for (final StopEntry entry in entries) {
+      stops[entry.id] = entry;
+    }
+  }
+
   List<RouteEntry> routesForNumber(String number) {
     return routesByNumber[number.toUpperCase()] ?? const [];
   }

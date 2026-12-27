@@ -6,6 +6,7 @@ import 'package:hktransports/bus/data/bus_data_updater.dart';
 import 'package:hktransports/bus/data/network_policy.dart';
 import 'package:hktransports/bus/data/route_departures.dart';
 import 'package:hktransports/bus/data/route_search.dart';
+import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/favorite_group.dart';
 import 'package:hktransports/bus/notice/bbi_service.dart';
@@ -104,6 +105,9 @@ class BusRepository extends ChangeNotifier {
           notifyListeners();
         },
       );
+      // KMB's own route list is read beside the bundled one, and a data update is
+      // the reader asking for the newest of both.
+      KmbRouteListService.instance.invalidate();
       _database = db;
       _stopIndex = null;
       _status = BusDataStatus.ready;
@@ -119,6 +123,7 @@ class BusRepository extends ChangeNotifier {
   }
 
   Future<BusDatabase> loadDownloaded(BusDatabase db) async {
+    KmbRouteListService.instance.invalidate();
     _database = db;
     _stopIndex = null;
     _status = BusDataStatus.ready;
@@ -266,6 +271,12 @@ class BusRepository extends ChangeNotifier {
     for (final RouteEntry route in routes) {
       database.registerRoute(route);
     }
+  }
+
+  /// Makes the stops of a route the bundled list does not carry answerable by
+  /// id; see [BusDatabase.registerStops].
+  void registerStops(Iterable<StopEntry> stops) {
+    _database?.registerStops(stops);
   }
 
   StopEntry? stopById(String id) => _database?.stops[id];
