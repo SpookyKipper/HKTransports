@@ -24,6 +24,7 @@ import 'package:hktransports/bus/eta/upstream_walk.dart';
 import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/citybus_retry.dart';
 import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
+import 'package:hktransports/bus/kmb/kmb_route_list.dart';
 import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
 import 'package:hktransports/bus/kmb/kmb_stop_codes.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
@@ -98,12 +99,19 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     }
   }
 
-  /// [route] with its road read from KMB.
+  /// [route] with the road and the name KMB gives it.
   ///
-  /// The bundled list lags KMB: 49E is not in it, so the row the search list
-  /// draws for it has no stops, and the page would open on an empty list. KMB's
-  /// own stop sequence is read for it, each stop kept in the app's own terms
-  /// where the bundled stop list knows it and asked of KMB where it does not.
+  /// The bundled list lags KMB's road, not only KMB's numbers: 49E is in no
+  /// bundled list at all, 77 towards 古洞北 is carried as the fifteen stops it
+  /// ran before KMB extended it, and 49 towards 青衣碼頭 as the road it drove
+  /// before the rerouting through 九龍灣, so the page named the new destination
+  /// over the old stops. KMB's own stop sequence is what the page draws, each
+  /// stop kept in the app's own terms where the bundled stop list knows it and
+  /// asked of KMB where it does not, and its own name for the direction.
+  ///
+  /// Only a route KMB answers for alone: a jointly operated line keeps the
+  /// bundled list, which is the one both operators' rows and ETA reads count
+  /// along.
   Future<void> _readKmbRoute() async {
     final AppSettings settings = context.read<AppSettings>();
     if (!settings.isProprietaryEnabled(ProprietaryEndpoint.kmbRouteDatabase)) {
@@ -111,17 +119,24 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     }
     final BusRepository repository = context.read<BusRepository>();
     final RouteEntry? route = repository.routeBySlug(widget.slug);
-    if (route == null || !route.companies.contains(BusCompany.kmb)) return;
-    // Every route the bundled list carries keeps that list's road, which is the
-    // one the rows and the map already read.
-    if (route.primaryStops.isNotEmpty) return;
+    if (route == null || route.companies.length != 1) return;
+    if (!route.companies.contains(BusCompany.kmb)) return;
     setState(() => _kmbFilling = true);
+    final KmbRouteRow? row = await KmbRouteListService.instance.rowFor(route);
     final List<String>? stops = await KmbRouteListService.instance.stopIds(
       route,
     );
     final List<String> appStops = <String>[];
     final List<StopEntry> unknown = <StopEntry>[];
     for (final String stop in stops ?? const <String>[]) {
+      // KMB's stop ids are the ones the bundled stop list is keyed by, so a stop
+      // the app already holds keeps its name, its code and the cluster it shares
+      // with the other operators' pages.
+      final StopEntry? held = repository.stopById(stop);
+      if (held != null) {
+        appStops.add(held.id);
+        continue;
+      }
       final List<String> known = repository.physicalStopIds(
         BusCompany.kmb,
         stop,
@@ -135,11 +150,29 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
       appStops.add(entry?.id ?? stop);
     }
     if (!mounted) return;
-    if (appStops.isEmpty) {
+    final List<String> bundled =
+        route.stops[BusCompany.kmb] ?? const <String>[];
+    final bool sameRoad = appStops.isEmpty || listEquals(appStops, bundled);
+    final Terminal orig = row?.orig ?? route.orig;
+    final Terminal dest = row?.dest ?? route.dest;
+    final bool sameNames =
+        orig.en == route.orig.en &&
+        orig.zh == route.orig.zh &&
+        dest.en == route.dest.en &&
+        dest.zh == route.dest.zh;
+    // A route whose bundled road and name are KMB's already keeps that entry,
+    // and with it the fare column and the alignment drawn from it.
+    if (sameRoad && sameNames) {
       setState(() => _kmbFilling = false);
       return;
     }
-    final RouteEntry filled = _withKmbStops(route, appStops);
+    final RouteEntry filled = _withKmb(
+      route,
+      sameRoad ? bundled : appStops,
+      orig: orig,
+      dest: dest,
+      sameRoad: sameRoad,
+    );
     repository.registerStops(unknown);
     repository.registerRoutes(<RouteEntry>[filled]);
     setState(() {
@@ -148,24 +181,38 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     });
   }
 
-  RouteEntry _withKmbStops(RouteEntry route, List<String> stops) {
+  /// [route] on KMB's road and under KMB's name, without what described the
+  /// bundled road when [sameRoad] is false.
+  ///
+  /// The fare column answers per stop of the bundled list and the alignment by
+  /// `gtfsId` is the road that list names, so a route KMB has moved keeps
+  /// neither: 77's fares stop at 太平總站-北區醫院, and drawing its old
+  /// alignment over the new stops would put the bus on a road it no longer
+  /// drives. With no alignment the map joins the stops themselves.
+  RouteEntry _withKmb(
+    RouteEntry route,
+    List<String> stops, {
+    required Terminal orig,
+    required Terminal dest,
+    required bool sameRoad,
+  }) {
     return RouteEntry(
       key: route.key,
       slug: route.slug,
       route: route.route,
       serviceType: route.serviceType,
       companies: route.companies,
-      orig: route.orig,
-      dest: route.dest,
+      orig: orig,
+      dest: dest,
       stops: <BusCompany, List<String>>{...route.stops, BusCompany.kmb: stops},
       bound: route.bound,
       seq: stops.length,
-      fares: route.fares,
-      faresHoliday: route.faresHoliday,
+      fares: sameRoad ? route.fares : null,
+      faresHoliday: sameRoad ? route.faresHoliday : null,
       freq: route.freq,
       jt: route.jt,
       journeyTimes: route.journeyTimes,
-      gtfsId: route.gtfsId,
+      gtfsId: sameRoad ? route.gtfsId : null,
       nlbId: route.nlbId,
     );
   }

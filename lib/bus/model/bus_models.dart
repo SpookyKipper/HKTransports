@@ -423,7 +423,10 @@ class BusDatabase {
   ///
   /// Citybus publishes departures the bundled list does not carry — 14 runs west
   /// to 赤柱 seven ways where the list holds four — and the picker opens a
-  /// departure by its slug, so those have to answer to one.
+  /// departure by its slug, so those have to answer to one. A route that replaces
+  /// one already held under its key — KMB's own road for 77, where the bundled
+  /// list carries the stops it ran before it was extended — takes the old
+  /// entry's place in the number's departures rather than standing beside it.
   void registerRoute(RouteEntry route) {
     routesByKey[route.key] = route;
     routesBySlug[route.slug] = route;
@@ -431,8 +434,13 @@ class BusDatabase {
       route.route.toUpperCase(),
       () => <RouteEntry>[],
     );
-    if (!number.any((RouteEntry other) => other.key == route.key)) {
+    final int index = number.indexWhere(
+      (RouteEntry other) => other.key == route.key,
+    );
+    if (index < 0) {
       number.add(route);
+    } else {
+      number[index] = route;
     }
   }
 

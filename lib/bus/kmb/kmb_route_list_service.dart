@@ -49,6 +49,22 @@ class KmbRouteListService {
     return rows.isEmpty ? null : rows;
   }
 
+  /// KMB's own row for [route]: the direction and trip it names, or null when
+  /// the list does not answer for it.
+  Future<KmbRouteRow?> rowFor(RouteEntry route) async {
+    final List<KmbRouteRow>? list = await rows();
+    if (list == null) return null;
+    final String number = route.route.trim().toUpperCase();
+    final String? bound = route.boundFor(BusCompany.kmb)?.trim().toUpperCase();
+    final String serviceType = route.serviceType.trim();
+    for (final KmbRouteRow row in list) {
+      if (row.route != number || row.bound != bound) continue;
+      if (row.serviceType != serviceType) continue;
+      return row;
+    }
+    return null;
+  }
+
   /// The stops [route] calls at, in order, as KMB numbers them, or null when the
   /// answer cannot be read.
   Future<List<String>?> stopIds(RouteEntry route) {
