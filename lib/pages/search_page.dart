@@ -507,33 +507,42 @@ class _SearchPageState extends State<SearchPage> {
       color: scheme.surfaceContainerHigh,
       shape: const StadiumBorder(),
       clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        height: 56,
-        child: Row(
-          children: [
-            const SizedBox(width: 16),
-            Icon(Icons.search, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                _query.isEmpty ? settings.text('路線號碼', 'Route number') : _query,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: _query.isEmpty
-                      ? scheme.onSurfaceVariant
-                      : scheme.onSurface,
-                  letterSpacing: _query.isEmpty ? null : 2,
+      child: InkWell(
+        // The bar brings the keypad back and does nothing else: a second tap on
+        // it leaves the keypad up, so the reader cannot lose the pad by aiming
+        // at the field they are reading. Hiding it stays with the toolbar
+        // button, which is the one control that says so.
+        onTap: () => searchKeypadVisible.value = true,
+        child: SizedBox(
+          height: 56,
+          child: Row(
+            children: [
+              const SizedBox(width: 16),
+              Icon(Icons.search, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  _query.isEmpty
+                      ? settings.text('路線號碼', 'Route number')
+                      : _query,
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: _query.isEmpty
+                        ? scheme.onSurfaceVariant
+                        : scheme.onSurface,
+                    letterSpacing: _query.isEmpty ? null : 2,
+                  ),
                 ),
               ),
-            ),
-            if (_query.isNotEmpty)
-              M3EIconButton(
-                tooltip: settings.text('清除', 'Clear'),
-                variant: M3EIconButtonVariant.standard,
-                onPressed: _clearNumber,
-                icon: const Icon(Icons.close),
-              ),
-            const SizedBox(width: 8),
-          ],
+              if (_query.isNotEmpty)
+                M3EIconButton(
+                  tooltip: settings.text('清除', 'Clear'),
+                  variant: M3EIconButtonVariant.standard,
+                  onPressed: _clearNumber,
+                  icon: const Icon(Icons.close),
+                ),
+              const SizedBox(width: 8),
+            ],
+          ),
         ),
       ),
     );
