@@ -11,6 +11,7 @@ import 'package:hktransports/app/app_theme.dart';
 import 'package:hktransports/app/app_transition_page.dart';
 import 'package:hktransports/app/fade_forward_page.dart';
 import 'package:hktransports/app/m3e_scope.dart';
+import 'package:hktransports/bus/data/td_route_operators.dart';
 import 'package:hktransports/bus/citybus/citybus_routelist_service.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
 import 'package:hktransports/bus/kmb/kmb_eta_secret.dart';
@@ -171,6 +172,10 @@ final GoRouter _router = GoRouter(
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The Department's file names which of KMB and LWB runs a number. It is read
+  // beside the first page rather than before it: until the answer lands, a
+  // number's shape decides the brand, which is what the app did before it.
+  unawaited(TdRouteOperators.load());
 
   final Directory dir = await getApplicationDocumentsDirectory();
   final String path = dir.path;

@@ -1,3 +1,4 @@
+import 'package:hktransports/bus/data/td_route_operators.dart';
 import 'package:hktransports/bus/model/journey_times.dart';
 import 'package:hktransports/functions/title_case.dart';
 
@@ -364,6 +365,10 @@ class RouteEntry {
       return BusBrand.citybus;
     }
     if (company == BusCompany.kmb) {
+      // The Department's own file names the company where it can; the number's
+      // shape answers for the routes it does not carry yet.
+      final bool? fromFile = TdRouteOperators.isLongWin(routeNumber);
+      if (fromFile != null) return fromFile ? BusBrand.lwb : BusBrand.kmb;
       return _isLongWinRoute(routeNumber) ? BusBrand.lwb : BusBrand.kmb;
     }
     return BusBrand.other;

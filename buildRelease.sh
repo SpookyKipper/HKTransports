@@ -28,6 +28,14 @@ DART_DEFINES=(
   --dart-define=APP_FLAVOR="${FLAVOR}"
 )
 
+# Extra defines for a one-off build, space separated: a staging appconfig url,
+# for instance, without changing the default the release is built with.
+if [[ -n "${EXTRA_DART_DEFINES:-}" ]]; then
+  # shellcheck disable=SC2206 # the value is a list of defines on purpose
+  EXTRA=(${EXTRA_DART_DEFINES})
+  DART_DEFINES+=("${EXTRA[@]}")
+fi
+
 if [[ "${FLAVOR}" != "foss" ]]; then
   KMB_ETA_SECRET_FILE="${KMB_ETA_SECRET_FILE:-secrets/kmb_eta.json}"
   if [[ ! -f "${KMB_ETA_SECRET_FILE}" ]]; then
