@@ -3,6 +3,7 @@ import 'package:hktransports/app/app_config.dart';
 import 'package:hktransports/app/page_bar.dart';
 import 'package:hktransports/bus/citybus/citybus_routelist_service.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
+import 'package:hktransports/bus/data/td_route_operators.dart';
 import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
 import 'package:hktransports/bus/notice/bbi_service.dart';
 import 'package:hktransports/bus/state/app_settings.dart';
@@ -25,6 +26,9 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
   int? _routeBytes;
   int? _kmbBytes;
   DateTime? _kmbUpdatedAt;
+  int? _tdBytes;
+  DateTime? _tdUpdatedAt;
+  bool _refreshingTd = false;
   int? _kmbRouteDataBytes;
   String? _kmbRouteDataVersion;
   DateTime? _kmbRouteDataUpdatedAt;
@@ -51,6 +55,8 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
     final DateTime? kmbUpdatedAt = await bbi.storedUpdatedAt();
     final KmbRouteDataService kmbRouteData = KmbRouteDataService.instance;
     final int kmbRouteDataBytes = await kmbRouteData.storedBytes();
+    final int tdBytes = TdRouteOperators.storedBytes;
+    final DateTime? tdUpdatedAt = TdRouteOperators.storedUpdatedAt;
     final String? kmbRouteDataVersion = kmbRouteData.storedLastUpdate;
     final DateTime? kmbRouteDataUpdatedAt = kmbRouteData.storedUpdatedAt;
     final CitybusRoutelistService citybus = CitybusRoutelistService.instance;
@@ -61,6 +67,8 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
       _routeBytes = routeBytes;
       _kmbBytes = kmbBytes;
       _kmbUpdatedAt = kmbUpdatedAt;
+      _tdBytes = tdBytes;
+      _tdUpdatedAt = tdUpdatedAt;
       _kmbRouteDataBytes = kmbRouteDataBytes;
       _kmbRouteDataVersion = kmbRouteDataVersion;
       _kmbRouteDataUpdatedAt = kmbRouteDataUpdatedAt;
@@ -275,6 +283,25 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
       );
     } finally {
       if (mounted) setState(() => _refreshingKmbRouteData = false);
+    }
+  }
+
+  /// Reads the Department's own routes-and-fares file and keeps the two numbers
+  /// lists the brand rule needs.
+  Future<void> _refreshTdOperators() async {
+    final AppSettings settings = context.read<AppSettings>();
+    setState(() => _refreshingTd = true);
+    try {
+      final bool done = await TdRouteOperators.refresh();
+      await _loadSizes();
+      if (!mounted) return;
+      _showMessage(
+        done
+            ? settings.text('九巴/龍運分類已更新', 'KMB/LWB route list updated')
+            : settings.text('九巴/龍運分類更新失敗', 'KMB/LWB route list update failed'),
+      );
+    } finally {
+      if (mounted) setState(() => _refreshingTd = false);
     }
   }
 
@@ -580,6 +607,50 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
                                   _runUpdate(force: true, downloadAgain: true),
                         icon: const Icon(Icons.download_outlined),
                         label: Text(settings.text('重新下載', 'Download again')),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card.filled(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    settings.text('九巴/龍運分類資料', 'KMB/LWB route list'),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    settings.text(
+                      '由運輸署路線及收費資料讀取，每週更新',
+                      'Read from the Transport Department routes and fares data, '
+                          'updated weekly',
+                    ),
+                  ),
+                  _lastUpdatedText(context, settings, _tdUpdatedAt),
+                  _sizeText(context, settings, _tdBytes),
+                  if (_refreshingTd) _progress(context, settings, route: false),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      M3EButton.icon(
+                        onPressed: busy || _refreshingTd
+                            ? null
+                            : _refreshTdOperators,
+                        icon: const Icon(Icons.sync),
+                        label: Text(
+                          (_tdBytes ?? 0) > 0
+                              ? settings.text('更新分類資料', 'Update route list')
+                              : settings.text('下載分類資料', 'Download route list'),
+                        ),
                       ),
                     ],
                   ),
