@@ -396,7 +396,7 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
           context,
           title: routeDisplayName(stored, settings.language, fullEnglish: true),
         ),
-        body: const Center(child: CircularProgressIndicator()),
+        body: const Center(child: M3ELoadingIndicator()),
       );
     }
     // What the number runs in this direction. NLB answers with its variants
