@@ -531,6 +531,64 @@ void main() {
     expect(citybusDirectionName(<CitybusDepartureData>[row(null)]), isNull);
   });
 
+  test('a row the list does not match keeps the direction\'s road', () {
+    // 20A towards 啟德郵輪碼頭: Citybus' plain row is 38 stops and the list's is 37,
+    // so no entry answers it, and without an alignment the map drew the straight
+    // lines between the stops. The entry of that direction sharing most of the trip
+    // names the road, and the 沐安街 trip keeps its own.
+    final List<String> plain = <String>[
+      for (int index = 1; index <= 37; index++) 'p$index',
+    ];
+    CitybusDepartureData row(String bound, List<String> stops) =>
+        CitybusDepartureData(
+          routeIndex: 11458,
+          bound: bound,
+          stops: <CitybusStopData>[
+            for (final String stop in stops) CitybusStopData(stopId: stop),
+          ],
+        );
+    final RouteEntry plainEntry = _route(
+      routeNumber: '20A',
+      gtfsId: '1000405',
+      orig: const Terminal(en: 'HSR WEST KOWLOON STATION', zh: '高鐵西九龍站'),
+      dest: const Terminal(en: 'KAI TAK CRUISE TERMINAL', zh: '啟德郵輪碼頭'),
+      bound: 'I',
+      stops: plain,
+    );
+    final RouteEntry viaEntry = _route(
+      routeNumber: '20A',
+      gtfsId: '1000406',
+      orig: const Terminal(en: 'HSR WEST KOWLOON STATION', zh: '高鐵西九龍站'),
+      dest: const Terminal(en: 'KAI TAK CRUISE TERMINAL', zh: '啟德郵輪碼頭'),
+      bound: 'I',
+      stops: <String>[...plain, 'muk on street'],
+    );
+    final List<RouteEntry> bundled = <RouteEntry>[plainEntry, viaEntry];
+    expect(
+      citybusAlignmentFor(
+        row('I', <String>[...plain, 'one stop more']),
+        bundled,
+      ),
+      '1000405',
+    );
+    expect(
+      citybusAlignmentFor(
+        row('I', <String>[...plain, 'muk on street', 'one stop more']),
+        bundled,
+      ),
+      '1000406',
+    );
+    // Another direction, or a trip sharing almost nothing, is not this road.
+    expect(
+      citybusAlignmentFor(row('O', <String>[...plain, 'x']), bundled),
+      isNull,
+    );
+    expect(
+      citybusAlignmentFor(row('I', <String>['a', 'b', 'c', 'd']), bundled),
+      isNull,
+    );
+  });
+
   test('a row Citybus does not show is not one of its departures', () {
     // 14 towards 嘉亨灣 is six rows, and Citybus flags the sixth — 11962,
     // 特別班次，只往筲箕灣(南安里) — `WEB_SHOW` `N`: its own app lists five.

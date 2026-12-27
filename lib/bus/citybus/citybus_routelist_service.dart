@@ -10,6 +10,43 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+/// The road [departure] drives, named by the bundled entries of its own direction.
+///
+/// A row the bundled list matches stop for stop answers for itself, and its entry
+/// carries the alignment. One it does not still drives that direction's road, and
+/// without an alignment the page draws the straight lines between its stops: 20A
+/// towards 啟德郵輪碼頭 is 38 stops to Citybus and 37 to the list, which answered
+/// no row at all and left both departures drawn as lines across the harbour. The
+/// entry sharing the most of the trip's stops names the road — the one per trip,
+/// `1000405` for the plain run and `1000406` for the 沐安街 one.
+String? citybusAlignmentFor(
+  CitybusDepartureData departure,
+  Iterable<RouteEntry> bundled,
+) {
+  final String bound = departure.bound ?? '';
+  final Set<String> stops = <String>{
+    for (final CitybusStopData stop in departure.stops) stop.stopId,
+  };
+  if (stops.isEmpty) return null;
+  String? best;
+  int bestShared = 0;
+  for (final RouteEntry entry in bundled) {
+    final String? gtfsId = entry.gtfsId?.trim();
+    if (gtfsId == null || gtfsId.isEmpty) continue;
+    // A round trip's entry is not this direction's road.
+    if ((entry.boundFor(BusCompany.ctb) ?? '') != bound) continue;
+    final List<String> road = entry.stops[BusCompany.ctb] ?? const <String>[];
+    final int shared = road.where(stops.contains).length;
+    if (shared > bestShared) {
+      best = gtfsId;
+      bestShared = shared;
+    }
+  }
+  // Less than half the trip in common is another trip's road.
+  if (bestShared * 2 < stops.length) return null;
+  return best;
+}
+
 class CitybusRoutelistService {
   CitybusRoutelistService._();
 
@@ -158,10 +195,16 @@ class CitybusRoutelistService {
     final List<RouteEntry> entries = <RouteEntry>[];
     final Set<String> taken = <String>{};
     for (final CitybusDepartureData departure in rows) {
+      final RouteEntry? source =
+          byRow['${departure.routeIndex}|${departure.bound ?? ''}'];
       final RouteEntry entry = _entryFor(
         route,
         departure,
-        byRow['${departure.routeIndex}|${departure.bound ?? ''}'],
+        source,
+        // A row no entry answers still drives the road its direction names, and
+        // the map needs it: without a `gtfsId` the page draws the straight lines
+        // between its stops.
+        source == null ? citybusAlignmentFor(departure, bundled) : null,
       );
       // Two rows can be one entry, and the picker opens a departure by its key:
       // 14's 10405/O and 10409/O drive the same thirty stops and carry the same
@@ -184,11 +227,13 @@ class CitybusRoutelistService {
   }
 
   /// [departure] as the route entry the page opens, [source] being the bundled
-  /// entry answering the same row when there is one.
+  /// entry answering the same row when there is one, and [alignment] the road it
+  /// drives where no entry answers it.
   RouteEntry _entryFor(
     RouteEntry route,
     CitybusDepartureData departure,
     RouteEntry? source,
+    String? alignment,
   ) {
     final List<String> stopIds = <String>[
       for (final CitybusStopData stop in departure.stops) stop.stopId,
@@ -235,7 +280,7 @@ class CitybusRoutelistService {
       freq: source?.freq,
       jt: source?.jt,
       journeyTimes: source?.journeyTimes,
-      gtfsId: source?.gtfsId,
+      gtfsId: source?.gtfsId ?? alignment,
       nlbId: null,
     );
   }
