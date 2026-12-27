@@ -470,13 +470,21 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
     );
   }
 
+  /// A progress row for whatever is being read.
+  ///
+  /// [label] names a read the other two do not: the Department's route list has
+  /// no fraction to show, so it says what it is doing and leaves the bar
+  /// indeterminate rather than borrowing the interchange wording.
   Widget _progress(
     BuildContext context,
     AppSettings settings, {
     required bool route,
+    String? label,
   }) {
     final BusRepository repository = context.read<BusRepository>();
-    final double? value = route
+    final double? value = label != null
+        ? null
+        : route
         ? repository.progress
         : (_bbiTotal == 0 ? 0 : _bbiCompleted / _bbiTotal);
     final Widget progressBar = SmoothWavyProgressIndicator(
@@ -489,14 +497,15 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
         progressBar,
         const SizedBox(height: 8),
         Text(
-          route
-              ? (value == null
-                    ? settings.text('正在下載', 'Downloading')
-                    : '${(value * 100).round()}%')
-              : settings.text(
-                  '正在更新轉乘資料 $_bbiCompleted/$_bbiTotal',
-                  'Updating interchange data $_bbiCompleted/$_bbiTotal',
-                ),
+          label ??
+              (route
+                  ? (value == null
+                        ? settings.text('正在下載', 'Downloading')
+                        : '${(value * 100).round()}%')
+                  : settings.text(
+                      '正在更新轉乘資料 $_bbiCompleted/$_bbiTotal',
+                      'Updating interchange data $_bbiCompleted/$_bbiTotal',
+                    )),
           textAlign: TextAlign.center,
         ),
       ],
@@ -627,7 +636,16 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
                   ),
                   _lastUpdatedText(context, settings, _tdUpdatedAt),
                   _sizeText(context, settings, _tdBytes),
-                  if (_refreshingTd) _progress(context, settings, route: false),
+                  if (_refreshingTd)
+                    _progress(
+                      context,
+                      settings,
+                      route: false,
+                      label: settings.text(
+                        '正在讀取分類資料',
+                        'Reading the route list',
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
