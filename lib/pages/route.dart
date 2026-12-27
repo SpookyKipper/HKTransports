@@ -152,7 +152,11 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
       setState(() => _kmbFilling = false);
       return;
     }
-    final bool sameRoad = listEquals(appStops, bundled);
+    final bool sameRoad = kmbRoadMatches(
+      road: road.stops,
+      bundled: bundled,
+      stopAt: repository.stopById,
+    );
     final Terminal orig = road.orig;
     final Terminal dest = road.dest;
     final bool sameNames =

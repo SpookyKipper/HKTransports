@@ -590,6 +590,45 @@ class KmbRouteRoad {
   final List<KmbRouteStop> stops;
 }
 
+/// Whether [road] is the road [bundled] names, [stopAt] answering an app stop by
+/// its id.
+///
+/// The ids cannot answer it. The app's stop list holds two ids at one pole — the
+/// same name at the same coordinates, twice over — and the slim build keeps
+/// whichever one it reads last, so 290A's inbound road comes back with another id
+/// at three of its forty-two stops although every one of them stands exactly
+/// where the bundled list puts it. Read as another road, the page threw the
+/// bundled entry away and with it the `gtfsId` its alignment is drawn by, and 1319
+/// of KMB's 1590 directions were left joining their stops with straight lines.
+///
+/// Two stops are the same stop when they stand at the same coordinates, within the
+/// distance the join that named the id itself allows.
+bool kmbRoadMatches({
+  required List<KmbRouteStop> road,
+  required List<String> bundled,
+  required StopEntry? Function(String id) stopAt,
+}) {
+  if (road.length != bundled.length) return false;
+  for (int index = 0; index < road.length; index++) {
+    final KmbRouteStop stop = road[index];
+    final String id = bundled[index];
+    if (stop.stopId == id) continue;
+    final StopEntry? appStop = stopAt(id);
+    final double? lat = stop.lat;
+    final double? lng = stop.lng;
+    if (appStop == null || lat == null || lng == null) return false;
+    if (distanceMetersBetween(appStop.lat, appStop.lng, lat, lng) >
+        _samePoleMeters) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// The reach of [_StopIndex], the join that names a stop's id: two stops within
+/// it stand at one pole and are the same stop to the page.
+const double _samePoleMeters = 30;
+
 class KmbRouteDataReader {
   KmbRouteDataReader(this._database);
 
