@@ -274,6 +274,156 @@ void main() {
     expect(groups, hasLength(2));
   });
 
+  test('a departure ending past the plain trip is a row of that direction', () {
+    // B1 towards 天慈 is 落馬洲站 ‧ 福田口岸 to 天慈總站. Its 特別班 ends at
+    // 山水樓, the first eleven stops the same, so the stop that ends it is not on
+    // the plain trip's list at all and the two used to list as `往 天慈` and
+    // `往 媽橫路(山水樓)`.
+    final List<String> road = <String>[
+      'lok ma chau',
+      'ha wan village',
+      'chau tau village',
+      'san tin interchange',
+      'yuen long yau sun street',
+      'yuen long tai tong road',
+      'yuen long police station',
+      'shui pin village',
+      'yuen long park',
+      'tsui sing lau',
+      'tin shui wai police station',
+      'tin tsz bus terminus',
+    ];
+    final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
+      departure(
+        serviceType: '1',
+        number: 'B1',
+        bound: 'I',
+        company: BusCompany.kmb,
+        origEn: 'LOK MA CHAU STATION',
+        destEn: 'TIN TSZ',
+        stops: road,
+      ),
+      departure(
+        serviceType: '2',
+        number: 'B1',
+        bound: 'I',
+        company: BusCompany.kmb,
+        origEn: 'LOK MA CHAU STATION',
+        destEn: 'MA WANG ROAD (SAN SHUI HOUSE)',
+        stops: <String>[...road.sublist(0, 10), 'san shui house'],
+      ),
+    ]);
+    expect(groups, hasLength(1));
+    expect(groups.single.hasVariants, isTrue);
+    expect(groups.single.primary.serviceType, '1');
+    expect(
+      groups.single.routes.map((RouteEntry route) => route.serviceType),
+      <String>['1', '2'],
+    );
+  });
+
+  test('a departure setting off early is a row of that direction', () {
+    // 1M towards 黃泥涌峽 leaves 金鐘 (港鐵 D 出口), calls at 會展站 three stops
+    // later and from there drives the circuit's own road, which used to leave the
+    // circuit — 會展站 to 會展站 — a row of its own beside it.
+    final List<String> circuit = <String>[
+      'exhibition centre',
+      'thomson road',
+      'hennessy road',
+      'wan chai road',
+      'morrison hill road',
+      'wong nai chung road',
+      'happy valley (lower)',
+      'shing woo road',
+      'blue pool road',
+      'tai hang road',
+      'wong nai chung gap road',
+      'tai tam reservoir road',
+      'wong nai chung gap road back',
+      'blue pool road back',
+      'shan kwong road',
+      'happy valley racecourse',
+      'morrison hill road back',
+      'wan chai road back',
+      'exhibition centre',
+    ];
+    final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
+      departure(
+        serviceType: '1',
+        number: '1M',
+        bound: 'O',
+        origEn: 'ADMIRALTY (TAMAR STREET)',
+        destEn: 'HAPPY VALLEY / WONG NAI CHUNG GAP',
+        stops: <String>[
+          'admiralty',
+          'arsenal street',
+          'o\'brien road',
+          ...circuit.sublist(0, 12),
+        ],
+      ),
+      departure(
+        serviceType: '1',
+        number: '1M',
+        bound: 'OI',
+        origEn: 'EXHIBITION CENTRE STATION',
+        destEn: 'EXHIBITION CENTRE STATION',
+        stops: circuit,
+      ),
+      departure(
+        serviceType: '1',
+        number: '1M',
+        bound: 'I',
+        origEn: 'HAPPY VALLEY / WONG NAI CHUNG GAP',
+        destEn: 'EXHIBITION CENTRE STATION',
+        stops: circuit.reversed.toList(),
+      ),
+    ]);
+    expect(groups, hasLength(2));
+    final RouteDepartures outbound = groups.firstWhere(
+      (RouteDepartures group) => group.primary.boundFor(BusCompany.ctb) != 'I',
+    );
+    expect(outbound.hasVariants, isTrue);
+    expect(outbound.routes, hasLength(2));
+    // The plain departure leads; the circuit that comes back to where it set off
+    // does not name the row.
+    expect(outbound.primary.dest.en, 'HAPPY VALLEY / WONG NAI CHUNG GAP');
+    expect(
+      groups
+          .where((RouteDepartures group) => group.routes.length == 1)
+          .single
+          .primary
+          .boundFor(BusCompany.ctb),
+      'I',
+    );
+  });
+
+  test('the way back is not a departure of the way out', () {
+    // Two entries numbering one direction, one of them the road driven backwards
+    // — 84M lists 富安花園 to 樂富 and 樂富 to 富安花園 under the one `O` code.
+    final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
+      departure(
+        serviceType: '1',
+        number: '84M',
+        bound: 'O',
+        company: BusCompany.kmb,
+        origEn: 'CHEVALIER GARDEN',
+        destEn: 'LOK FU',
+        stops: <String>['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      ),
+      departure(
+        serviceType: '3',
+        number: '84M',
+        bound: 'O',
+        company: BusCompany.kmb,
+        origEn: 'LOK FU',
+        destEn: 'CHEVALIER GARDEN',
+        stops: <String>['g', 'f', 'e', 'd', 'c', 'b', 'a'],
+      ),
+    ]);
+    expect(groups, hasLength(2));
+    expect(groups.every((RouteDepartures group) => !group.hasVariants), isTrue);
+  });
+
   test('another operator keeps its variants as departures', () {
     // The same shape under Citybus is a choice: 14 towards 西灣河(嘉亨灣).
     final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[

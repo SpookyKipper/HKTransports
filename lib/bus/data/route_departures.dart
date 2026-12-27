@@ -106,7 +106,9 @@ List<RouteDepartures> groupRouteDepartures(Iterable<RouteEntry> routes) {
 /// towards 大澳, as a plain trip and one that begins at 水口 and skips stops. Two
 /// entries are that direction when a company answering both numbers them the same
 /// way — `O`, `I`, or Citybus' round-trip `OI` counted with `O` — and they run the
-/// same road, one's stops a run of the other's, or go to the same place.
+/// same road, one's stops a run of the other's, or most of them a run once the few
+/// the departure adds at its own ends are left out (see
+/// [_isRunOfIgnoringOwnEnds]), or go to the same place.
 ///
 /// NLB numbers its trips rather than its directions, and its bound codes are not
 /// kept apart: 1 towards 梅窩碼頭 is `O` on the plain trip and `I` on the four
@@ -138,7 +140,9 @@ bool sameDirection(RouteEntry first, RouteEntry second) {
     final List<String> firstStops = first.stops[company] ?? const <String>[];
     final List<String> secondStops = second.stops[company] ?? const <String>[];
     if (_isRunOf(firstStops, secondStops) ||
-        _isRunOf(secondStops, firstStops)) {
+        _isRunOf(secondStops, firstStops) ||
+        _isRunOfIgnoringOwnEnds(firstStops, secondStops) ||
+        _isRunOfIgnoringOwnEnds(secondStops, firstStops)) {
       return true;
     }
   }
@@ -155,14 +159,59 @@ String? _directionCode(String? bound) {
       : code;
 }
 
+/// The share of its own stops a departure keeps of the plain trip's road before
+/// the stops it adds make it another road: four in five.
+const double _minVariantShare = 0.8;
+
+/// The fewest stops that share has to be read over before it means anything:
+/// five.
+const int _minVariantStops = 5;
+
+/// Whether [short] drives [long]'s road, [short] adding a few stops of its own at
+/// its start or at its end.
+///
+/// A departure that ends early ends at a stop the plain trip drives past, so its
+/// stops are not a run of the plain trip's: B1 towards 天慈 is 落馬洲站 ‧ 福田口岸
+/// to 天慈總站, and the 特別班 that ends at 山水樓 shares its first eleven stops
+/// with it — 落馬洲站 to 元朗公園 — and then calls at 山水樓 on the other side of
+/// the road, which left that direction as two rows, `往 天慈` and
+/// `往 媽橫路(山水樓)`. A departure that sets off early adds them at its own start
+/// the same way: 1M towards 黃泥涌峽 leaves 金鐘 (港鐵 D 出口), calls at 會展站 three
+/// stops later, and from there drives the circuit's own seventeen stops to
+/// 大潭水塘道, so the direction read as three rows — one of them the circuit
+/// alone.
+///
+/// A way back is not this: it shares no long run in order with the way out, so
+/// the stops dropped at the ends never line the rest of it up.
+bool _isRunOfIgnoringOwnEnds(List<String> short, List<String> long) {
+  if (short.length < _minVariantStops || long.isEmpty) return false;
+  final int shared = (short.length * _minVariantShare).ceil();
+  final int leastKept = shared < _minVariantStops ? _minVariantStops : shared;
+  for (int kept = short.length; kept >= leastKept; kept--) {
+    // The head of [short], and its tail, as far as it goes along [long].
+    if (_runInside(short, long, 0, kept) ||
+        _runInside(short, long, short.length - kept, short.length)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Whether [short] is [long] as far as it goes: its stops are the start, the
 /// middle or the end of [long], in the same order.
 bool _isRunOf(List<String> short, List<String> long) {
-  if (short.isEmpty || short.length > long.length) return false;
-  for (int start = 0; start + short.length <= long.length; start++) {
+  return _runInside(short, long, 0, short.length);
+}
+
+/// Whether [short]'s stops from [from] up to but not including [to] are [long]'s
+/// stops one after the other and in the same order.
+bool _runInside(List<String> short, List<String> long, int from, int to) {
+  final int length = to - from;
+  if (length <= 0 || length > long.length) return false;
+  for (int start = 0; start + length <= long.length; start++) {
     bool same = true;
-    for (int index = 0; index < short.length; index++) {
-      if (short[index] != long[start + index]) {
+    for (int index = 0; index < length; index++) {
+      if (short[from + index] != long[start + index]) {
         same = false;
         break;
       }
