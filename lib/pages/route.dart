@@ -26,7 +26,7 @@ import 'package:hktransports/bus/eta/citybus_retry.dart';
 import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
 import 'package:hktransports/bus/kmb/kmb_route_list.dart';
 import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
-import 'package:hktransports/bus/kmb/kmb_stop_codes.dart';
+import 'package:hktransports/bus/kmb/kmb_route_stops.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
 import 'package:hktransports/bus/nlb/nlb_timetable_service.dart';
@@ -166,12 +166,27 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
       setState(() => _kmbFilling = false);
       return;
     }
+    // The fares KMB charges from each stop of the road it now drives. Read only
+    // where that road is not the bundled one, because the bundled column answers
+    // the bundled stops and stops short of the new ones: 77's ends at
+    // 太平總站-北區醫院, four stops before 古洞北.
+    final List<String>? kmbFares = sameRoad
+        ? null
+        : _fareColumn(
+            appStops,
+            (await KmbRouteStops.fetch(
+              route,
+              stopCount: appStops.length,
+            )).fares,
+          );
+    if (!mounted) return;
     final RouteEntry filled = _withKmb(
       route,
       sameRoad ? bundled : appStops,
       orig: orig,
       dest: dest,
       sameRoad: sameRoad,
+      kmbFares: kmbFares,
     );
     repository.registerStops(unknown);
     repository.registerRoutes(<RouteEntry>[filled]);
@@ -188,13 +203,16 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
   /// `gtfsId` is the road that list names, so a route KMB has moved keeps
   /// neither: 77's fares stop at 太平總站-北區醫院, and drawing its old
   /// alignment over the new stops would put the bus on a road it no longer
-  /// drives. With no alignment the map joins the stops themselves.
+  /// drives. With no alignment the map joins the stops themselves. Its prices
+  /// come back from [kmbFares], which is KMB's own answer for the road it
+  /// drives, so the column stays.
   RouteEntry _withKmb(
     RouteEntry route,
     List<String> stops, {
     required Terminal orig,
     required Terminal dest,
     required bool sameRoad,
+    required List<String>? kmbFares,
   }) {
     return RouteEntry(
       key: route.key,
@@ -207,14 +225,30 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
       stops: <BusCompany, List<String>>{...route.stops, BusCompany.kmb: stops},
       bound: route.bound,
       seq: stops.length,
-      fares: sameRoad ? route.fares : null,
-      faresHoliday: sameRoad ? route.faresHoliday : null,
+      fares: sameRoad ? route.fares : kmbFares,
+      faresHoliday: sameRoad ? route.faresHoliday : kmbFares,
       freq: route.freq,
       jt: route.jt,
       journeyTimes: route.journeyTimes,
       gtfsId: sameRoad ? route.gtfsId : null,
       nlbId: route.nlbId,
     );
+  }
+
+  /// KMB's fares for [stops], or null unless it prices every stop the page
+  /// draws.
+  ///
+  /// A column that stops early would leave the stops it does not reach looking
+  /// free, and one that skips a stop would price the stop below it as the stop
+  /// above, so a single gap drops the whole column.
+  List<String>? _fareColumn(List<String> stops, Map<int, String> fares) {
+    final List<String> column = <String>[];
+    for (int index = 0; index < stops.length - 1; index++) {
+      final String? fare = fares[index];
+      if (fare == null) return null;
+      column.add(fare);
+    }
+    return column.isEmpty ? null : column;
   }
 
   Future<void> _readCitybusRoute() async {
@@ -536,7 +570,7 @@ class _RoutePageState extends State<_RoutePage> {
     final Map<int, String>? stored = await KmbRouteDataService.instance
         .stopCodes(widget.route);
     final Map<int, String> codes = stored == null || stored.isEmpty
-        ? await KmbStopCodes.fetch(widget.route)
+        ? (await KmbRouteStops.fetch(widget.route)).codes
         : stored;
     if (!mounted || _disposed || codes.isEmpty) return;
     setState(() => _kmbStopCodes = codes);
