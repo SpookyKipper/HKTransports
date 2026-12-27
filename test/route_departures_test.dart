@@ -216,6 +216,64 @@ void main() {
     expect(line.primary.fareAt(4, holiday: false), '12.7');
   });
 
+  test('an NLB direction carrying two bound codes is still one row', () {
+    // 1 towards 梅窩碼頭 is `O` on the plain trip and `I` on the four that skip
+    // stops, which used to list the same number and destination twice.
+    final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
+      departure(
+        serviceType: '1',
+        bound: 'O',
+        number: '1',
+        company: BusCompany.nlb,
+        origEn: 'TAI O',
+        destEn: 'MUI WO FERRY PIER',
+        stops: <String>['tai o', 'bay', 'pier'],
+      ),
+      departure(
+        serviceType: '2',
+        bound: 'I',
+        number: '1',
+        company: BusCompany.nlb,
+        origEn: 'TAI O',
+        destEn: 'MUI WO FERRY PIER',
+        stops: <String>['tai o', 'pier'],
+      ),
+    ]);
+    expect(groups, hasLength(1));
+    expect(groups.single.merged, isTrue);
+    expect(groups.single.primary.stops[BusCompany.nlb], <String>[
+      'tai o',
+      'bay',
+      'pier',
+    ]);
+  });
+
+  test('an NLB way back is a row of its own', () {
+    // Dropping the bound code for NLB must not fold the two ways together: the
+    // way back ends where the other set off.
+    final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
+      departure(
+        serviceType: '1',
+        bound: 'O',
+        number: '1',
+        company: BusCompany.nlb,
+        origEn: 'MUI WO FERRY PIER',
+        destEn: 'TAI O',
+        stops: <String>['pier', 'bay', 'tai o'],
+      ),
+      departure(
+        serviceType: '2',
+        bound: 'I',
+        number: '1',
+        company: BusCompany.nlb,
+        origEn: 'TAI O',
+        destEn: 'MUI WO FERRY PIER',
+        stops: <String>['tai o', 'bay', 'pier'],
+      ),
+    ]);
+    expect(groups, hasLength(2));
+  });
+
   test('another operator keeps its variants as departures', () {
     // The same shape under Citybus is a choice: 14 towards 西灣河(嘉亨灣).
     final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[

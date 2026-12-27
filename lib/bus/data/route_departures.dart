@@ -108,6 +108,13 @@ List<RouteDepartures> groupRouteDepartures(Iterable<RouteEntry> routes) {
 /// way — `O`, `I`, or Citybus' round-trip `OI` counted with `O` — and they run the
 /// same road, one's stops a run of the other's, or go to the same place.
 ///
+/// NLB numbers its trips rather than its directions, and its bound codes are not
+/// kept apart: 1 towards 梅窩碼頭 is `O` on the plain trip and `I` on the four
+/// that skip stops, which split that direction into two rows of the same number
+/// until the code was left out of the comparison for NLB. The destination and
+/// the road still keep the two ways apart, since a way back ends where the other
+/// set off.
+///
 /// Numbers that unrelated minibus routes share are neither: 88M's nine entries
 /// run from 葵芳站 to 青衣南 and from 香港聯合船塢, sharing no stop and no
 /// destination, and stay nine rows.
@@ -121,9 +128,11 @@ bool sameDirection(RouteEntry first, RouteEntry second) {
       first.dest.zh.trim() == second.dest.zh.trim();
   for (final BusCompany company in first.companies) {
     if (!second.companies.contains(company)) continue;
-    final String? one = _directionCode(first.boundFor(company));
-    if (one == null || one != _directionCode(second.boundFor(company))) {
-      continue;
+    if (company != BusCompany.nlb) {
+      final String? one = _directionCode(first.boundFor(company));
+      if (one == null || one != _directionCode(second.boundFor(company))) {
+        continue;
+      }
     }
     if (sameDestination) return true;
     final List<String> firstStops = first.stops[company] ?? const <String>[];
