@@ -625,14 +625,6 @@ class _UpdateDataPageRouteState extends State<UpdateDataPageRoute> {
                     settings.text('九巴/龍運分類資料', 'KMB/LWB route list'),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    settings.text(
-                      '由運輸署路線及收費資料讀取，每週更新',
-                      'Read from the Transport Department routes and fares data, '
-                          'updated weekly',
-                    ),
-                  ),
                   _lastUpdatedText(context, settings, _tdUpdatedAt),
                   _sizeText(context, settings, _tdBytes),
                   if (_refreshingTd) _progress(context, settings, route: false),
