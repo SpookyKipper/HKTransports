@@ -24,9 +24,6 @@ import 'package:hktransports/bus/eta/upstream_walk.dart';
 import 'package:hktransports/bus/eta/bus_position_resolver.dart';
 import 'package:hktransports/bus/eta/citybus_retry.dart';
 import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
-import 'package:hktransports/bus/kmb/kmb_route_list.dart';
-import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
-import 'package:hktransports/bus/kmb/kmb_route_stops.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
 import 'package:hktransports/bus/nlb/nlb_timetable_service.dart';
@@ -99,15 +96,17 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     }
   }
 
-  /// [route] with the road and the name KMB gives it.
+  /// [route] with the road and the name KMB gives it, read from the installed
+  /// file rather than asked for.
   ///
   /// The bundled list lags KMB's road, not only KMB's numbers: 49E is in no
   /// bundled list at all, 77 towards 古洞北 is carried as the fifteen stops it
   /// ran before KMB extended it, and 49 towards 青衣碼頭 as the road it drove
   /// before the rerouting through 九龍灣, so the page named the new destination
-  /// over the old stops. KMB's own stop sequence is what the page draws, each
-  /// stop kept in the app's own terms where the bundled stop list knows it and
-  /// asked of KMB where it does not, and its own name for the direction.
+  /// over the old stops. KMB's own route data is downloaded and kept current by
+  /// the update page, and that file is what the page draws: its stop sequence,
+  /// its name for the direction and what it charges from each stop, with no
+  /// request behind any of it.
   ///
   /// Only a route KMB answers for alone: a jointly operated line keeps the
   /// bundled list, which is the one both operators' rows and ETA reads count
@@ -122,39 +121,40 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     if (route == null || route.companies.length != 1) return;
     if (!route.companies.contains(BusCompany.kmb)) return;
     setState(() => _kmbFilling = true);
-    final KmbRouteRow? row = await KmbRouteListService.instance.rowFor(route);
-    final List<String>? stops = await KmbRouteListService.instance.stopIds(
-      route,
-    );
+    final KmbRouteRoad? road = await KmbRouteDataService.instance.road(route);
+    if (!mounted) return;
+    if (road == null || road.stops.isEmpty) {
+      setState(() => _kmbFilling = false);
+      return;
+    }
     final List<String> appStops = <String>[];
     final List<StopEntry> unknown = <StopEntry>[];
-    for (final String stop in stops ?? const <String>[]) {
-      // KMB's stop ids are the ones the bundled stop list is keyed by, so a stop
-      // the app already holds keeps its name, its code and the cluster it shares
-      // with the other operators' pages.
-      final StopEntry? held = repository.stopById(stop);
+    for (final KmbRouteStop stop in road.stops) {
+      final String? held = repository.stopById(stop.stopId ?? '')?.id;
       if (held != null) {
-        appStops.add(held.id);
+        appStops.add(held);
         continue;
       }
-      final List<String> known = repository.physicalStopIds(
-        BusCompany.kmb,
-        stop,
-      );
-      if (known.isNotEmpty && repository.stopById(known.first) != null) {
-        appStops.add(known.first);
-        continue;
+      // A stop the app's own list does not answer for still stands somewhere on
+      // the road, so it is made a stop of its own from the file's coordinates.
+      final StopEntry? entry = _kmbStopEntry(route, stop);
+      if (entry != null) {
+        unknown.add(entry);
+        appStops.add(entry.id);
       }
-      final StopEntry? entry = await KmbRouteListService.instance.stop(stop);
-      if (entry != null) unknown.add(entry);
-      appStops.add(entry?.id ?? stop);
     }
     if (!mounted) return;
     final List<String> bundled =
         route.stops[BusCompany.kmb] ?? const <String>[];
-    final bool sameRoad = appStops.isEmpty || listEquals(appStops, bundled);
-    final Terminal orig = row?.orig ?? route.orig;
-    final Terminal dest = row?.dest ?? route.dest;
+    // A file built before the schema kept the stop ids cannot place a single
+    // stop, and half a road is not the road: the bundled list stands.
+    if (appStops.length != road.stops.length || appStops.isEmpty) {
+      setState(() => _kmbFilling = false);
+      return;
+    }
+    final bool sameRoad = listEquals(appStops, bundled);
+    final Terminal orig = road.orig;
+    final Terminal dest = road.dest;
     final bool sameNames =
         orig.en == route.orig.en &&
         orig.zh == route.orig.zh &&
@@ -166,20 +166,15 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
       setState(() => _kmbFilling = false);
       return;
     }
-    // The fares KMB charges from each stop of the road it now drives. Read only
-    // where that road is not the bundled one, because the bundled column answers
-    // the bundled stops and stops short of the new ones: 77's ends at
-    // 太平總站-北區醫院, four stops before 古洞北.
+    // The fares the file keeps for the road it names. Read only where that road
+    // is not the bundled one, because the bundled column answers the bundled
+    // stops and stops short of the new ones: 77's ends at 太平總站-北區醫院,
+    // four stops before 古洞北.
     final List<String>? kmbFares = sameRoad
         ? null
-        : _fareColumn(
-            appStops,
-            (await KmbRouteStops.fetch(
-              route,
-              stopCount: appStops.length,
-            )).fares,
-          );
-    if (!mounted) return;
+        : _fareColumn(<String?>[
+            for (final KmbRouteStop stop in road.stops) stop.fare,
+          ]);
     final RouteEntry filled = _withKmb(
       route,
       sameRoad ? bundled : appStops,
@@ -196,6 +191,30 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     });
   }
 
+  /// [stop] as a stop of the app, named and placed from KMB's own file.
+  ///
+  /// The id is the route's own, because the app's stop list holds no stop at
+  /// these coordinates: a stop KMB has opened since the data was bundled. It
+  /// answers this page and nothing else, and the ETA rows keep being read by
+  /// the stop's place on the route.
+  StopEntry? _kmbStopEntry(RouteEntry route, KmbRouteStop stop) {
+    final double? lat = stop.lat;
+    final double? lng = stop.lng;
+    if (lat == null || lng == null) return null;
+    final String nameZh = stop.nameZh.isEmpty ? stop.nameEn : stop.nameZh;
+    final String nameEn = stop.nameEn.isEmpty ? stop.nameZh : stop.nameEn;
+    if (nameZh.isEmpty) return null;
+    return StopEntry(
+      id: 'kmb-${route.route}-${route.serviceType}-${stop.seq}',
+      nameEn: nameEn,
+      displayEn: nameEn,
+      nameZh: nameZh,
+      displayZh: nameZh,
+      lat: lat,
+      lng: lng,
+    );
+  }
+
   /// [route] on KMB's road and under KMB's name, without what described the
   /// bundled road when [sameRoad] is false.
   ///
@@ -204,8 +223,8 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
   /// neither: 77's fares stop at 太平總站-北區醫院, and drawing its old
   /// alignment over the new stops would put the bus on a road it no longer
   /// drives. With no alignment the map joins the stops themselves. Its prices
-  /// come back from [kmbFares], which is KMB's own answer for the road it
-  /// drives, so the column stays.
+  /// come back from [kmbFares], which the file keeps for the road it names, so
+  /// the column stays.
   RouteEntry _withKmb(
     RouteEntry route,
     List<String> stops, {
@@ -235,15 +254,14 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     );
   }
 
-  /// KMB's fares for [stops], or null unless it prices every stop the page
-  /// draws.
+  /// KMB's fares for a road, or null unless every stop the page draws is priced.
   ///
   /// A column that stops early would leave the stops it does not reach looking
   /// free, and one that skips a stop would price the stop below it as the stop
   /// above, so a single gap drops the whole column.
-  List<String>? _fareColumn(List<String> stops, Map<int, String> fares) {
+  List<String>? _fareColumn(List<String?> fares) {
     final List<String> column = <String>[];
-    for (int index = 0; index < stops.length - 1; index++) {
+    for (int index = 0; index < fares.length - 1; index++) {
       final String? fare = fares[index];
       if (fare == null) return null;
       column.add(fare);
@@ -561,18 +579,12 @@ class _RoutePageState extends State<_RoutePage> {
   /// The codes KMB prints beside this route's stops.
   ///
   /// KMB's own route data keeps them at the end of each stop name, so the
-  /// downloaded database answers without a request and the chips are there as
-  /// the page opens. That request is what used to put them on screen a beat
-  /// late, so it survives only for the databases that cannot answer: one built
-  /// before the names were kept, one that is not downloaded, or one that holds
-  /// no code at all for this route.
+  /// installed file answers without a request and the chips are there as the
+  /// page opens.
   Future<void> _resolveKmbStopCodes() async {
-    final Map<int, String>? stored = await KmbRouteDataService.instance
+    final Map<int, String>? codes = await KmbRouteDataService.instance
         .stopCodes(widget.route);
-    final Map<int, String> codes = stored == null || stored.isEmpty
-        ? (await KmbRouteStops.fetch(widget.route)).codes
-        : stored;
-    if (!mounted || _disposed || codes.isEmpty) return;
+    if (!mounted || _disposed || codes == null || codes.isEmpty) return;
     setState(() => _kmbStopCodes = codes);
   }
 

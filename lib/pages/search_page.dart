@@ -7,7 +7,7 @@ import 'package:hktransports/bus/citybus/citybus_routelist_service.dart';
 import 'package:hktransports/bus/data/bus_repository.dart';
 import 'package:hktransports/bus/data/route_departures.dart';
 import 'package:hktransports/bus/kmb/kmb_route_list.dart';
-import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
+import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/route_category.dart';
 import 'package:hktransports/bus/model/route_display_name.dart';
@@ -104,7 +104,8 @@ class _SearchPageState extends State<SearchPage> {
   }) async {
     List<RouteDepartures> resolved = groups;
     if (kmb) {
-      final List<KmbRouteRow>? rows = await KmbRouteListService.instance.rows();
+      final List<KmbRouteRow>? rows = await KmbRouteDataService.instance
+          .routeRows();
       if (rows != null) {
         final List<RouteEntry> bundled = repository.searchRouteNumbers(query);
         final Set<String> bundledKeys = <String>{

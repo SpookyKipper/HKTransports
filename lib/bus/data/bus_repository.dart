@@ -6,7 +6,7 @@ import 'package:hktransports/bus/data/bus_data_updater.dart';
 import 'package:hktransports/bus/data/network_policy.dart';
 import 'package:hktransports/bus/data/route_departures.dart';
 import 'package:hktransports/bus/data/route_search.dart';
-import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
+import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/bus/model/favorite_group.dart';
 import 'package:hktransports/bus/notice/bbi_service.dart';
@@ -28,7 +28,18 @@ class RouteStopRef {
 }
 
 class BusRepository extends ChangeNotifier {
-  BusRepository(this.settings);
+  BusRepository(this.settings) {
+    // A slim KMB file keeps the app's stop id beside every stop, and the app's
+    // stop list is the only place that id exists: the build reads it here.
+    KmbRouteDataService.instance.stopsProvider = () {
+      final BusDatabase? database = _database;
+      if (database == null) return const <(double, double, String)>[];
+      return <(double lat, double lng, String id)>[
+        for (final StopEntry stop in database.stops.values)
+          if (stop.lat != 0 && stop.lng != 0) (stop.lat, stop.lng, stop.id),
+      ];
+    };
+  }
 
   final AppSettings settings;
   final BusDataUpdater updater = BusDataUpdater();
@@ -105,9 +116,6 @@ class BusRepository extends ChangeNotifier {
           notifyListeners();
         },
       );
-      // KMB's own route list is read beside the bundled one, and a data update is
-      // the reader asking for the newest of both.
-      KmbRouteListService.instance.invalidate();
       _database = db;
       _stopIndex = null;
       _status = BusDataStatus.ready;
@@ -123,7 +131,6 @@ class BusRepository extends ChangeNotifier {
   }
 
   Future<BusDatabase> loadDownloaded(BusDatabase db) async {
-    KmbRouteListService.instance.invalidate();
     _database = db;
     _stopIndex = null;
     _status = BusDataStatus.ready;

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hktransports/bus/kmb/kmb_route_data_service.dart';
+import 'package:hktransports/bus/kmb/kmb_route_list.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -129,5 +130,128 @@ void main() {
     );
     expect(reader.serviceDescription(_route(), 'zh'), '經樂華');
     expect(reader.serviceDescription(_route(), 'en'), 'Via Lok Wah');
+  });
+
+  group('the road the file names', () {
+    Database schema10() {
+      final Database database = sqlite3.openInMemory();
+      addTearDown(database.close);
+      database.execute('''
+        CREATE TABLE kmb_stop (
+          route_no TEXT NOT NULL, bound TEXT NOT NULL,
+          stop_seq INTEGER NOT NULL, service_type TEXT NOT NULL,
+          stop_loc1 TEXT, stop_loc2 TEXT, stop_loc3 TEXT,
+          stop_loc_chi1 TEXT, stop_loc_chi2 TEXT, stop_loc_chi3 TEXT,
+          stop_name TEXT, stop_name_chi TEXT,
+          stop_id TEXT, lat TEXT, lng TEXT,
+          normal_fare REAL, air_cond_fare REAL,
+          PRIMARY KEY (route_no, bound, stop_seq, service_type)
+        )
+      ''');
+      database.execute('''
+        CREATE TABLE kmb_bound (
+          route_no TEXT NOT NULL, bound_no INTEGER NOT NULL,
+          service_type TEXT NOT NULL,
+          service_type_desc_eng TEXT, service_type_desc_chi TEXT,
+          origin TEXT, origin_chi TEXT, destination TEXT, destination_chi TEXT,
+          PRIMARY KEY (route_no, bound_no, service_type)
+        )
+      ''');
+      return database;
+    }
+
+    test('reads the stops in order with their ids, codes and fares', () {
+      final Database database = schema10();
+      database.execute('''
+        INSERT INTO kmb_stop VALUES
+          ('87C','1',0,'01','','','','','','','FUNG WONG LENG ESTATE (ND865)','鳳凰嶺邨 (ND865)','A',22.5,114.1,5.8,NULL),
+          ('87C','1',1,'01','','','','','','','HEUNG TSZ ROAD (ND630)','鄉梓路 (ND630)','B',22.51,114.11,5.8,NULL),
+          ('87C','1',999,'01','','','','','','','KWU TUNG NORTH (ND852)','古洞北巴士總站 (ND852)','C',22.52,114.12,0.0,NULL)
+      ''');
+      database.execute('''
+        INSERT INTO kmb_bound VALUES
+          ('87C',1,'01','','','FUNG WONG LENG ESTATE','鳳凰嶺邨','KWU TUNG NORTH','古洞北')
+      ''');
+      final KmbRouteDataReader reading = KmbRouteDataReader(database);
+      addTearDown(reading.dispose);
+
+      final KmbRouteRoad road = reading.road(_route())!;
+      expect(road.orig.zh, '鳳凰嶺邨');
+      expect(road.dest.zh, '古洞北');
+      expect(road.stops.length, 3);
+      expect(road.stops.map((KmbRouteStop stop) => stop.stopId), <String>[
+        'A',
+        'B',
+        'C',
+      ]);
+      expect(road.stops.map((KmbRouteStop stop) => stop.code), <String>[
+        'ND865',
+        'ND630',
+        'ND852',
+      ]);
+      // The terminus charges nothing, so it carries no fare: nobody boards there.
+      expect(road.stops.map((KmbRouteStop stop) => stop.fare), <String?>[
+        '5.8',
+        '5.8',
+        null,
+      ]);
+    });
+
+    test('a stop no app stop stands at keeps no id', () {
+      final Database database = schema10();
+      database.execute('''
+        INSERT INTO kmb_stop VALUES
+          ('87C','1',0,'01','','','','','','','SOMEWHERE (ND1)','某處 (ND1)',NULL,22.5,114.1,5.8,5.8)
+      ''');
+      database.execute('''
+        INSERT INTO kmb_bound VALUES
+          ('87C',1,'01','','','A','甲','B','乙')
+      ''');
+      final KmbRouteDataReader reading = KmbRouteDataReader(database);
+      addTearDown(reading.dispose);
+      expect(reading.road(_route())!.stops.single.stopId, isNull);
+    });
+
+    test('a route the file does not carry has no road', () {
+      final Database database = schema10();
+      database.execute('''
+        INSERT INTO kmb_bound VALUES
+          ('87C',1,'01','','','A','甲','B','乙')
+      ''');
+      final KmbRouteDataReader reading = KmbRouteDataReader(database);
+      addTearDown(reading.dispose);
+      expect(reading.road(_route()), isNull);
+    });
+
+    test('names KMB gives every direction, so the list can draw them', () {
+      final Database database = schema10();
+      database.execute('''
+        INSERT INTO kmb_bound VALUES
+          ('49E',1,'01','','','TSING YI (CHEUNG WANG ESTATE)','青衣(長宏邨)','TSEUNG KWAN O INDUSTRIAL ESTATE','將軍澳工業邨'),
+          ('49E',2,'01','','','TSEUNG KWAN O INDUSTRIAL ESTATE','將軍澳工業邨','TSING YI (CHEUNG WANG ESTATE)','青衣(長宏邨)'),
+          ('87C',6,'01','','','A','甲','B','乙')
+      ''');
+      final KmbRouteDataReader reading = KmbRouteDataReader(database);
+      addTearDown(reading.dispose);
+      final List<KmbRouteRow> rows = reading.routeRows()!;
+      // Bound 6 is the Citybus-provided half of the file, not a KMB direction.
+      expect(rows.length, 2);
+      expect(rows.first.route, '49E');
+      expect(rows.first.bound, 'O');
+      expect(rows.first.serviceType, '1');
+      expect(rows.first.dest.zh, '將軍澳工業邨');
+      expect(rows.last.bound, 'I');
+    });
+
+    test('a file that names no direction answers no rows', () {
+      final Database database = schema10();
+      database.execute('''
+        INSERT INTO kmb_bound VALUES
+          ('87C',1,'01','','','','','','')
+      ''');
+      final KmbRouteDataReader reading = KmbRouteDataReader(database);
+      addTearDown(reading.dispose);
+      expect(reading.routeRows(), isNull);
+    });
   });
 }

@@ -5,6 +5,8 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:hktransports/app/app_config.dart';
+import 'package:hktransports/bus/data/nearby_routes.dart';
+import 'package:hktransports/bus/kmb/kmb_route_list.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 import 'package:hktransports/dataStore/objectbox.dart';
 import 'package:http/http.dart' as http;
@@ -48,8 +50,20 @@ CREATE INDEX IF NOT EXISTS kmb_routeboundmaster_ST_idx
 ON kmb_routeboundmaster_ST (route_no, bound_no, service_type);
 ''';
 
+/// The schema this app builds and reads, stamped into the slim file's
+/// `user_version`.
+///
+/// 10 is the first that answers a route page on its own: it keeps the stop's
+/// place in the app (`stop_id`), where it stands (`lat`, `lng`), what boarding
+/// there costs (`normal_fare`, `air_cond_fare`) and the names KMB gives the
+/// direction (`origin`, `destination`). KMB's own feed carries no stop id — it
+/// numbers a stop by its sequence on a route — so `stop_id` is resolved against
+/// the app's own stop list by coordinates when the slim file is built, which is
+/// the one join between the two.
+const int kmbRouteDataSchema = 10;
+
 /// The slim stop table, which keeps the stop names as well as the address
-/// lines.
+/// lines, and the road the page draws from it.
 ///
 /// KMB prints a code on the pole that appears nowhere else in the data the app
 /// holds: `CHOI MING BUS TERMINUS` in the route-fare list, and the slim
@@ -63,6 +77,8 @@ CREATE TABLE IF NOT EXISTS slim.kmb_stop (
   stop_loc1 TEXT, stop_loc2 TEXT, stop_loc3 TEXT,
   stop_loc_chi1 TEXT, stop_loc_chi2 TEXT, stop_loc_chi3 TEXT,
   stop_name TEXT, stop_name_chi TEXT,
+  stop_id TEXT, lat TEXT, lng TEXT,
+  normal_fare REAL, air_cond_fare REAL,
   PRIMARY KEY (route_no, bound, stop_seq, service_type)
 )''';
 
@@ -71,6 +87,7 @@ CREATE TABLE IF NOT EXISTS slim.kmb_bound (
   route_no TEXT NOT NULL, bound_no INTEGER NOT NULL,
   service_type TEXT NOT NULL,
   service_type_desc_eng TEXT, service_type_desc_chi TEXT,
+  origin TEXT, origin_chi TEXT, destination TEXT, destination_chi TEXT,
   PRIMARY KEY (route_no, bound_no, service_type)
 )''';
 
@@ -111,6 +128,11 @@ class KmbRouteDataService {
   final Directory? _directoryOverride;
   Future<void>? _updateFuture;
   Future<KmbRouteDataReader?>? _readerFuture;
+
+  /// The app's own stops, as the coordinates a slim build resolves KMB's stops
+  /// against. Set where the repository is built; a build that runs without it
+  /// keeps no stop ids, and the pages read the bundled road instead.
+  List<(double lat, double lng, String id)> Function()? stopsProvider;
 
   String? get storedLastUpdate {
     final String? value = sp.getString(_lastUpdateKey)?.trim();
@@ -205,6 +227,20 @@ class KmbRouteDataService {
   /// Null when the answer cannot come from the database, either because it is
   /// not downloaded or because it predates the stop names, so a caller knows to
   /// ask KMB instead of showing nothing.
+  /// The road KMB drives for [route], read from the installed file, or null
+  /// when it is not downloaded or does not carry the route.
+  Future<KmbRouteRoad?> road(RouteEntry route) async {
+    final KmbRouteDataReader? reader = await _reader();
+    return reader?.road(route);
+  }
+
+  /// KMB's own routes, read from the installed file, or null when it is not
+  /// downloaded or names none.
+  Future<List<KmbRouteRow>?> routeRows() async {
+    final KmbRouteDataReader? reader = await _reader();
+    return reader?.routeRows();
+  }
+
   Future<Map<int, String>?> stopCodes(RouteEntry route) async {
     final KmbRouteDataReader? reader = await _reader();
     return reader?.stopCodes(route);
@@ -235,13 +271,16 @@ class KmbRouteDataService {
     await _checkAndUpdate(remote, onProgress);
   }
 
-  /// Whether the file on disk was built for another app version.
+  /// Whether the file on disk was built for another schema.
+  ///
+  /// The schema is the app's own ([kmbRouteDataSchema]), not the one the remote
+  /// config names: the shape of the slim file is what this binary reads, so a
+  /// file of another shape is rebuilt whether or not the config has caught up.
   Future<bool> _schemaIsStale(KmbRouteDataConfig? remote) async {
-    final int schema = remote?.schema ?? 0;
-    if (schema <= 0 || !await isDownloaded()) return false;
+    if (!await isDownloaded()) return false;
     return kmbDatabaseNeedsDownload(
       stored: await storedSchema(),
-      schema: schema,
+      schema: kmbRouteDataSchema,
       downloaded: sp.getInt(_downloadedSchemaKey) ?? 0,
     );
   }
@@ -266,13 +305,27 @@ class KmbRouteDataService {
       );
       await _closeReader();
       if (await newSlim.exists()) await newSlim.delete();
+      final List<(double lat, double lng, String id)> stops =
+          stopsProvider?.call() ?? const <(double, double, String)>[];
       if (_isSlimDatabase(base.path)) {
-        await base.copy(newSlim.path);
+        // A slim file downloaded before this schema is expanded back into the
+        // full tables and rebuilt, so the columns it never kept stay empty
+        // rather than costing the device its whole road. Those empty columns
+        // are filled by the delta that follows.
+        await _buildIncrementalSlimInIsolate(
+          currentPath: base.path,
+          fullPath: '${directory.path}/seed.db.tmp',
+          newSlimPath: newSlim.path,
+          deltaPath: '',
+          schema: kmbRouteDataSchema,
+          stops: stops,
+        );
       } else {
         await _buildSlimFromBaseInIsolate(
           base.path,
           newSlim.path,
-          schema: remote.schema,
+          schema: kmbRouteDataSchema,
+          stops: stops,
         );
       }
       await _replaceDatabase(newSlim);
@@ -280,11 +333,13 @@ class KmbRouteDataService {
           ? remote.lastUpdate
           : _fallbackBaseLastUpdate;
       _storeMetadata(baseline);
-      _storeDownloadedSchema(remote.schema);
+      _storeDownloadedSchema(kmbRouteDataSchema);
       onProgress?.call(0.78);
     } finally {
       if (await base.exists()) await base.delete();
       if (await newSlim.exists()) await newSlim.delete();
+      final File seed = File('${directory.path}/seed.db.tmp');
+      if (await seed.exists()) await seed.delete();
     }
   }
 
@@ -329,7 +384,8 @@ class KmbRouteDataService {
         fullPath: full.path,
         newSlimPath: newSlim.path,
         deltaPath: delta.path,
-        schema: remote?.schema ?? 0,
+        schema: kmbRouteDataSchema,
+        stops: stopsProvider?.call() ?? const <(double, double, String)>[],
       );
       await _replaceDatabase(newSlim);
       _storeMetadata(serverLast);
@@ -491,6 +547,49 @@ class KmbRouteDataService {
   }
 }
 
+/// One stop of a route as KMB's own data describes it.
+class KmbRouteStop {
+  const KmbRouteStop({
+    required this.seq,
+    required this.stopId,
+    required this.nameEn,
+    required this.nameZh,
+    required this.code,
+    required this.lat,
+    required this.lng,
+    required this.fare,
+  });
+
+  final int seq;
+
+  /// The app's own id for the stop standing here, or null when the app holds no
+  /// stop at these coordinates.
+  final String? stopId;
+
+  final String nameEn;
+  final String nameZh;
+  final String? code;
+  final double? lat;
+  final double? lng;
+
+  /// What KMB charges from this stop, or null where it charges nothing (the
+  /// terminus) or the file predates the fares.
+  final String? fare;
+}
+
+/// A route's own road and the names KMB gives its direction.
+class KmbRouteRoad {
+  const KmbRouteRoad({
+    required this.orig,
+    required this.dest,
+    required this.stops,
+  });
+
+  final Terminal orig;
+  final Terminal dest;
+  final List<KmbRouteStop> stops;
+}
+
 class KmbRouteDataReader {
   KmbRouteDataReader(this._database);
 
@@ -580,6 +679,110 @@ class KmbRouteDataReader {
     return values.where((String value) => value.isNotEmpty).toList();
   }
 
+  /// The road KMB drives for [route], or null when the database has none.
+  ///
+  /// This is the whole page's worth of route data with no request behind it:
+  /// the direction's own names, and every stop in order with the id the app
+  /// holds it by, the code on the pole and what boarding there costs. A stop
+  /// the app's stop list does not answer for keeps a null [KmbRouteStop.stopId]
+  /// and is placed by its coordinates.
+  KmbRouteRoad? road(RouteEntry route) {
+    final int? bound = _kmbBound(route.boundFor(BusCompany.kmb));
+    if (bound == null || !route.companies.contains(BusCompany.kmb)) return null;
+    final String number = route.route.trim().toUpperCase();
+    final String serviceType = _kmbServiceType(route.serviceType);
+    final ResultSet rows = _database.select(
+      '''
+      SELECT stop_seq, stop_id, stop_name, stop_name_chi, lat, lng,
+             normal_fare, air_cond_fare
+      FROM kmb_stop
+      WHERE route_no = ? AND bound = ? AND service_type = ?
+      ORDER BY stop_seq
+      ''',
+      <Object?>[number, bound.toString(), serviceType],
+    );
+    if (rows.isEmpty) return null;
+    final List<KmbRouteStop> stops = <KmbRouteStop>[];
+    for (final Row row in rows) {
+      final double? lat = double.tryParse(_text(row['lat']));
+      final double? lng = double.tryParse(_text(row['lng']));
+      final String nameEn = _text(row['stop_name']);
+      final String nameZh = _text(row['stop_name_chi']);
+      stops.add(
+        KmbRouteStop(
+          seq: int.tryParse(_text(row['stop_seq'])) ?? stops.length,
+          stopId: _emptyToNull(_text(row['stop_id'])),
+          nameEn: nameEn,
+          nameZh: nameZh,
+          code: stopCodeInName(nameEn) ?? stopCodeInName(nameZh),
+          lat: lat,
+          lng: lng,
+          fare: _kmbFare(row['normal_fare']) ?? _kmbFare(row['air_cond_fare']),
+        ),
+      );
+    }
+    final ResultSet names = _database.select(
+      '''
+      SELECT origin, origin_chi, destination, destination_chi
+      FROM kmb_bound
+      WHERE route_no = ? AND bound_no = ? AND service_type = ?
+      LIMIT 1
+      ''',
+      <Object?>[number, bound, serviceType],
+    );
+    final Row? name = names.isEmpty ? null : names.first;
+    final Terminal orig = Terminal(
+      en: _text(name?['origin']),
+      zh: _text(name?['origin_chi']),
+    );
+    final Terminal dest = Terminal(
+      en: _text(name?['destination']),
+      zh: _text(name?['destination_chi']),
+    );
+    return KmbRouteRoad(
+      orig: orig.en.isEmpty && orig.zh.isEmpty ? route.orig : orig,
+      dest: dest.en.isEmpty && dest.zh.isEmpty ? route.dest : dest,
+      stops: stops,
+    );
+  }
+
+  /// KMB's own routes, as the search list draws them, or null when the database
+  /// names none.
+  ///
+  /// A file built before the direction names were kept names none, and the list
+  /// keeps the bundled rows rather than blank ones.
+  List<KmbRouteRow>? routeRows() {
+    final ResultSet rows = _database.select('''
+      SELECT route_no, bound_no, service_type, origin, origin_chi,
+             destination, destination_chi
+      FROM kmb_bound
+      WHERE bound_no IN (1, 2)
+      ORDER BY route_no
+      ''');
+    final List<KmbRouteRow> list = <KmbRouteRow>[];
+    for (final Row row in rows) {
+      final String originEn = _text(row['origin']);
+      final String originZh = _text(row['origin_chi']);
+      final String destEn = _text(row['destination']);
+      final String destZh = _text(row['destination_chi']);
+      if (originEn.isEmpty && originZh.isEmpty) continue;
+      if (destEn.isEmpty && destZh.isEmpty) continue;
+      final String bound = _text(row['bound_no']) == '2' ? 'I' : 'O';
+      list.add(
+        KmbRouteRow(
+          route: _text(row['route_no']).toUpperCase(),
+          bound: bound,
+          serviceType: _text(
+            row['service_type'],
+          ).replaceFirst(RegExp(r'^0+(?=\d)'), ''),
+          orig: Terminal(en: originEn, zh: originZh),
+          dest: Terminal(en: destEn, zh: destZh),
+        ),
+      );
+    }
+    return list.isEmpty ? null : list;
+  }
+
   String? serviceDescription(RouteEntry route, String language) {
     final int? bound = _kmbBound(route.boundFor(BusCompany.kmb));
     if (bound == null || !route.companies.contains(BusCompany.kmb)) {
@@ -624,6 +827,21 @@ class KmbRouteDataReader {
   }
 
   void dispose() => _database.close();
+}
+
+String? _emptyToNull(String value) =>
+    value.trim().isEmpty ? null : value.trim();
+
+/// A fare column as the app writes it: `5.8`, `15.7`, and `8` for a whole
+/// dollar. Null for nothing, which is what KMB reports at a stop it charges
+/// nothing at.
+String? _kmbFare(Object? value) {
+  final double? fare = double.tryParse(_text(value));
+  if (fare == null || fare <= 0) return null;
+  return fare
+      .toStringAsFixed(2)
+      .replaceFirst(RegExp(r'0+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
 }
 
 int? _kmbBound(String? value) {
@@ -716,9 +934,10 @@ Future<void> _buildSlimFromBaseInIsolate(
   String basePath,
   String slimPath, {
   required int schema,
+  required List<(double lat, double lng, String id)> stops,
 }) {
   return Isolate.run(
-    () => _buildSlimFromBase(basePath, slimPath, schema: schema),
+    () => _buildSlimFromBase(basePath, slimPath, schema: schema, stops: stops),
   );
 }
 
@@ -728,6 +947,7 @@ Future<void> _buildIncrementalSlimInIsolate({
   required String newSlimPath,
   required String deltaPath,
   required int schema,
+  required List<(double lat, double lng, String id)> stops,
 }) {
   return Isolate.run(
     () => _buildIncrementalSlim(
@@ -736,6 +956,7 @@ Future<void> _buildIncrementalSlimInIsolate({
       newSlimPath: newSlimPath,
       deltaPath: deltaPath,
       schema: schema,
+      stops: stops,
     ),
   );
 }
@@ -744,6 +965,7 @@ Future<void> _buildSlimFromBase(
   String basePath,
   String slimPath, {
   required int schema,
+  required List<(double lat, double lng, String id)> stops,
 }) async {
   final Database base = sqlite3.open(basePath);
   try {
@@ -755,7 +977,7 @@ Future<void> _buildSlimFromBase(
     if (!valid) {
       throw const KmbRouteDataException('KMB base database has no route table');
     }
-    _createSlimDatabase(base, slimPath, schema);
+    _createSlimDatabase(base, slimPath, schema, stops);
   } finally {
     base.close();
   }
@@ -767,78 +989,145 @@ Future<void> _buildIncrementalSlim({
   required String newSlimPath,
   required String deltaPath,
   required int schema,
+  required List<(double lat, double lng, String id)> stops,
 }) async {
   final Database full = sqlite3.open(fullPath);
   try {
     full.execute(_fullStopSchema);
     full.execute(_fullBoundSchema);
     full.execute('ATTACH DATABASE ? AS old', <Object?>[currentPath]);
-    // A slim database downloaded before the stop names were kept has no
-    // `stop_name` column, and its delta updates never bring one: the names
-    // arrive with the next full download. Reading the columns first keeps that
-    // update working instead of failing on a missing column.
-    final bool keepsNames = full
+    // A slim database downloaded under an older schema lacks the columns that
+    // were added since, and its delta updates never bring them: those arrive
+    // with the next full download. Reading the columns first keeps the update
+    // working instead of failing on a missing one, and leaves what the file
+    // never kept empty rather than filling it with a made-up answer.
+    final Set<String> stopColumns = full
         .select('PRAGMA old.table_info(kmb_stop)')
         .map((Row row) => row['name'].toString())
-        .contains('stop_name');
+        .toSet();
+    final Set<String> boundColumns = full
+        .select('PRAGMA old.table_info(kmb_bound)')
+        .map((Row row) => row['name'].toString())
+        .toSet();
+    String kept(String column, String fallback) =>
+        stopColumns.contains(column) ? column : '$fallback AS $column';
+    String keptBound(String column) =>
+        boundColumns.contains(column) ? column : "'' AS $column";
     full.execute('''
       INSERT INTO kmb_routestopfile_ST
         (route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
          stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
-         stop_name, stop_name_chi)
+         stop_name, stop_name_chi, lat, lng, normal_fare, air_cond_fare)
       SELECT route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
              stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
-             ${keepsNames ? 'stop_name, stop_name_chi' : "'' AS stop_name, '' AS stop_name_chi"}
+             ${kept('stop_name', "''")}, ${kept('stop_name_chi', "''")},
+             ${kept('lat', "''")}, ${kept('lng', "''")},
+             ${kept('normal_fare', '0')}, ${kept('air_cond_fare', '0')}
       FROM old.kmb_stop
       ''');
     full.execute('''
       INSERT INTO kmb_routeboundmaster_ST
         (route_no, bound_no, service_type, service_type_desc_eng,
-         service_type_desc_chi)
+         service_type_desc_chi, origin, origin_chi, destination,
+         destination_chi)
       SELECT route_no, bound_no, service_type, service_type_desc_eng,
-             service_type_desc_chi
+             service_type_desc_chi, ${keptBound('origin')},
+             ${keptBound('origin_chi')}, ${keptBound('destination')},
+             ${keptBound('destination_chi')}
       FROM old.kmb_bound
       ''');
     full.execute('DETACH DATABASE old');
     full.execute(_fullStopIndexes);
-    await _applyDelta(full, deltaPath);
-    _createSlimDatabase(full, newSlimPath, schema);
+    if (deltaPath.isNotEmpty) await _applyDelta(full, deltaPath);
+    _createSlimDatabase(full, newSlimPath, schema, stops);
   } finally {
     full.close();
   }
 }
 
-/// Writes the slim database, stamped with the app version code its schema
-/// belongs to.
+/// Writes the slim database, stamped with the schema it belongs to.
 ///
 /// The stamp travels with the file so a device can tell an older one from a
 /// newer one without a second source of truth, and a file rebuilt here from a
-/// delta keeps the stamp of the version that defines its shape.
-void _createSlimDatabase(Database source, String slimPath, int schema) {
+/// delta keeps the stamp of the schema that defines its shape.
+///
+/// [stops] is the app's own stop list, which is the only place a stop id exists:
+/// a KMB row names a stop by its sequence and coordinates, so the id is taken
+/// from the stop standing at those coordinates. A row no stop answers for keeps
+/// no id, and the page reads that road from the bundled list instead.
+void _createSlimDatabase(
+  Database source,
+  String slimPath,
+  int schema,
+  List<(double lat, double lng, String id)> stops,
+) {
   final File slimFile = File(slimPath);
   if (slimFile.existsSync()) slimFile.deleteSync();
   source.execute('ATTACH DATABASE ? AS slim', <Object?>[slimPath]);
   try {
     source.execute(_slimStopSchema);
     source.execute(_slimBoundSchema);
-    source.execute('''
-      INSERT OR REPLACE INTO slim.kmb_stop
-        (route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
-         stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
-         stop_name, stop_name_chi)
-      SELECT route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
-             stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
-             stop_name, stop_name_chi
-      FROM main.kmb_routestopfile_ST
-      ''');
-    source.execute('''
-      INSERT OR REPLACE INTO slim.kmb_bound
-        (route_no, bound_no, service_type, service_type_desc_eng,
-         service_type_desc_chi)
-      SELECT route_no, bound_no, service_type, service_type_desc_eng,
-             service_type_desc_chi
-      FROM main.kmb_routeboundmaster_ST
-      ''');
+    source.execute('BEGIN IMMEDIATE');
+    try {
+      final _StopIndex index = _StopIndex(stops);
+      final ResultSet rows = source.select('''
+        SELECT route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
+               stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
+               stop_name, stop_name_chi, lat, lng, normal_fare, air_cond_fare
+        FROM main.kmb_routestopfile_ST
+        ''');
+      final PreparedStatement insert = source.prepare('''
+        INSERT OR REPLACE INTO slim.kmb_stop
+          (route_no, bound, stop_seq, service_type, stop_loc1, stop_loc2,
+           stop_loc3, stop_loc_chi1, stop_loc_chi2, stop_loc_chi3,
+           stop_name, stop_name_chi, stop_id, lat, lng,
+           normal_fare, air_cond_fare)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ''');
+      try {
+        for (final Row row in rows) {
+          final String lat = _text(row['lat']);
+          final String lng = _text(row['lng']);
+          insert.execute(<Object?>[
+            row['route_no'],
+            row['bound'],
+            row['stop_seq'],
+            row['service_type'],
+            row['stop_loc1'],
+            row['stop_loc2'],
+            row['stop_loc3'],
+            row['stop_loc_chi1'],
+            row['stop_loc_chi2'],
+            row['stop_loc_chi3'],
+            row['stop_name'],
+            row['stop_name_chi'],
+            index.idAt(lat, lng),
+            lat,
+            lng,
+            row['normal_fare'],
+            row['air_cond_fare'],
+          ]);
+        }
+      } finally {
+        insert.close();
+      }
+      source.execute('''
+        INSERT OR REPLACE INTO slim.kmb_bound
+          (route_no, bound_no, service_type, service_type_desc_eng,
+           service_type_desc_chi, origin, origin_chi, destination,
+           destination_chi)
+        SELECT route_no, bound_no, service_type, service_type_desc_eng,
+               service_type_desc_chi, origin, origin_chi, destination,
+               destination_chi
+        FROM main.kmb_routeboundmaster_ST
+        ''');
+      source.execute('COMMIT');
+    } catch (_) {
+      try {
+        source.execute('ROLLBACK');
+      } catch (_) {}
+      rethrow;
+    }
   } finally {
     if (schema > 0) source.execute('PRAGMA slim.user_version = $schema');
     source.execute('DETACH DATABASE slim');
@@ -848,6 +1137,68 @@ void _createSlimDatabase(Database source, String slimPath, int schema) {
     slim.execute('VACUUM');
   } finally {
     slim.close();
+  }
+}
+
+/// The app's stops, on a grid coarse enough to look in a few cells.
+///
+/// KMB's route data and the app's stop list describe the same poles, so a KMB
+/// stop is the app stop standing at its coordinates: the nearest one within
+/// [_radius], which covers the platforms of one cluster without reaching the
+/// stop next along the road.
+class _StopIndex {
+  _StopIndex(List<(double lat, double lng, String id)> stops) {
+    for (final (double lat, double lng, String id) in stops) {
+      if (lat == 0 || lng == 0) continue;
+      _cells
+          .putIfAbsent(
+            _key(lat, lng),
+            () => <(double lat, double lng, String id)>[],
+          )
+          .add((lat, lng, id));
+    }
+  }
+
+  static const double _radius = 30;
+
+  final Map<String, List<(double, double, String)>> _cells =
+      <String, List<(double, double, String)>>{};
+
+  /// The app's stop standing at [lat], [lng], or null when none does.
+  String? idAt(String lat, String lng) {
+    final double? latitude = double.tryParse(lat.trim());
+    final double? longitude = double.tryParse(lng.trim());
+    if (latitude == null || longitude == null) return null;
+    String? best;
+    double bestDistance = _radius;
+    for (int dLat = -1; dLat <= 1; dLat++) {
+      for (int dLng = -1; dLng <= 1; dLng++) {
+        final List<(double, double, String)>? cell =
+            _cells[_key(latitude + dLat * _cell, longitude + dLng * _cell)];
+        if (cell == null) continue;
+        for (final (double stopLat, double stopLng, String id) in cell) {
+          final double distance = distanceMetersBetween(
+            latitude,
+            longitude,
+            stopLat,
+            stopLng,
+          );
+          if (distance > bestDistance) continue;
+          bestDistance = distance;
+          best = id;
+        }
+      }
+    }
+    return best;
+  }
+
+  /// A thousandth of a degree, about 110 m: a stop is never more than one cell
+  /// away from the cell its coordinates fall in, so the nine cells around it
+  /// hold every candidate within [_radius].
+  static const double _cell = 0.001;
+
+  String _key(double lat, double lng) {
+    return '${(lat / _cell).floor()}:${(lng / _cell).floor()}';
   }
 }
 

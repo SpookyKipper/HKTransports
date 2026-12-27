@@ -1,11 +1,6 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hktransports/bus/kmb/kmb_route_list.dart';
-import 'package:hktransports/bus/kmb/kmb_route_list_service.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 
 KmbRouteRow kmbRow({
   String route = '77',
@@ -52,10 +47,6 @@ RouteEntry bundledEntry({
     seq: 2,
   );
 }
-
-const Map<String, String> _jsonHeaders = <String, String>{
-  'content-type': 'application/json; charset=utf-8',
-};
 
 void main() {
   test('a direction is named the way KMB names it', () {
@@ -160,95 +151,5 @@ void main() {
       bundled: const <RouteEntry>[],
     );
     expect(rows.map((RouteEntry route) => route.route), <String>['49', '49E']);
-  });
-
-  group('KMB route list service', () {
-    test('reads its rows, its stop sequence and a stop it names', () async {
-      final MockClient mock = MockClient((http.Request request) async {
-        final String path = request.url.path;
-        if (path.endsWith('/route/')) {
-          return http.Response(
-            jsonEncode(<String, Object>{
-              'data': <Object>[
-                <String, Object>{
-                  'route': '49E',
-                  'bound': 'O',
-                  'service_type': '1',
-                  'orig_en': 'TSING YI (CHEUNG WANG ESTATE)',
-                  'orig_tc': '青衣(長宏邨)',
-                  'orig_sc': '青衣(长宏邨)',
-                  'dest_en': 'TSEUNG KWAN O INDUSTRIAL ESTATE',
-                  'dest_tc': '將軍澳工業邨',
-                  'dest_sc': '将军澳工业邨',
-                },
-              ],
-            }),
-            200,
-            headers: _jsonHeaders,
-          );
-        }
-        if (path.contains('/route-stop/')) {
-          return http.Response(
-            jsonEncode(<String, Object>{
-              'data': <Object>[
-                <String, Object>{'seq': '2', 'stop': 'SECOND'},
-                <String, Object>{'seq': '1', 'stop': 'FIRST'},
-              ],
-            }),
-            200,
-            headers: _jsonHeaders,
-          );
-        }
-        return http.Response(
-          jsonEncode(<String, Object>{
-            'data': <String, Object>{
-              'stop': 'FIRST',
-              'name_en': 'CHEUNG WANG BUS TERMINUS',
-              'name_tc': '長宏巴士總站',
-              'lat': '22.357376',
-              'long': '114.096235',
-            },
-          }),
-          200,
-          headers: _jsonHeaders,
-        );
-      });
-      final KmbRouteListService service = KmbRouteListService(client: mock);
-      final List<KmbRouteRow>? rows = await service.rows();
-      expect(rows, hasLength(1));
-      expect(rows!.single.route, '49E');
-      expect(rows.single.dest.zh, '將軍澳工業邨');
-
-      final RouteEntry route = RouteEntry(
-        key: rows.single.key,
-        slug: rows.single.slug,
-        route: '49E',
-        serviceType: '1',
-        companies: const <BusCompany>[BusCompany.kmb],
-        orig: rows.single.orig,
-        dest: rows.single.dest,
-        stops: const <BusCompany, List<String>>{},
-        bound: <BusCompany, String>{BusCompany.kmb: 'O'},
-        seq: 0,
-      );
-      // The endpoint names the direction in words, and the answer is in
-      // sequence order whatever order it arrived in.
-      expect(await service.stopIds(route), <String>['FIRST', 'SECOND']);
-
-      final StopEntry? stop = await service.stop('FIRST');
-      expect(stop?.nameZh, '長宏巴士總站');
-      expect(stop?.lat, closeTo(22.357376, 0.000001));
-      expect(stop?.id, 'FIRST');
-    });
-
-    test('an answer it cannot read is no answer', () async {
-      final KmbRouteListService service = KmbRouteListService(
-        client: MockClient((http.Request request) async {
-          return http.Response('not json', 500);
-        }),
-      );
-      expect(await service.rows(), isNull);
-      expect(await service.stop('FIRST'), isNull);
-    });
   });
 }
