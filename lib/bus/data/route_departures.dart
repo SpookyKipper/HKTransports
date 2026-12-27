@@ -98,6 +98,43 @@ List<RouteDepartures> groupRouteDepartures(Iterable<RouteEntry> routes) {
   ];
 }
 
+/// Citybus' own rows gathered into the rows the list shows, one per number and
+/// bound.
+///
+/// Citybus names a departure after its own headboard and a via trip calls at
+/// stops the plain trip drives past, so neither the name nor a run of the plain
+/// trip's stops gathers two of them (see [sameDirection]): 20A towards 啟德郵輪碼頭
+/// is published as 高鐵西九龍站 (經:旺角) to 啟德郵輪碼頭 (經:旺角), once plain and
+/// again as `特別班次，經沐安街` in the other's stops, so the number read four rows
+/// where Citybus has two directions.
+///
+/// Citybus answers with the direction itself — its `BOUND`, `O` or `I`, its round
+/// trip `OI` counted with `O` — so its own rows are gathered by number and bound
+/// and nothing else decides. A row it gives no direction for cannot be put with
+/// another and stays a row of its own.
+List<RouteDepartures> groupCitybusDepartures(Iterable<RouteEntry> routes) {
+  final Map<String, List<RouteEntry>> grouped = <String, List<RouteEntry>>{};
+  final List<RouteEntry> undirected = <RouteEntry>[];
+  for (final RouteEntry route in routes) {
+    final String? direction = _directionCode(route.boundFor(BusCompany.ctb));
+    if (direction == null) {
+      undirected.add(route);
+      continue;
+    }
+    grouped
+        .putIfAbsent(
+          '${route.route.trim().toUpperCase()}|$direction',
+          () => <RouteEntry>[],
+        )
+        .add(route);
+  }
+  return <RouteDepartures>[
+    for (final List<RouteEntry> group in grouped.values) departuresFor(group),
+    for (final RouteEntry route in undirected)
+      departuresFor(<RouteEntry>[route]),
+  ];
+}
+
 /// Whether [first] and [second] are one direction of one number.
 ///
 /// A number is published more than once in one direction: as the plain trip and

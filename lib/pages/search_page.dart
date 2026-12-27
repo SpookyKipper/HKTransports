@@ -136,12 +136,10 @@ class _SearchPageState extends State<SearchPage> {
     }
     if (citybus) {
       // Citybus' own rows are the Citybus rows: the bundled entries for a number
-      // are not drawn beside them. They are also the only ones that know a
-      // special trip is a trip of the line rather than a line of its own — 20A's
-      // 經旺角 departure is named after a different destination in the bundled
-      // list, so grouping that list first left it as a row of its own — and the
-      // rows Citybus answers with are grouped here, after the swap.
+      // are not drawn beside them. A row Citybus does not answer for — a 九巴
+      // departure of a jointly operated number — is the row it already was.
       final List<RouteEntry> own = <RouteEntry>[];
+      final List<RouteDepartures> unanswered = <RouteDepartures>[];
       for (final RouteDepartures group in resolved) {
         final ({List<RouteEntry> routes, String? destination}) answer =
             await CitybusRoutelistService.instance.departuresFor(
@@ -149,18 +147,25 @@ class _SearchPageState extends State<SearchPage> {
               language,
               group.routes,
             );
-        final List<RouteEntry> routes = answer.routes.isEmpty
-            ? group.routes
-            : answer.routes;
-        own.addAll(
-          await CitybusRoutelistService.instance.uniqueDepartures(
-            routes,
-            language,
-          ),
-        );
+        if (answer.routes.isEmpty) {
+          unanswered.add(group);
+          continue;
+        }
+        own.addAll(answer.routes);
       }
-      own.sort(compareRoutes);
-      resolved = groupRouteDepartures(own);
+      if (own.isNotEmpty) {
+        // One departure per Citybus row. A bundled departure that works part of
+        // a row answers that row as well, so the same row arrives once per
+        // bundled departure until it is taken out.
+        final List<RouteEntry> unique = await CitybusRoutelistService.instance
+            .uniqueDepartures(own, language);
+        resolved =
+            <RouteDepartures>[...groupCitybusDepartures(unique), ...unanswered]
+              ..sort(
+                (RouteDepartures first, RouteDepartures second) =>
+                    compareRoutes(first.primary, second.primary),
+              );
+      }
     }
     if (!mounted || key != _proprietaryGroupsKey) return;
     setState(() => _proprietaryGroups = resolved);

@@ -434,4 +434,62 @@ void main() {
     expect(groups.single.merged, isFalse);
     expect(groups.single.partialStopIds, isEmpty);
   });
+
+  test('Citybus rows are one row per number and bound', () {
+    // 20A's own rows: towards 啟德郵輪碼頭 a plain one and `特別班次，經沐安街`,
+    // named after their own 經:旺角 headboards and driving stops the other does
+    // not, so the names and the roads split the direction in two.
+    final List<RouteDepartures> groups = groupCitybusDepartures(<RouteEntry>[
+      departure(
+        serviceType: '1',
+        number: '20A',
+        bound: 'I',
+        origEn: 'WEST KOWLOON STATION (VIA MONG KOK)',
+        destEn: 'KAI TAK CRUISE TERMINAL (VIA MONG KOK)',
+        stops: <String>['a', 'b', 'c'],
+      ),
+      departure(
+        serviceType: '2',
+        number: '20A',
+        bound: 'I',
+        origEn: 'WEST KOWLOON STATION (VIA MONG KOK)',
+        destEn: 'KAI TAK CRUISE TERMINAL (VIA MONG KOK)',
+        stops: <String>['a', 'muk on', 'b', 'c'],
+      ),
+      departure(
+        serviceType: '1',
+        number: '20A',
+        bound: 'O',
+        origEn: 'KAI TAK CRUISE TERMINAL (VIA MONG KOK)',
+        destEn: 'WEST KOWLOON STATION (VIA MONG KOK)',
+        stops: <String>['c', 'b', 'a'],
+      ),
+      departure(
+        serviceType: '2',
+        number: '20A',
+        bound: 'O',
+        origEn: 'KAI TAK CRUISE TERMINAL (VIA MONG KOK)',
+        destEn: 'WEST KOWLOON STATION (VIA MONG KOK)',
+        stops: <String>['c', 'muk on', 'b', 'a'],
+      ),
+    ]);
+    expect(groups, hasLength(2));
+    expect(groups.map((RouteDepartures group) => group.routes.length), <int>[
+      2,
+      2,
+    ]);
+    // The plain departure of each direction leads it.
+    expect(
+      groups.every((RouteDepartures group) => !group.primary.isSpecial),
+      isTrue,
+    );
+  });
+
+  test('a Citybus row with no direction stays a row of its own', () {
+    final List<RouteDepartures> groups = groupCitybusDepartures(<RouteEntry>[
+      departure(serviceType: '1', number: '20A', bound: ''),
+      departure(serviceType: '1', number: '20A', bound: ''),
+    ]);
+    expect(groups, hasLength(2));
+  });
 }
