@@ -608,12 +608,17 @@ class KmbRouteDataReader {
       ),
     );
     if (!_isNormalDescription(selected)) return selected;
+    // A Chinese page is not given KMB's English wording for a trip. 63 of its
+    // rows describe one in English and have nothing beside it — 41A's and X42C's
+    // plain trip read `Express`, 8P's and 110's read `Circular`, 102P's read
+    // `Peak Special` — and that string on a page written in Chinese reads as a
+    // fault rather than as the operator's own wording. The English page still
+    // takes the Chinese name where that is the only one KMB wrote: PB1's trips
+    // are `Normal` in English against 星期六日及公眾假期, and nothing else names
+    // them.
+    if (language != 'en') return null;
     final String other = _stripDescriptionBrackets(
-      _text(
-        language == 'en'
-            ? row['service_type_desc_chi']
-            : row['service_type_desc_eng'],
-      ),
+      _text(row['service_type_desc_chi']),
     );
     return _isNormalDescription(other) ? null : other;
   }

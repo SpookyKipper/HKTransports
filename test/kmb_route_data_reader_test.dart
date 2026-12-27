@@ -81,6 +81,16 @@ void main() {
     expect(reader.serviceDescription(_route(), 'en'), '特別班次');
   });
 
+  test('a Chinese page is not shown an English wording', () {
+    // 63 KMB rows describe a trip in English only: X42C's and 41A's plain trip
+    // read `Express`, 8P's reads `Circular`.
+    db.execute(
+      "UPDATE kmb_bound SET service_type_desc_eng = 'Express', service_type_desc_chi = ''",
+    );
+    expect(reader.serviceDescription(_route(), 'zh'), isNull);
+    expect(reader.serviceDescription(_route(), 'en'), 'Express');
+  });
+
   test('reports no codes when the database predates the stop names', () {
     expect(reader.stopCodes(_route()), isNull);
   });
