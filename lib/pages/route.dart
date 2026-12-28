@@ -2815,14 +2815,19 @@ class _EtaLine extends StatelessWidget {
     // wording of its own still says the trip its bus runs, when that is another
     // trip than the page's: B10 towards 皇崗口岸 reads `不經青衣` under the
     // departures numbered `04`.
+    final String? rowWording = trailingEtaRemark(eta, settings.language);
     final String? note =
-        trailingEtaRemark(eta, settings.language) ??
+        rowWording ??
         rowTripDescription(
           eta,
           int.tryParse(route.serviceType.trim()),
           tripWording,
         );
-    final String placedRemark = note == null ? remark : '';
+    // Only the row's own wording leaves the row for the line underneath. A trip
+    // named under the row says nothing about the state the row is in, so its
+    // `預定班次` stays where it is: B10's first departures towards 皇崗口岸 read
+    // `預定班次` and are numbered `04`, and that would have blanked the row.
+    final String placedRemark = rowWording == null ? remark : '';
 
     // The note is the row's own second line rather than a row of its own, so
     // the row keeps the gap above it and gives up the one it would keep from the
