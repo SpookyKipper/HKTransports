@@ -182,8 +182,9 @@ class _RouteEtaViewState extends State<RouteEtaView> {
       return const M3ELoadingIndicator(size: 24);
     }
     if (etas.isEmpty) {
-      // A route with no departure at all still explains itself, for example
-      // `此路線只於星期一至五提供服務`, instead of a bare `--`.
+      // A route with no departure at all still explains itself when the feed's
+      // wording is another operator's, for example `此路線只於星期一至五提供服務`.
+      // KMB's own reason stays on the route page: see [compactNoDepartureLabel].
       BusEta? notice;
       for (final BusEta eta in all) {
         if (eta.isNoDeparture) {
@@ -191,9 +192,11 @@ class _RouteEtaViewState extends State<RouteEtaView> {
           break;
         }
       }
-      final String text =
-          notice?.remark(context.read<AppSettings>().language) ?? '';
-      if (text.isNotEmpty) {
+      final String text = compactNoDepartureLabel(
+        notice,
+        context.read<AppSettings>().language,
+      );
+      if (text.isNotEmpty && text != '--') {
         return Text(
           text,
           maxLines: 2,

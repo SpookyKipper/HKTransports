@@ -75,6 +75,12 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 - The names are KMB's route data, so the KMB route database toggle owns them: with it off no row names a trip and no file is read.
 - Brackets and language are one function (`_tripWording`): `(不經青衣)` prints `不經青衣`, a Chinese page is not given KMB's English-only wording (41A and X42C `Express`, 8P and 110 `Circular`, 102P `Peak Special`), and the English page still takes the Chinese name where that is the only one KMB wrote (PB1 `Normal` against 星期六日及公眾假期).
 
+### Fares and notices
+
+- A KMB notice whose title says 車費詳情 / `Fare Details` (96 and 19 list `96 車費詳情`, `19 車費詳情`) or 八達通及電子支付分段收費 / `Octopus and E-payment Section Fare` is a fare rather than a change to the route. The fares tab holds both, the fare details above the section fare and both above the interchange discounts, and the notices tab lists neither.
+- 修訂行車時間表 / `Frequency Adjustment` is a service change like a diversion: 62P and 68X list it, and it is pinned over the route page as 九巴服務調動 beside the diversion notices.
+- KMB's own reason for having no departure — route 96 answers `暫時沒有預定班次` / `No scheduled departure at this moment` all day — belongs on the route page. A home tile, a nearby row and a pinned stop read `--` instead (`compactNoDepartureLabel`), because a sentence where a time belongs reads as a fault. Another feed's notice, such as `此路線只於星期一至五提供服務`, is still printed.
+
 ### Departures and variants
 
 - One entry per number and direction. A special departure of the same number and bound is a choice inside that entry, never a route of its own: Citybus publishes each as a printing with its own service type — 14 to 赤柱 six times over, and 20A's 沐安街 trip as a printing the plain direction's page never saw — so the open data alone lists one line as several.

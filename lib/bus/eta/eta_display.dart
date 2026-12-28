@@ -212,6 +212,20 @@ String? etaStatusLabel(BusEta eta, String language) {
   return _statusIsStale(eta) ? null : status;
 }
 
+/// The words a compact tile shows for a row that has no departure at all.
+///
+/// KMB's own board explains its silence — route 96 answers `暫時沒有預定班次` /
+/// `No scheduled departure at this moment` at every hour it is not running — and
+/// that explanation belongs on the route page, where the reader asked about this
+/// route. On a home tile, a nearby row or a pinned stop it is a sentence where a
+/// time belongs and reads as a fault, so the tile says `--` instead.
+String compactNoDepartureLabel(BusEta? notice, String language) {
+  if (notice == null) return '--';
+  if (notice.kmbProprietary) return '--';
+  final String text = notice.remark(language).trim();
+  return text.isEmpty ? '--' : text;
+}
+
 /// The wording of the trip the row's bus runs, when it is not the page's own.
 ///
 /// The board stamps every row with the service type of the bus serving it

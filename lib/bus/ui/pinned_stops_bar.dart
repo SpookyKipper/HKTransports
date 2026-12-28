@@ -401,6 +401,11 @@ class _PinnedChip extends StatelessWidget {
     // Whatever the page cannot place is kept to the end of the label.
     final String? trailing = trailingEtaRemark(eta, settings.language);
     final String remark = trailing == null ? eta.remark(settings.language) : '';
+    // KMB's own reason for having no departure is the route page's to say; the
+    // chip says `--` like any other empty board. See [compactNoDepartureLabel].
+    if (time == null && eta.isNoDeparture) {
+      return compactNoDepartureLabel(eta, settings.language);
+    }
     if (time == null) {
       final String? proprietary = _proprietaryOnlyLabel(eta, settings);
       final String message = <String>[

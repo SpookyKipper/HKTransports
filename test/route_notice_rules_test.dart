@@ -39,6 +39,25 @@ void main() {
       expect(kmbServiceChangeNotices(notices), isEmpty);
     });
 
+    test('a revised timetable is a service change and is pinned', () {
+      // 62P and 68X both list 修訂行車時間表 / Frequency Adjustment above their
+      // stop housekeeping, and when the buses run is the page's business.
+      expect(
+        kmbServiceChangeNotices(<ProprietaryNotice>[
+          _notice('鯉魚門道(東行)，油塘邨巴士站暫時遷移'),
+          _notice('修訂行車時間表'),
+          _notice('彩虹道(東行)，四美街巴士站暫時遷移'),
+        ]).map((ProprietaryNotice notice) => notice.title),
+        <String>['修訂行車時間表'],
+      );
+      expect(
+        kmbServiceChangeNotices(<ProprietaryNotice>[
+          _notice('Frequency Adjustment'),
+        ]),
+        hasLength(1),
+      );
+    });
+
     test('the English titles match too', () {
       final List<ProprietaryNotice> notices = <ProprietaryNotice>[
         _notice('Temporary Diversion on Christmas Eve'),
@@ -116,13 +135,51 @@ void main() {
 
         expect(kmbSectionFareNotice(notices)?.title, '八達通及電子支付分段收費');
         expect(
-          kmbNoticesWithoutSectionFare(
+          kmbNoticesWithoutFares(
             notices,
           ).map((ProprietaryNotice notice) => notice.title),
           <String>['平安夜 – 巴士改道安排'],
         );
       },
     );
+
+    test('KMB\'s fare list is a fare, and the notices tab keeps it out', () {
+      // 96 lists `96 車費詳情` / `Fare Details of Route 96`, route number and all.
+      final List<ProprietaryNotice> notices = <ProprietaryNotice>[
+        _notice('96 車費詳情'),
+        _notice('八達通及電子支付分段收費'),
+        _notice('2026 冬至, 平安夜及除夕服務改動(將軍澳區)'),
+      ];
+
+      expect(kmbFareDetailsNotice(notices)?.title, '96 車費詳情');
+      expect(
+        kmbFareDetailsNotice(<ProprietaryNotice>[
+          _notice('Fare Details of Route 96'),
+        ])?.title,
+        'Fare Details of Route 96',
+      );
+      expect(
+        kmbFareDetailsNotice(<ProprietaryNotice>[_notice('八達通及電子支付分段收費')]),
+        isNull,
+      );
+      expect(
+        kmbNoticesWithoutFares(
+          notices,
+        ).map((ProprietaryNotice notice) => notice.title),
+        <String>['2026 冬至, 平安夜及除夕服務改動(將軍澳區)'],
+      );
+    });
+
+    test('the two fare notices are told apart', () {
+      // The fares tab shows both, the detail above the section-fare button, so
+      // neither may answer for the other.
+      const List<ProprietaryNotice> both = <ProprietaryNotice>[
+        ProprietaryNotice(title: '96 車費詳情'),
+        ProprietaryNotice(title: '八達通及電子支付分段收費'),
+      ];
+      expect(kmbFareDetailsNotice(both)?.title, '96 車費詳情');
+      expect(kmbSectionFareNotice(both)?.title, '八達通及電子支付分段收費');
+    });
 
     test('a route that sells no section fares has no fares button', () {
       expect(
@@ -133,7 +190,7 @@ void main() {
         isNull,
       );
       expect(
-        kmbNoticesWithoutSectionFare(<ProprietaryNotice>[
+        kmbNoticesWithoutFares(<ProprietaryNotice>[
           _notice('使用學校假期時間表'),
         ]).length,
         1,

@@ -103,6 +103,35 @@ void main() {
       expect(trailingEtaRemark(eta, 'zh'), isNull);
     });
 
+    test('a tile says -- where KMB explains its silence', () {
+      // Route 96 answers 暫時沒有預定班次 at every hour it does not run, and the
+      // route page is where that sentence is read.
+      final BusEta reason = BusEta(
+        company: BusCompany.kmb,
+        eta: null,
+        remarkZh: '暫時沒有預定班次',
+        remarkEn: 'No scheduled departure at this moment',
+        destZh: '乙',
+        destEn: 'B',
+        etaSeq: 1,
+        kmbProprietary: true,
+      );
+      expect(compactNoDepartureLabel(reason, 'zh'), '--');
+      expect(compactNoDepartureLabel(reason, 'en'), '--');
+      // Another feed's notice is the answer to why there is nothing.
+      final BusEta openNotice = BusEta(
+        company: BusCompany.kmb,
+        eta: null,
+        remarkZh: '只於星期一至五提供服務',
+        remarkEn: 'Only operates on Mondays to Fridays',
+        destZh: '乙',
+        destEn: 'B',
+        etaSeq: 1,
+      );
+      expect(compactNoDepartureLabel(openNotice, 'zh'), '只於星期一至五提供服務');
+      expect(compactNoDepartureLabel(null, 'zh'), '--');
+    });
+
     test('other operators keep their rows as they were', () {
       final BusEta eta = _row(BusCompany.nlb, remarkZh: '嚴重受阻');
 

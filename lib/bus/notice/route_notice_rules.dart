@@ -9,11 +9,17 @@ import 'package:hktransports/bus/notice/proprietary_notice_service.dart';
 /// Adjustments for Winter Solstice, Christmas Eve and New Y`. Everything else in
 /// the same list is stop housekeeping — 巴士站暫時遷移, 新增龍庭里巴士站 — which is
 /// worth a line in the notices tab and not worth covering the page with.
+///
+/// KMB also names a new timetable the same way: 62P and 68X both read 修訂行車時間表
+/// / `Frequency Adjustment`, which changes when the buses run and belongs over the
+/// page for the same reason a diversion does.
 const List<String> _serviceChangeWords = <String>[
   '改道',
   '服務改動',
+  '修訂行車時間表',
   'service adjustment',
   'temporary diversion',
+  'frequency adjustment',
 ];
 
 /// KMB's title for the notice that a route sells section fares.
@@ -26,6 +32,13 @@ const List<String> _kmbSectionFareWords = <String>[
   '八達通及電子支付分段收費',
   'octopus and e-payment section fare',
 ];
+
+/// KMB's title for the notice that lists a route's fares in detail.
+///
+/// 96 lists `96 車費詳情` / `Fare Details of Route 96`, the route number written
+/// into the title, so the match is on the words alone. It is a fare rather than a
+/// change to the route, and it belongs in the fares tab with the other fares.
+const List<String> _kmbFareDetailsWords = <String>['車費詳情', 'fare details'];
 
 /// Citybus writes the same thing as a heading inside its route remarks.
 ///
@@ -75,13 +88,27 @@ ProprietaryNotice? kmbSectionFareNotice(List<ProprietaryNotice> notices) {
   return null;
 }
 
+/// KMB's announcement of a route's fares in detail, or null.
+///
+/// The fares tab shows it above everything else it holds, and the notices tab
+/// leaves it out for the same reason it leaves the section-fare one out: a fare
+/// is not a change to the route.
+ProprietaryNotice? kmbFareDetailsNotice(List<ProprietaryNotice> notices) {
+  for (final ProprietaryNotice notice in notices) {
+    if (_mentions(notice.title, _kmbFareDetailsWords)) return notice;
+  }
+  return null;
+}
+
 /// The KMB notices the notices tab lists, which is all of them but the fares.
-List<ProprietaryNotice> kmbNoticesWithoutSectionFare(
+List<ProprietaryNotice> kmbNoticesWithoutFares(
   List<ProprietaryNotice> notices,
 ) {
   return <ProprietaryNotice>[
     for (final ProprietaryNotice notice in notices)
-      if (!_mentions(notice.title, _kmbSectionFareWords)) notice,
+      if (!_mentions(notice.title, _kmbSectionFareWords) &&
+          !_mentions(notice.title, _kmbFareDetailsWords))
+        notice,
   ];
 }
 

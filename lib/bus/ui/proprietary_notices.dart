@@ -79,13 +79,13 @@ class ProprietaryNoticesTab extends StatelessWidget {
             // The page reads these as it opens, so this list costs no request.
             // The section-fare announcement is a fare rather than a change to
             // the route, and the fares tab offers it instead.
-            loader: () async => kmbNoticesWithoutSectionFare(
+            loader: () async => kmbNoticesWithoutFares(
               await RouteNoticeCache.instance.kmbAnnouncements(
                 route,
                 zh: settings.isChinese,
               ),
             ),
-            retryLoader: () async => kmbNoticesWithoutSectionFare(
+            retryLoader: () async => kmbNoticesWithoutFares(
               await RouteNoticeCache.instance.kmbAnnouncements(
                 route,
                 zh: settings.isChinese,
@@ -195,7 +195,11 @@ class RouteFaresTab extends StatefulWidget {
 }
 
 class _RouteFaresTabState extends State<RouteFaresTab> {
-  ProprietaryNotice? _notice;
+  /// KMB's announcement of the route's fares in detail, `96 車費詳情`.
+  ProprietaryNotice? _fareDetails;
+
+  /// KMB's announcement that the route sells section fares.
+  ProprietaryNotice? _sectionFare;
   String? _loadKey;
 
   @override
@@ -207,7 +211,8 @@ class _RouteFaresTabState extends State<RouteFaresTab> {
         '|${settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements)}';
     if (key == _loadKey) return;
     _loadKey = key;
-    _notice = null;
+    _fareDetails = null;
+    _sectionFare = null;
     _load(settings, key);
   }
 
@@ -215,26 +220,29 @@ class _RouteFaresTabState extends State<RouteFaresTab> {
     if (!settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements)) {
       return;
     }
-    ProprietaryNotice? notice;
+    ProprietaryNotice? fareDetails;
+    ProprietaryNotice? sectionFare;
     try {
-      notice = kmbSectionFareNotice(
-        await RouteNoticeCache.instance.kmbAnnouncements(
-          widget.route,
-          zh: settings.isChinese,
-        ),
-      );
+      final List<ProprietaryNotice> notices = await RouteNoticeCache.instance
+          .kmbAnnouncements(widget.route, zh: settings.isChinese);
+      fareDetails = kmbFareDetailsNotice(notices);
+      sectionFare = kmbSectionFareNotice(notices);
     } catch (_) {
-      // A failed read leaves the button away rather than guessing.
+      // A failed read leaves the cards away rather than guessing.
       return;
     }
     if (!mounted || _loadKey != key) return;
-    setState(() => _notice = notice);
+    setState(() {
+      _fareDetails = fareDetails;
+      _sectionFare = sectionFare;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final AppSettings settings = context.watch<AppSettings>();
-    final ProprietaryNotice? notice = _notice;
+    final ProprietaryNotice? fareDetails = _fareDetails;
+    final ProprietaryNotice? sectionFare = _sectionFare;
     final bool hasKmb = widget.route.companies.contains(BusCompany.kmb);
     final bool hasCtb = widget.route.companies.contains(BusCompany.ctb);
     final bool showKmbBbi =
@@ -246,14 +254,20 @@ class _RouteFaresTabState extends State<RouteFaresTab> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        if (notice != null) _KmbSectionFareNotice(notice: notice),
+        // KMB's fare list first, then the section-fare announcement, then the
+        // discounts: the two announcements describe the fares themselves and the
+        // interchange table is what they buy.
+        if (fareDetails != null) _KmbNoticeCard(notice: fareDetails),
+        if (sectionFare != null) _KmbSectionFareNotice(notice: sectionFare),
         if (showKmbBbi)
           _BbiSection(company: BusCompany.kmb, route: widget.route),
         if (showCtbBbi)
           _BbiSection(
             company: BusCompany.ctb,
             route: widget.route,
-            topMargin: showKmbBbi || notice != null ? 0 : 12,
+            topMargin: showKmbBbi || sectionFare != null || fareDetails != null
+                ? 0
+                : 12,
           ),
       ],
     );
@@ -270,6 +284,34 @@ class CitybusInterchangeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _BbiSection(company: BusCompany.ctb, route: route, topMargin: 0);
+  }
+}
+
+/// KMB's announcement of the route's fares, as a button.
+///
+/// The notice is a page KMB publishes, so the card opens it: 96 lists `96 車費詳情`
+/// / `Fare Details of Route 96`, and the card keeps KMB's own title as its line.
+class _KmbNoticeCard extends StatelessWidget {
+  const _KmbNoticeCard({required this.notice});
+
+  final ProprietaryNotice notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppSettings settings = context.watch<AppSettings>();
+    final String title = settings.text('車費詳情', 'Fare details');
+    final Uri? url = notice.url;
+    return Card.filled(
+      margin: const EdgeInsets.only(top: 12, bottom: 8),
+      child: ListTile(
+        leading: const Icon(Icons.receipt_long_outlined),
+        title: Text(title),
+        subtitle: Text(notice.title),
+        onTap: url == null
+            ? null
+            : () => openNotice(context, url: url.toString(), title: title),
+      ),
+    );
   }
 }
 
