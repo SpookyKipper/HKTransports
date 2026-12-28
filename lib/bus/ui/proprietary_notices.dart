@@ -746,59 +746,54 @@ void _showNoticeDetails(
               ),
             ),
             Expanded(
-              child: ListView.separated(
+              child: ListView.builder(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                 itemCount: notices.length,
-                separatorBuilder: (_, _) => const Divider(height: 24),
                 itemBuilder: (BuildContext context, int index) {
                   final ProprietaryNotice notice = notices[index];
+                  // A notice with a page behind it is offered as the same card
+                  // the notices tab prints, so a reader who saw the list there
+                  // sees it here, and one tap goes to the page.
+                  if (notice.url != null) return _NoticeCard(notice: notice);
+                  // Nothing to open: the words are all there is, so they are
+                  // shown, which is what this sheet is for.
                   final String? detail = notice.detail?.trim();
-                  final Uri? url = notice.url;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (notices.length > 1) ...[
-                        Text(notice.title, style: theme.textTheme.titleMedium),
-                        if (notice.date != null) ...[
-                          const SizedBox(height: 4),
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (notices.length > 1) ...[
+                          Text(
+                            notice.title,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          if (notice.date != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              notice.date!,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                        ] else if (notice.date != null) ...[
                           Text(
                             notice.date!,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: colors.onSurfaceVariant,
                             ),
                           ),
+                          const SizedBox(height: 8),
                         ],
-                        const SizedBox(height: 8),
-                      ] else if (notice.date != null) ...[
-                        Text(
-                          notice.date!,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
+                        if (detail != null && detail.isNotEmpty)
+                          SelectableText(
+                            detail,
+                            style: theme.textTheme.bodyMedium,
                           ),
-                        ),
-                        const SizedBox(height: 8),
                       ],
-                      if (detail != null && detail.isNotEmpty)
-                        SelectableText(
-                          detail,
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      if (url != null) ...[
-                        const SizedBox(height: 12),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: M3EButton.icon(
-                            onPressed: () => openNotice(
-                              sheetContext,
-                              url: url.toString(),
-                              title: notice.title,
-                            ),
-                            icon: const Icon(Icons.open_in_new),
-                            label: Text(settings.text('開啟通告', 'Open notice')),
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
                   );
                 },
               ),
