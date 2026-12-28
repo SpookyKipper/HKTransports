@@ -2824,6 +2824,14 @@ class _EtaLine extends StatelessWidget {
         );
     final String placedRemark = note == null ? remark : '';
 
+    // The note is the row's own second line rather than a row of its own, so
+    // the row keeps the gap above it and gives up the one it would keep from the
+    // line under it.
+    final EdgeInsets rowPadding = EdgeInsets.only(
+      top: 4,
+      bottom: note == null ? 4 : 0,
+    );
+
     // A feed writes a trip's own wording after the departure it belongs to —
     // Citybus' `【快速】不停錦田、壆圍及新田`, KMB's `不經青衣` — and the row shows
     // it as a line of its own underneath instead of running it on inside the
@@ -2864,7 +2872,7 @@ class _EtaLine extends StatelessWidget {
       ].join(' · ');
       return withNote(
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          padding: rowPadding,
           child: Text(
             message,
             style: Theme.of(
@@ -2964,7 +2972,7 @@ class _EtaLine extends StatelessWidget {
 
     return withNote(
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: rowPadding,
         child: EtaText(
           base: parts,
           details: details,
