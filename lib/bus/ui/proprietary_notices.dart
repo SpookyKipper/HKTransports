@@ -1072,8 +1072,10 @@ class _CitybusSpecialNoticeBannerState
     final ProprietaryNotice notice = notices.first;
     final Uri? url = notice.url;
     return Padding(
-      // The notice stands on its own, so it keeps the same room above and below.
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      // The block above brings its own 8 and the map below brings one too, so
+      // this banner keeps its room above and none underneath: 8 between each
+      // pair rather than 16 where two of them met.
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Material(
         color: colors.secondaryContainer,
         borderRadius: BorderRadius.circular(12),

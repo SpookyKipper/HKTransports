@@ -1781,9 +1781,14 @@ class _RoutePageState extends State<_RoutePage> {
           // The number's departures in this direction, one row across the page:
           // the list it opens is as wide as this field, and a departure is a line
           // of description long.
+          //
+          // Every block over the map keeps 8 above and none below: the notice
+          // that may follow brings its own 8, and the map's top one closes the
+          // stack. Two margins that both carried 8 would leave 16 between the
+          // picker and that notice while 8 stood either side of them.
           if (departures.hasVariants)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: _RouteDeparturePicker(
                 departures: departures,
                 current: route,
