@@ -341,6 +341,13 @@ class AppSettings extends ChangeNotifier {
   static const int mapTeleportCustomMinMs = 200;
   static const int mapTeleportCustomMaxMs = 3000;
 
+  /// The map a reader who has chosen nothing is given.
+  ///
+  /// Liberty (3D) covers the whole territory at every zoom rather than the
+  /// Lands Department's sheet, so a route that runs past its edge still has a
+  /// map under the line. A reader who picks another style keeps it.
+  static const MapStyleChoice _defaultMapStyle = MapStyleChoice.liberty3D;
+
   AppThemeChoice _themeChoice = AppThemeChoice.systemDynamic;
   PageTransitionStyle _transitionStyle = PageTransitionStyle.fade;
   String _language = 'zh';
@@ -349,7 +356,7 @@ class AppSettings extends ChangeNotifier {
   int _textScalePercent = 110;
   bool _showJoyYouFare = false;
   bool _dimMapInDarkMode = true;
-  MapStyleChoice _mapStyle = MapStyleChoice.landsDepartment;
+  MapStyleChoice _mapStyle = _defaultMapStyle;
   MapTeleportSpeed _mapTeleportSpeed = MapTeleportSpeed.balanced;
   int _mapTeleportCustomMs = 1400;
   bool _autoRenew = true;
@@ -425,14 +432,14 @@ class AppSettings extends ChangeNotifier {
     _showJoyYouFare = sp.getBool('showJoyYouFare') ?? false;
     _dimMapInDarkMode = sp.getBool('dimMapInDarkMode') ?? true;
     final String storedMapStyle =
-        sp.getString('mapStyle') ?? MapStyleChoice.landsDepartment.name;
+        sp.getString('mapStyle') ?? _defaultMapStyle.name;
     // `liberty` was the one Liberty entry before it was offered as 2D and 3D;
     // a reader who had it keeps the 3D one, which is where the label was.
     _mapStyle = storedMapStyle == 'liberty'
         ? MapStyleChoice.liberty3D
         : MapStyleChoice.values.firstWhere(
             (MapStyleChoice value) => value.name == storedMapStyle,
-            orElse: () => MapStyleChoice.landsDepartment,
+            orElse: () => _defaultMapStyle,
           );
     final String storedTeleport =
         sp.getString('mapTeleportSpeed') ?? MapTeleportSpeed.balanced.name;
