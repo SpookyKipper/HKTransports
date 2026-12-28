@@ -18,7 +18,9 @@ Do not call `flutter build apk --release` directly; the script applies the requi
 
 - `full` and `gplay` read the KMB secret from `secrets/kmb_eta.json` (overridable with `KMB_ETA_SECRET_FILE`). `foss` builds without it.
 - The KMB proprietary seed reaches Dart as `--dart-define=KMB_ETA_SEED`; it is never committed.
+- To try a staged remote config, pass `EXTRA_DART_DEFINES='--dart-define=APPCONFIG_URL=https://appconfig.spookysrv.com/hktransports-test.json'`; the release build otherwise reads the shipped URL.
 - Version and build number come from `version:` in `pubspec.yaml`. Debug builds must pass `APP_VERSION`/`APP_BUILD` at or above that, or the app shows the "update required" gate.
+- Installing over an equal `versionCode` works (`adb install -r`), so a quick fix needs no bump — do not raise it unless asked.
 - The script signs the APK a second time for APK Signature Scheme v3.2: Gradle signs with the `rotation` key alone, then `apksigner` adds the hybrid `classic` + `pqc` (ML-DSA) block. It needs build-tools 37.0.0 or later and JDK 24 or later, and it fails the build unless `apksigner verify` reads `Verified using v3.2 scheme: true`. Both hybrid lineages grant `ROLLBACK` to `rotation` while `allowRollback` is true, which is what lets a build signed by that key alone replace a hybrid one. Aliases, lineages and that command line are in `docs/apk_signing.md`.
 
 ## Testing
@@ -41,7 +43,7 @@ adb install -r build/app/outputs/flutter-apk/HKTransports-v<version>-full.apk
 
 For anything involving ETA rows, upstream scanning or the map, drive the app on the device and read the screen, not just the logs — release builds drop `debugPrint`. When a debug build is needed for logging, gate extra output behind a `bool.fromEnvironment` flag rather than leaving it on.
 
-The app's ETA list, upstream notice and map marker are separate widgets; a bug in one does not show in the others, so check all three.
+The app's ETA list, upstream notice and map marker are separate widgets; a bug in one does not show in the others, so check all three. A row and the line underneath it are two more: read both, because a note that fills the second line can leave the row saying less than it did before.
 
 ## Commiting
 Sign every git commit with key 4286A5099F2D636F.
@@ -57,6 +59,42 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 - A row is not a departure when it is a service notice (`只於…提供服務`, `沒有預定班次`, `尾班車已過本站`) or the KMB proprietary `23:59:59` placeholder. The placeholder is only the placeholder when the same clock repeats on neighbouring stops; a lone 23:59:59 is a real last departure.
 - Rows can be stale. When the first row is 15 s or more past and the bus is at the stop, the next row is the bus still coming.
 - A line that runs special trips labels every row `常規班` / `特別班`, on the regular page and the special one alike. A row takes the trip from the KMB proprietary `bus_service_type`, which is that bus's own. Citybus never reports one, and its variant is a separate entry of the same number and bound, so a Citybus-only line shows no label at all rather than the trip of the page it was opened on. On a jointly operated line KMB marks the Citybus buses it answers for as well (`101X` reads 2, `606X` reads 3, `R8` reads 2, while the regular buses on the same answer read 1), so a Citybus row is named from the KMB row announcing the same departure at that stop: the nearest unclaimed row within four minutes, because Citybus' board answers minutes remaining while KMB sends the timetable instant (101 at 士美菲路 read `15:17` against `15:19:09`), and it keeps no label when no KMB row matches. Show the labels only where the line has a variant in that direction: another entry of the same number and bound, of a different service type, sharing the first stop, the last stop or a terminal name (`BusDatabase.hasServiceVariant`).
+
+### What a row says
+
+- A row is one line of what the feed says about that bus: its time and minutes, the trip (`常規班` / `特別班`), the company on a joint line, the platform, the state the feed reports, the distance, and the operator's own wording for a trip it describes.
+- The states stay in the row and the list is not to be trimmed: `預定班次` / `原定班次`, `未開出`, `已到達` / `正在離開`, `行程緩慢` (`Moving slowly`, E33 towards 機場), `尾班車`, `最後班次`, `受阻於…` (A41 `受阻於港珠澳大橋旅檢大樓 (落客站)`), `特別班` / `常規班`, and the operator naming its own turn (`九巴時段`), which a joint line drops itself.
+- Only the trip's own wording goes on a second line under the row — Citybus' `【快速】不停錦田、壆圍及新田`, KMB's `不經青衣` — and it is added there, never moved out of the row to make space. `isPlacedEtaRemark` and `trailingEtaRemark` in `lib/bus/eta/eta_models.dart` decide it; the row reads both in `_EtaLine`.
+- Nothing on the second line may cost the row a word. Reading a trip's name for the line underneath once blanked the row's own `預定班次`, and B10's first departures towards 皇崗口岸 read `13:51 4 分鐘` with `不經青衣` and no `預定班次`; the row keeps its state and the name is added under it.
+- The row keeps the gap above it and gives up the gap below to the note, so the two read as one row: `13:43 2 分鐘 · 2.8 公里` against `不經青衣`.
+
+### Trip names
+
+- KMB stamps every row with the service type of the bus serving it (`bus_service_type`), and its own route file names each type in a direction: B10 towards 皇崗口岸 reads `01` with no wording, `02` `(由青衣站開出)` and `04` `(不經青衣)`.
+- `KmbRouteDataReader.serviceDescriptions` reads a direction as one map, and `rowTripDescription` (`lib/bus/eta/eta_display.dart`) names a row whose type is not the page's. The page's own trip is named in the bar and the picker above the list, so its own rows add nothing; a row the board never numbered stays silent.
+- The names are KMB's route data, so the KMB route database toggle owns them: with it off no row names a trip and no file is read.
+- Brackets and language are one function (`_tripWording`): `(不經青衣)` prints `不經青衣`, a Chinese page is not given KMB's English-only wording (41A and X42C `Express`, 8P and 110 `Circular`, 102P `Peak Special`), and the English page still takes the Chinese name where that is the only one KMB wrote (PB1 `Normal` against 星期六日及公眾假期).
+
+### Departures and variants
+
+- One entry per number and direction. A special departure of the same number and bound is a choice inside that entry, never a route of its own: Citybus publishes each as a printing with its own service type — 14 to 赤柱 six times over, and 20A's 沐安街 trip as a printing the plain direction's page never saw — so the open data alone lists one line as several.
+- With the operator's own route data on, open data is ignored in favour of it: Citybus' list and KMB's file each name the trips a number runs, and KMB's file also names routes the open data does not have yet (`49E`), so it is the file that is read rather than the open list the app was bundled with.
+- The picker across the top of the route page is an `M3EDropdownMenu` the page's width, printing each departure's full description (`特別班由秀茂坪開出`, `赤柱炮台開出，經赤柱警署班次`), the `特別班` tag on the special ones, and it cannot be deselected.
+- A search row names the direction as the operator names it rather than as its last stop does, so 14 towards 赤柱 is one direction whatever stop each run ends at. Unexpanded, a number with several trips says how many — `2種走線`, `4種走線` — and the expanded list prints each variant's description.
+- NLB is one entry per number whatever its variants: the stops of all of them are merged, a stop not every variant calls at is marked `[只限部分班次]` (1 towards 大澳 skips 梅窩熟食市場 on five of its six trips), and the map draws every variant's road over the others. A variant with no waypoints is not drawn.
+- Descriptions come from the operators' files (`routeServiceDescription`, `preferredRouteDescription` where both describe one joint trip, the longer name winning), and the same words appear on the search list, the route page's picker and the favourites rows.
+
+### Route data
+
+- Stop ids, coordinates, fares, extended stop names and trip descriptions are read from the installed files. Nothing asks KMB or Citybus for route or stop data at runtime, and no route is an exception: the KMB file (`kmb_stop` + `kmb_bound`, schema 10) and Citybus' downloaded list are refreshed from the update page, which compares what is installed.
+- A moved road, a new stop or a fare is picked up by updating those files, not by reading a route at runtime. The `796P` map is the one stored exception, and no other special case may be added.
+- KMB and LWB are told apart by the Department's `JSON_BUS.json` where it lists the route — downloaded on first launch, refreshed weekly, never bundled; routes it does not list yet keep the older algorithm, and Citybus' airport lines keep theirs.
+
+### Map
+
+- The road a line follows is the operator's own, and KMB's is matched by where its stops stand rather than by their ids: one pole answers with two ids, so `kmbRoadMatches` accepts a stop within 30 m, which is the join's own radius. A route KMB has since rerouted (77: 15 stops in the bundled line against 18 in KMB's) reads as another road and draws no alignment rather than joining the stops with chords.
+- Every camera flight takes the one duration set in Settings — `地圖跳轉速度` → `自訂`, 1400 ms by default: opening on the nearest stop, expanding a stop, fitting the bus, fitting the whole route and centring on the reader's position all go through `teleportFlight`.
+- Tiles are 地政總署 (2D), Liberty (2D), Liberty (3D) and ESRI Satellite, with the Esri credit line.
 
 ### Bus position
 
