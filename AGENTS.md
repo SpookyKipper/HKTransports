@@ -77,7 +77,7 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 
 ### Fares and notices
 
-- A KMB notice whose title says 車費詳情 / `Fare Details` (96 and 19 list `96 車費詳情`, `19 車費詳情`) or 八達通及電子支付分段收費 / `Octopus and E-payment Section Fare` is a fare rather than a change to the route. The fares tab holds both, the fare details above the section fare and both above the interchange discounts, and the notices tab lists neither.
+- A KMB notice whose title says 車費詳情 / `Fare Details` (96 and 19 list `96 車費詳情`, `19 車費詳情`) or 八達通及電子支付分段收費 / `Octopus and E-payment Section Fare` is a fare rather than a change to the route. The fares tab holds both, the fare details above the section fare and both above the interchange discounts, and the notices tab lists neither. The fare details button reads 車費詳情 / `Fare details` alone: KMB's own title adds only the route number, which the page behind it repeats.
 - 修訂行車時間表 / `Frequency Adjustment` is a service change like a diversion: 62P and 68X list it, and it is pinned over the route page as 九巴服務調動 beside the diversion notices.
 - KMB's own reason for having no departure — route 96 answers `暫時沒有預定班次` / `No scheduled departure at this moment` all day — belongs on the route page. A home tile, a nearby row and a pinned stop read `--` instead (`compactNoDepartureLabel`), because a sentence where a time belongs reads as a fault. Another feed's notice, such as `此路線只於星期一至五提供服務`, is still printed.
 

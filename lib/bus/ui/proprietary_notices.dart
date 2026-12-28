@@ -289,8 +289,9 @@ class CitybusInterchangeCard extends StatelessWidget {
 
 /// KMB's announcement of the route's fares, as a button.
 ///
-/// The notice is a page KMB publishes, so the card opens it: 96 lists `96 車費詳情`
-/// / `Fare Details of Route 96`, and the card keeps KMB's own title as its line.
+/// The notice is a page KMB publishes, so the card opens it. Its own title says
+/// the route number and the words and nothing else — `19 車費詳情` — so the card
+/// reads the app's title alone rather than that line twice.
 class _KmbNoticeCard extends StatelessWidget {
   const _KmbNoticeCard({required this.notice});
 
@@ -306,7 +307,6 @@ class _KmbNoticeCard extends StatelessWidget {
       child: ListTile(
         leading: const Icon(Icons.receipt_long_outlined),
         title: Text(title),
-        subtitle: Text(notice.title),
         onTap: url == null
             ? null
             : () => openNotice(context, url: url.toString(), title: title),
