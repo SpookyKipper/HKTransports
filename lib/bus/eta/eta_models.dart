@@ -384,6 +384,18 @@ bool isPlacedEtaRemark(String remarkEn, String remarkZh) {
       zh.contains('受困於')) {
     return true;
   }
+  // A bus naming its own state on the road, which belongs beside the clock
+  // rather than under the row: `行程緩慢` on E33 towards 機場, the `尾班車` KMB's
+  // proprietary board writes after the clock, and `最後班次`. The trip's own
+  // wording — `不經青衣` — is the one that goes underneath.
+  if (en.contains('moving slowly') ||
+      en.contains('last bus') ||
+      en.contains('last departure') ||
+      zh.contains('行程緩慢') ||
+      zh.contains('尾班車') ||
+      zh.contains('最後班次')) {
+    return true;
+  }
   // Where a proprietary feed says the bus already is.
   if (en.contains('arrived') ||
       en.contains('leaving') ||
@@ -391,6 +403,8 @@ bool isPlacedEtaRemark(String remarkEn, String remarkZh) {
       zh.contains('正在離開')) {
     return true;
   }
+  // The trip a bus runs, which the row prints beside the clock.
+  if (zh == '特別班' || zh == '常規班') return true;
   // An operator naming its own turn, which a joint line drops itself.
   if (zh.endsWith('時段') || en.endsWith('cycle')) return true;
   return false;

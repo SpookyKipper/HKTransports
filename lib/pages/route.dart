@@ -2767,9 +2767,10 @@ class _EtaLine extends StatelessWidget {
     final String placedRemark = note == null ? remark : '';
 
     // A feed writes a trip's own wording after the departure it belongs to —
-    // Citybus' `【快速】不停錦田、壆圍及新田`, KMB's `不經青衣` and `行程緩慢` — and
-    // the row shows it as a line of its own underneath instead of running it on
-    // inside the row, whichever operator sent it.
+    // Citybus' `【快速】不停錦田、壆圍及新田`, KMB's `不經青衣` — and the row shows
+    // it as a line of its own underneath instead of running it on inside the
+    // row, whichever operator sent it. A state of the bus itself, `行程緩慢` or
+    // `尾班車`, is not that wording and stays in the row.
     Widget withNote(Widget row) {
       if (note == null) return row;
       return Column(

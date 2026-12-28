@@ -48,6 +48,33 @@ void main() {
       expect(isPlacedEtaRemark('', ''), isTrue);
     });
 
+    test('a bus naming its own state stays in the row', () {
+      // KMB's own wording for a bus that is late on the road, the two ways its
+      // board names the last departure of the night, and the trip a row runs.
+      const List<String> wordings = <String>[
+        '行程緩慢',
+        '尾班車',
+        '最後班次',
+        '受阻於呈祥道',
+        '特別班',
+        '常規班',
+      ];
+      for (final String wording in wordings) {
+        final BusEta eta = _row(BusCompany.kmb, remarkZh: wording);
+
+        expect(isPlacedEtaRemark('', wording), isTrue, reason: wording);
+        expect(trailingEtaRemark(eta, 'zh'), isNull, reason: wording);
+      }
+      expect(isPlacedEtaRemark('Moving slowly', ''), isTrue);
+    });
+
+    test('the trip a bus runs is the wording that goes underneath', () {
+      final BusEta eta = _row(BusCompany.kmb, remarkZh: '(不經青衣)');
+
+      expect(isPlacedEtaRemark('', '(不經青衣)'), isFalse);
+      expect(trailingEtaRemark(eta, 'zh'), '(不經青衣)');
+    });
+
     test('a placed remark is not repeated at the end', () {
       final BusEta eta = _row(BusCompany.kmb, remarkZh: '預定班次');
 
