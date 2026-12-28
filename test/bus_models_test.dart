@@ -62,6 +62,23 @@ void main() {
       expect(stop.displayZh, '港珠澳大橋旅檢大樓');
       expect(parse('TSUEN WAN WEST STATION (TW965)').isAlightingOnly, isFalse);
     });
+
+    test('reads a name KMB wrote itself the same way', () {
+      // 49E is in no bundled list, so every stop of it arrives from KMB's own
+      // file, named as KMB writes it: the code on the pole at the end, the
+      // English in capitals. Taken raw the page printed the code twice, once in
+      // the name and once in the chip beside it.
+      final StopEntry stop = StopEntry.fromOperator(
+        id: 'kmb-49E-1-0',
+        nameEn: 'CHEUNG WANG BUS TERMINUS (TY981)',
+        nameZh: '長宏巴士總站 (TY981)',
+        lat: 22.3,
+        lng: 114.1,
+      );
+      expect(stop.displayEn, 'Cheung Wang Bus Terminus');
+      expect(stop.displayZh, '長宏巴士總站');
+      expect(stop.stationCode, 'TY981');
+    });
   });
 
   group('route database', () {

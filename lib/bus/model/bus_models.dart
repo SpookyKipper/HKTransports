@@ -168,19 +168,61 @@ class StopEntry {
         (json['name'] as Map<String, dynamic>?) ?? const {};
     final Map<String, dynamic> location =
         (json['location'] as Map<String, dynamic>?) ?? const {};
-    final String nameEn = (name['en'] ?? '').toString();
-    final String nameZh = (name['zh'] ?? '').toString();
+    return StopEntry._named(
+      id: id,
+      nameEn: (name['en'] ?? '').toString(),
+      nameZh: (name['zh'] ?? '').toString(),
+      lat: (location['lat'] as num?)?.toDouble() ?? 0,
+      lng: (location['lng'] as num?)?.toDouble() ?? 0,
+      properCaseEnglish: _kmbStopIdPattern.hasMatch(id),
+    );
+  }
+
+  /// A stop named by an operator's own file rather than by the bundled list.
+  ///
+  /// KMB writes the code on the pole into the stop's name — `CHEUNG WANG BUS
+  /// TERMINUS (TY981)` — and its English names in capitals, so the name is read
+  /// with the rule the bundled names go through: the code comes off and is kept
+  /// as [stationCode], which is the same code the page prints in the chip. Taken
+  /// raw, the page said the code twice. 49E is in no bundled list at all, so
+  /// every stop of it arrives here.
+  factory StopEntry.fromOperator({
+    required String id,
+    required String nameEn,
+    required String nameZh,
+    required double lat,
+    required double lng,
+  }) {
+    return StopEntry._named(
+      id: id,
+      nameEn: nameEn,
+      nameZh: nameZh,
+      lat: lat,
+      lng: lng,
+      properCaseEnglish: true,
+    );
+  }
+
+  factory StopEntry._named({
+    required String id,
+    required String nameEn,
+    required String nameZh,
+    required double lat,
+    required double lng,
+    required bool properCaseEnglish,
+  }) {
     final _ParsedName parsedEn = _parseStopName(nameEn);
     final _ParsedName parsedZh = _parseStopName(nameZh);
-    final bool isKmb = _kmbStopIdPattern.hasMatch(id);
     return StopEntry(
       id: id,
       nameEn: nameEn,
-      displayEn: isKmb ? toProperCase(parsedEn.display) : parsedEn.display,
+      displayEn: properCaseEnglish
+          ? toProperCase(parsedEn.display)
+          : parsedEn.display,
       nameZh: nameZh,
       displayZh: parsedZh.display,
-      lat: (location['lat'] as num?)?.toDouble() ?? 0,
-      lng: (location['lng'] as num?)?.toDouble() ?? 0,
+      lat: lat,
+      lng: lng,
       stationCode: parsedEn.stationCode ?? parsedZh.stationCode,
       platformCode: parsedEn.platformCode ?? parsedZh.platformCode,
     );

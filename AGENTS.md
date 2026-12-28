@@ -145,6 +145,7 @@ These come from live KMB and Citybus data and are not negotiable by convenience.
 - KMB's code (`TK915`) is on the pole but in no bundled data: the route-fare list names a stop without it, and the slim route database keeps only the address lines. It comes from KMB's own route-stop feed, which appends it to the name, and is read with `stopCodeInName`.
 - The code belongs to KMB's own route data, so the KMB route data toggle owns it: with the toggle off no code is shown and no request is made.
 - The terminus arrives as `Seq` 999, and KMB truncates a long name, which drops the code with it, so a stop with no code is normal and shows no chip.
+- A stop named straight from that file — 49E has no bundled road at all, and 77's 丙崗 and 古洞北 are past the end of it — goes through `StopEntry.fromOperator`, which reads the name with the same rule as a bundled one. Taken raw the page said the code twice: `長宏巴士總站 (TY981)` in the name and `站碼 TY981` in the chip beside it.
 
 ## Code conventions
 

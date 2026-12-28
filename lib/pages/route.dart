@@ -208,12 +208,10 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     final String nameZh = stop.nameZh.isEmpty ? stop.nameEn : stop.nameZh;
     final String nameEn = stop.nameEn.isEmpty ? stop.nameZh : stop.nameEn;
     if (nameZh.isEmpty) return null;
-    return StopEntry(
+    return StopEntry.fromOperator(
       id: 'kmb-${route.route}-${route.serviceType}-${stop.seq}',
       nameEn: nameEn,
-      displayEn: nameEn,
       nameZh: nameZh,
-      displayZh: nameZh,
       lat: lat,
       lng: lng,
     );
