@@ -212,6 +212,25 @@ String? etaStatusLabel(BusEta eta, String language) {
   return _statusIsStale(eta) ? null : status;
 }
 
+/// The wording of the trip the row's bus runs, when it is not the page's own.
+///
+/// The board stamps every row with the service type of the bus serving it
+/// (`bus_service_type`), and KMB's own route data names each of those types:
+/// B10 towards 皇崗口岸 runs `04` on the departures that skip 青衣站, which it
+/// calls `不經青衣`. A row says that on the line under it, which is where Citybus'
+/// trip wording already sits; the page's own trip is named in the bar above, so
+/// a bus on that trip adds nothing.
+String? rowTripDescription(
+  BusEta eta,
+  int? pageServiceType,
+  Map<int, String> byServiceType,
+) {
+  final int? serviceType = eta.busServiceType;
+  if (serviceType == null || serviceType == pageServiceType) return null;
+  final String text = (byServiceType[serviceType] ?? '').trim();
+  return text.isEmpty ? null : text;
+}
+
 /// The minute portion of an ETA row.
 ///
 /// Citybus proprietary rows keep their literal minute text and special states.

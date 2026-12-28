@@ -124,6 +124,37 @@ void main() {
     });
   });
 
+  test('reads the wording of every trip the route runs', () {
+    // B10 towards 皇崗口岸 as KMB's file has it: the plain trip says nothing,
+    // the one from 青衣站 and the one that omits it name themselves.
+    db.execute('''
+      INSERT INTO kmb_bound VALUES
+        ('87C',1,'02','(Depart from Tsing Yi Station)','(由青衣站開出)'),
+        ('87C',1,'04','(Omit Tsing Yi)','(不經青衣)')
+      ''');
+    db.execute('''
+      UPDATE kmb_bound SET service_type_desc_chi = '', service_type_desc_eng = ''
+      WHERE service_type = '01'
+      ''');
+
+    expect(reader.serviceDescriptions(_route(), 'zh'), <int, String>{
+      2: '由青衣站開出',
+      4: '不經青衣',
+    });
+    expect(reader.serviceDescriptions(_route(), 'en'), <int, String>{
+      2: 'Depart from Tsing Yi Station',
+      4: 'Omit Tsing Yi',
+    });
+  });
+
+  test('a trip nobody describes is left out of the wording', () {
+    db.execute("UPDATE kmb_bound SET service_type_desc_chi = '特別班次'");
+
+    expect(reader.serviceDescriptions(_route(), 'zh'), <int, String>{
+      1: '特別班次',
+    });
+  });
+
   test('removes brackets from service type descriptions', () {
     db.execute(
       "UPDATE kmb_bound SET service_type_desc_chi = '(經樂華)', service_type_desc_eng = '(Via Lok Wah)'",

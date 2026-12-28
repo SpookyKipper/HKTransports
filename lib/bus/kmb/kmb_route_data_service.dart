@@ -222,6 +222,15 @@ class KmbRouteDataService {
     return reader?.serviceDescription(route, language);
   }
 
+  /// The wording of each trip [route] runs in this direction, by service type.
+  Future<Map<int, String>?> serviceDescriptions(
+    RouteEntry route,
+    String language,
+  ) async {
+    final KmbRouteDataReader? reader = await _reader();
+    return reader?.serviceDescriptions(route, language);
+  }
+
   /// Stop position on the route -> the code KMB prints on the pole there.
   ///
   /// Null when the answer cannot come from the database, either because it is
@@ -842,30 +851,72 @@ class KmbRouteDataReader {
     );
     if (rows.isEmpty) return null;
     final Row row = rows.first;
-    final String selected = _stripDescriptionBrackets(
-      _text(
-        language == 'en'
-            ? row['service_type_desc_eng']
-            : row['service_type_desc_chi'],
-      ),
-    );
-    if (!_isNormalDescription(selected)) return selected;
-    // A Chinese page is not given KMB's English wording for a trip. 63 of its
-    // rows describe one in English and have nothing beside it — 41A's and X42C's
-    // plain trip read `Express`, 8P's and 110's read `Circular`, 102P's read
-    // `Peak Special` — and that string on a page written in Chinese reads as a
-    // fault rather than as the operator's own wording. The English page still
-    // takes the Chinese name where that is the only one KMB wrote: PB1's trips
-    // are `Normal` in English against 星期六日及公眾假期, and nothing else names
-    // them.
-    if (language != 'en') return null;
-    final String other = _stripDescriptionBrackets(
+    return _tripWording(
+      _text(row['service_type_desc_eng']),
       _text(row['service_type_desc_chi']),
+      language,
     );
-    return _isNormalDescription(other) ? null : other;
+  }
+
+  /// The wording KMB gives each of [route]'s trips in this direction, by the
+  /// service type that the arrival board reports a row's bus as.
+  ///
+  /// B10 towards 皇崗口岸 runs three of them: `01` says nothing, `02` reads
+  /// `由青衣站開出` and `04` reads `不經青衣`, and the board stamps every row with
+  /// the type of the bus serving it. The page's own trip is already named above
+  /// the list, so this is what lets a row say which other trip its bus is on.
+  Map<int, String>? serviceDescriptions(RouteEntry route, String language) {
+    final int? bound = _kmbBound(route.boundFor(BusCompany.kmb));
+    if (bound == null || !route.companies.contains(BusCompany.kmb)) {
+      return null;
+    }
+    final ResultSet rows = _database.select(
+      '''
+      SELECT service_type, service_type_desc_eng, service_type_desc_chi
+      FROM kmb_bound
+      WHERE route_no = ? AND bound_no = ?
+      ''',
+      <Object?>[route.route.trim().toUpperCase(), bound],
+    );
+    final Map<int, String> descriptions = <int, String>{};
+    for (final Row row in rows) {
+      final int? serviceType = int.tryParse(_text(row['service_type']));
+      if (serviceType == null) continue;
+      final String? wording = _tripWording(
+        _text(row['service_type_desc_eng']),
+        _text(row['service_type_desc_chi']),
+        language,
+      );
+      if (wording == null) continue;
+      descriptions[serviceType] = wording;
+    }
+    return descriptions.isEmpty ? null : descriptions;
   }
 
   void dispose() => _database.close();
+}
+
+/// One trip's own wording in the language being read.
+///
+/// KMB's words, without the brackets some of its rows carry (`(不經青衣)`).
+/// A wording it writes in English only is not put on a Chinese page: 63 of its
+/// rows describe a trip in English and have nothing beside it — 41A's and
+/// X42C's plain trip read `Express`, 8P's and 110's read `Circular`, 102P's read
+/// `Peak Special` — and that string on a page written in Chinese reads as a
+/// fault rather than as the operator's own wording. The English page still takes
+/// the Chinese name where that is the only one KMB wrote: PB1's trips are
+/// `Normal` in English against 星期六日及公眾假期, and nothing else names them.
+String? _tripWording(String english, String chinese, String language) {
+  final String englishText = _stripDescriptionBrackets(english);
+  final String chineseText = _stripDescriptionBrackets(chinese);
+  if (language == 'en') {
+    if (!_isNormalDescription(englishText)) return englishText;
+    return _isNormalDescription(chineseText) ? null : chineseText;
+  }
+  if (_isNormalDescription(chineseText)) return null;
+  // A trip with nothing written beside it in Chinese keeps that: an English
+  // word here would read as a fault.
+  return chineseText;
 }
 
 String? _emptyToNull(String value) =>

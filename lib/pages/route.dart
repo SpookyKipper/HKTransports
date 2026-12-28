@@ -519,6 +519,16 @@ class _RoutePageState extends State<_RoutePage> {
   /// kept empty for a route whose codes the reader has not enabled.
   Map<int, String> _kmbStopCodes = const <int, String>{};
 
+  /// Service type -> the wording KMB gives that trip, so a row whose bus runs
+  /// another trip can say so under itself: B10 towards 皇崗口岸 reads
+  /// `04 → 不經青衣`. Empty until KMB's own route data answers, and kept empty
+  /// while that data is switched off.
+  Map<int, String> _tripWording = const <int, String>{};
+
+  /// What [_tripWording] was read for, so a rebuild asks again only when the
+  /// route, the language or the data behind it has changed.
+  String? _tripWordingKey;
+
   bool _kmbStopCodesEnabled = false;
   bool _disposed = false;
 
@@ -547,6 +557,7 @@ class _RoutePageState extends State<_RoutePage> {
     _prefetchNlbPage(settings);
     _prefetchRouteNotices(settings);
     _loadKmbStopCodes();
+    _loadTripWording();
     final int initialIndex = widget.route.primaryStops.indexOf(
       widget.initialStopId ?? '',
     );
@@ -590,6 +601,34 @@ class _RoutePageState extends State<_RoutePage> {
         .stopCodes(widget.route);
     if (!mounted || _disposed || codes == null || codes.isEmpty) return;
     setState(() => _kmbStopCodes = codes);
+  }
+
+  /// Reads the wording KMB gives each of this route's trips.
+  ///
+  /// The words belong to KMB's own route data, so the toggle that turns that
+  /// data on owns them too: with it off a row says nothing about its trip rather
+  /// than reaching for a file the reader has switched away from.
+  void _loadTripWording() {
+    final bool enabled = _settings.isProprietaryEnabled(
+      ProprietaryEndpoint.kmbRouteDatabase,
+    );
+    final String key = '${widget.route.key}|${_settings.language}|$enabled';
+    if (_tripWordingKey == key) return;
+    _tripWordingKey = key;
+    if (!enabled || !widget.route.companies.contains(BusCompany.kmb)) {
+      if (_tripWording.isNotEmpty) {
+        setState(() => _tripWording = const <int, String>{});
+      }
+      return;
+    }
+    unawaited(_resolveTripWording(key));
+  }
+
+  Future<void> _resolveTripWording(String key) async {
+    final Map<int, String>? wording = await KmbRouteDataService.instance
+        .serviceDescriptions(widget.route, _settings.language);
+    if (!mounted || _disposed || _tripWordingKey != key) return;
+    setState(() => _tripWording = wording ?? const <int, String>{});
   }
 
   void _autoFocusNearestStation() {
@@ -731,6 +770,7 @@ class _RoutePageState extends State<_RoutePage> {
       setState(() => _kmbStopCodes = const <int, String>{});
       _loadKmbStopCodes();
     }
+    _loadTripWording();
     final bool enabled = _settings.upstreamEtaScan;
     if (enabled == _upstreamEtaEnabled) return;
     _upstreamEtaEnabled = enabled;
@@ -2081,6 +2121,7 @@ class _RoutePageState extends State<_RoutePage> {
           atOrigin: index == 0,
           stopIndex: index,
           stopIndexByCode: stopIndexByCode,
+          tripWording: _tripWording,
         ),
         if (showSectionFare) SectionFareNote(route: route),
         Row(
@@ -2648,6 +2689,7 @@ class _EtaList extends StatelessWidget {
     required this.atOrigin,
     required this.stopIndex,
     required this.stopIndexByCode,
+    required this.tripWording,
   });
 
   final RouteEntry route;
@@ -2661,6 +2703,10 @@ class _EtaList extends StatelessWidget {
   final bool atOrigin;
   final int stopIndex;
   final Map<String, int> stopIndexByCode;
+
+  /// Service type -> the wording KMB gives that trip, for a row whose bus runs
+  /// another trip than the page's.
+  final Map<int, String> tripWording;
 
   @override
   Widget build(BuildContext context) {
@@ -2714,6 +2760,7 @@ class _EtaList extends StatelessWidget {
               atOrigin: atOrigin,
               stopIndex: stopIndex,
               stopIndexByCode: stopIndexByCode,
+              tripWording: tripWording,
             ),
           ),
       ],
@@ -2732,6 +2779,7 @@ class _EtaLine extends StatelessWidget {
     required this.atOrigin,
     required this.stopIndex,
     required this.stopIndexByCode,
+    required this.tripWording,
   });
 
   final RouteEntry route;
@@ -2746,6 +2794,7 @@ class _EtaLine extends StatelessWidget {
   final bool atOrigin;
   final int stopIndex;
   final Map<String, int> stopIndexByCode;
+  final Map<int, String> tripWording;
 
   @override
   Widget build(BuildContext context) {
@@ -2762,8 +2811,17 @@ class _EtaLine extends StatelessWidget {
         : null;
 
     // Words the page cannot place are shown after everything it can, so a feed's
-    // new state never pushes the row's own order apart.
-    final String? note = trailingEtaRemark(eta, settings.language);
+    // new state never pushes the row's own order apart. A row that carries no
+    // wording of its own still says the trip its bus runs, when that is another
+    // trip than the page's: B10 towards 皇崗口岸 reads `不經青衣` under the
+    // departures numbered `04`.
+    final String? note =
+        trailingEtaRemark(eta, settings.language) ??
+        rowTripDescription(
+          eta,
+          int.tryParse(route.serviceType.trim()),
+          tripWording,
+        );
     final String placedRemark = note == null ? remark : '';
 
     // A feed writes a trip's own wording after the departure it belongs to —

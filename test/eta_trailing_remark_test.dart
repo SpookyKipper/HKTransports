@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hktransports/bus/eta/eta_display.dart';
 import 'package:hktransports/bus/eta/eta_models.dart';
 import 'package:hktransports/bus/model/bus_models.dart';
 
@@ -8,6 +9,7 @@ BusEta _row(
   String remarkEn = '',
   DateTime? time,
   String? statusZh,
+  int? busServiceType,
 }) {
   return BusEta(
     company: company,
@@ -18,6 +20,7 @@ BusEta _row(
     destEn: 'B',
     etaSeq: 1,
     statusZh: statusZh,
+    busServiceType: busServiceType,
   );
 }
 
@@ -73,6 +76,25 @@ void main() {
 
       expect(isPlacedEtaRemark('', '(不經青衣)'), isFalse);
       expect(trailingEtaRemark(eta, 'zh'), '(不經青衣)');
+    });
+
+    test('a row names the trip its own bus runs', () {
+      // B10 towards 皇崗口岸: KMB numbers the trip that skips 青衣站 `04` and
+      // calls it 不經青衣, and the board stamps each row with its bus's type.
+      const Map<int, String> wording = <int, String>{2: '由青衣站開出', 4: '不經青衣'};
+      final BusEta other = _row(BusCompany.kmb, busServiceType: 4);
+      final BusEta plain = _row(BusCompany.kmb, busServiceType: 1);
+      final BusEta unnumbered = _row(BusCompany.kmb);
+
+      expect(rowTripDescription(other, 1, wording), '不經青衣');
+      // The page is the plain trip, so an ordinary bus says nothing.
+      expect(rowTripDescription(plain, 1, wording), isNull);
+      // A page showing that trip itself names it above the list.
+      expect(rowTripDescription(other, 4, wording), isNull);
+      // A row the board never numbered, and a trip KMB does not describe.
+      expect(rowTripDescription(unnumbered, 1, wording), isNull);
+      expect(rowTripDescription(plain, 4, wording), isNull);
+      expect(rowTripDescription(other, 1, const <int, String>{}), isNull);
     });
 
     test('a placed remark is not repeated at the end', () {
