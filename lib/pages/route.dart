@@ -713,39 +713,79 @@ class _RoutePageState extends State<_RoutePage> {
     );
   }
 
-  /// Starts the two operator reads the page shows above and below the arrivals.
+  /// Starts the operator reads the page shows above and below the arrivals.
   ///
-  /// The service-change banner above the map and the section-fare line under the
-  /// last arrival both wait on a feed that answers a second later, and so does
-  /// the notices tab. Reading them as the page opens puts the banner there with
-  /// the map instead of letting it drop in underneath, and lets the tab show
-  /// what this read brought back rather than asking the operator again.
+  /// The service-change banner above the map, the section-fare line under the
+  /// last arrival and the notices and fares tabs all wait on a feed that answers
+  /// a second later. Reading them as the page opens puts the banner there with
+  /// the map instead of letting it drop in underneath, and lets a tab opened
+  /// afterwards show what these reads brought back rather than asking the
+  /// operator again for lists the page is already holding.
   void _prefetchRouteNotices(AppSettings settings) {
     final RouteEntry route = widget.route;
     final bool kmb =
         route.companies.contains(BusCompany.kmb) &&
         settings.isProprietaryEnabled(ProprietaryEndpoint.kmbAnnouncements);
-    final bool citybus =
+    final bool citybusRemarks =
         route.companies.contains(BusCompany.ctb) &&
         settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRemarks);
-    final String key = '${route.key}|${settings.language}|$kmb|$citybus';
+    final bool citybusSpecial =
+        route.companies.contains(BusCompany.ctb) &&
+        settings.isProprietaryEnabled(
+          ProprietaryEndpoint.citybusSpecialNotices,
+        );
+    final bool citybusRouteNotices =
+        route.companies.contains(BusCompany.ctb) &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRouteNotices);
+    final bool nlbRouteNotices =
+        route.companies.contains(BusCompany.nlb) &&
+        settings.isProprietaryEnabled(ProprietaryEndpoint.nlbRouteNotices);
+    final String key =
+        '${route.key}|${settings.language}|$kmb|$citybusRemarks'
+        '|$citybusSpecial|$citybusRouteNotices|$nlbRouteNotices';
     if (key == _routeNoticePrefetchKey) return;
     _routeNoticePrefetchKey = key;
-    // The banner, the note and the tab all read this same future and report its
-    // failure in their own way; this call only sets it running, so its error is
-    // taken here rather than left to surface as an unhandled one.
+    // The banner, the notes and the tabs all read these same futures and report
+    // a failure in their own way; this call only sets them running, so their
+    // errors are taken here rather than left to surface as unhandled ones.
+    void start(Future<Object?> read) =>
+        unawaited(read.then<void>((_) {}, onError: (Object _) {}));
     if (kmb) {
-      unawaited(
-        RouteNoticeCache.instance
-            .kmbAnnouncements(route, zh: settings.isChinese)
-            .then<void>((_) {}, onError: (Object _) {}),
+      start(
+        RouteNoticeCache.instance.kmbAnnouncements(
+          route,
+          zh: settings.isChinese,
+        ),
       );
     }
-    if (citybus) {
-      unawaited(
-        RouteNoticeCache.instance
-            .citybusRemarks(route, zh: settings.isChinese)
-            .then<void>((_) {}, onError: (Object _) {}),
+    if (citybusRemarks) {
+      start(
+        RouteNoticeCache.instance.citybusRemarks(route, zh: settings.isChinese),
+      );
+    }
+    if (citybusSpecial) {
+      start(
+        RouteNoticeCache.instance.citybusSpecialNotices(
+          route,
+          zh: settings.isChinese,
+        ),
+      );
+    }
+    if (citybusRouteNotices) {
+      start(
+        RouteNoticeCache.instance.citybusRouteNotices(
+          route,
+          zh: settings.isChinese,
+        ),
+      );
+    }
+    if (nlbRouteNotices) {
+      // NLB keeps its own memory, which the notices tab then reads back.
+      start(
+        NlbTimetableService.instance.fetchRouteNotices(
+          route,
+          settings.language,
+        ),
       );
     }
   }

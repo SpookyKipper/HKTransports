@@ -508,11 +508,17 @@ class _CitybusNoticesState extends State<_CitybusNotices> {
               'Could not load Citybus special notices',
             ),
             onHasDataChanged: _setSpecialHasNotices,
-            loader: () =>
-                const ProprietaryNoticeService().fetchCitybusSpecialNotices(
-                  widget.route,
-                  zh: settings.isChinese,
-                ),
+            // The page reads this as it opens for the banner over the map, so
+            // the section costs no request of its own.
+            loader: () => RouteNoticeCache.instance.citybusSpecialNotices(
+              widget.route,
+              zh: settings.isChinese,
+            ),
+            retryLoader: () => RouteNoticeCache.instance.citybusSpecialNotices(
+              widget.route,
+              zh: settings.isChinese,
+              refresh: true,
+            ),
           ),
         if (widget.showRouteNotices)
           _AsyncNoticeSection(
@@ -523,8 +529,16 @@ class _CitybusNoticesState extends State<_CitybusNotices> {
               'Could not load Citybus route notices',
             ),
             onHasDataChanged: _setRouteHasNotices,
-            loader: () => const ProprietaryNoticeService()
-                .fetchCitybusRouteNotices(widget.route, zh: settings.isChinese),
+            // Read as the page opens, like the special notice above it.
+            loader: () => RouteNoticeCache.instance.citybusRouteNotices(
+              widget.route,
+              zh: settings.isChinese,
+            ),
+            retryLoader: () => RouteNoticeCache.instance.citybusRouteNotices(
+              widget.route,
+              zh: settings.isChinese,
+              refresh: true,
+            ),
           ),
         if (_specialHasNotices || _routeHasNotices)
           _CreditsLine(host: ProprietaryNoticeService.citybusHost),
@@ -1034,11 +1048,10 @@ class _CitybusSpecialNoticeBannerState
 
   Future<void> _load(String language, String key) async {
     try {
-      final List<ProprietaryNotice> notices =
-          await const ProprietaryNoticeService().fetchCitybusSpecialNotices(
-            widget.route,
-            zh: language != 'en',
-          );
+      // The page asks for this as it opens, so the notices tab lists the same
+      // answer instead of asking Citybus for it a second time.
+      final List<ProprietaryNotice> notices = await RouteNoticeCache.instance
+          .citybusSpecialNotices(widget.route, zh: language != 'en');
       if (!mounted || _loadKey != key) return;
       setState(() => _notices = notices);
     } catch (_) {
