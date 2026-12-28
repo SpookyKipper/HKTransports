@@ -713,7 +713,14 @@ class _NoticeCard extends StatelessWidget {
   }
 }
 
-void _showNoticeDetails(BuildContext context, List<ProprietaryNotice> notices) {
+/// Shows one notice's own text, or the list of them the reader can open one by
+/// one. [title] is what the caller calls them — a banner over the page names the
+/// notices after the page's own wording rather than as 通告詳情.
+void _showNoticeDetails(
+  BuildContext context,
+  List<ProprietaryNotice> notices, {
+  String? title,
+}) {
   final AppSettings settings = context.read<AppSettings>();
   showModalBottomSheet<void>(
     context: context,
@@ -731,9 +738,10 @@ void _showNoticeDetails(BuildContext context, List<ProprietaryNotice> notices) {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
               child: Text(
-                notices.length == 1
-                    ? notices.single.title
-                    : settings.text('通告詳情', 'Notice details'),
+                title ??
+                    (notices.length == 1
+                        ? notices.single.title
+                        : settings.text('通告詳情', 'Notice details')),
                 style: theme.textTheme.titleLarge,
               ),
             ),
@@ -870,6 +878,14 @@ class _KmbServiceChangeBannerState extends State<KmbServiceChangeBanner> {
           );
     final ProprietaryNotice notice = _notices.first;
     final Uri? url = notice.url;
+    // One notice is the page behind the banner. Several are a list the banner
+    // cannot show: the reader is owed all of them, not whichever KMB happened to
+    // put first, so the sheet lists each one and opens the page they choose.
+    final VoidCallback? onTap = _notices.length > 1
+        ? () => _showNoticeDetails(context, _notices, title: title)
+        : url == null
+        ? null
+        : () => openNotice(context, url: url.toString(), title: notice.title);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Material(
@@ -877,13 +893,7 @@ class _KmbServiceChangeBannerState extends State<KmbServiceChangeBanner> {
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: url == null
-              ? null
-              : () => openNotice(
-                  context,
-                  url: url.toString(),
-                  title: notice.title,
-                ),
+          onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
             child: Row(
