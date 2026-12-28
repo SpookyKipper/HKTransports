@@ -123,10 +123,21 @@ class _SearchPageState extends State<SearchPage> {
           entries.where((RouteEntry route) => !bundledKeys.contains(route.key)),
         );
         // KMB's own rows are the KMB rows: the bundled entries for the number
-        // are not drawn beside them.
+        // are not drawn beside them, except the trips KMB's file names nothing
+        // for — 690 towards 中環 is the list's `01` trip beside KMB's `02` one,
+        // which its file describes and leaves the `01` trip to the list.
+        final Set<String> unansweredKeys = <String>{
+          for (final RouteEntry route in kmbUnansweredBundled(
+            bundled: results,
+            rows: rows,
+          ))
+            route.key,
+        };
         final List<RouteEntry> shown = <RouteEntry>[
           for (final RouteEntry route in results)
-            if (!route.companies.contains(BusCompany.kmb)) route,
+            if (!route.companies.contains(BusCompany.kmb) ||
+                unansweredKeys.contains(route.key))
+              route,
           ...entries.where(
             (RouteEntry route) => routeMatchesCategory(route, category),
           ),

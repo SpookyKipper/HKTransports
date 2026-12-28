@@ -100,6 +100,49 @@ String _rowKey({
   required String bound,
 }) => '$route|$serviceType|$bound';
 
+/// The bundled entries of a number that KMB's own rows do not answer for.
+///
+/// KMB's file names the trips it has something to say about and leaves the
+/// others bare: 690 towards 中環 answers with its `02` trip alone, whose row
+/// reads `(特別班經禮頓道)`, while the `01` trip carries no origin and no
+/// destination and is dropped as a row. The list's entry for that trip is then
+/// the only thing that names it, so it stays beside KMB's rows instead of being
+/// stood aside by them — the two gather into the one row the number is read by,
+/// the plain trip first and the special one under it. Without it the row held
+/// the special trip alone and the reader lost the departure that runs all day.
+///
+/// An entry KMB does answer for — the same number, service type and direction —
+/// is not among them, so the naming KMB gives a direction always wins over the
+/// list's.
+List<RouteEntry> kmbUnansweredBundled({
+  required Iterable<RouteEntry> bundled,
+  required Iterable<KmbRouteRow> rows,
+}) {
+  final Set<String> answered = <String>{
+    for (final KmbRouteRow row in rows)
+      _rowKey(route: row.route, serviceType: row.serviceType, bound: row.bound),
+  };
+  final List<RouteEntry> result = <RouteEntry>[];
+  for (final RouteEntry entry in bundled) {
+    final String? key = _unansweredRowKey(entry);
+    if (key == null || answered.contains(key)) continue;
+    result.add(entry);
+  }
+  return result;
+}
+
+/// [entry]'s row as KMB's file would name it, or null where it is not a row KMB
+/// answers for at all.
+String? _unansweredRowKey(RouteEntry entry) {
+  final String? bound = entry.boundFor(BusCompany.kmb);
+  if (bound == null || !entry.companies.contains(BusCompany.kmb)) return null;
+  return _rowKey(
+    route: entry.route.trim().toUpperCase(),
+    serviceType: entry.serviceType.trim(),
+    bound: bound.trim().toUpperCase(),
+  );
+}
+
 /// [route] named as KMB names it.
 RouteEntry _withKmbNames(RouteEntry route, {required KmbRouteRow row}) {
   return RouteEntry(

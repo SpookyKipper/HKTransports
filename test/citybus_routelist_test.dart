@@ -671,6 +671,51 @@ void main() {
     expect(wordings, <String?>[null, '星期一至六晨早班次，只往赤柱廣場']);
   });
 
+  test('a jointly operated number is not Citybus to draw', () {
+    // 690 is 九巴's and Citybus' both and its page leads with the 九巴 list, so
+    // Citybus' own rows of the number are not that list: drawing them stood the
+    // 九巴 row aside and put a 城巴 row of the same number and direction beside
+    // it, and the search list read 690 towards 中環 twice.
+    const Terminal orig = Terminal(en: 'HONG SING GARDEN', zh: '康盛花園');
+    const Terminal dest = Terminal(
+      en: 'CENTRAL (EXCHANGE SQUARE)',
+      zh: '中環(交易廣場)',
+    );
+    final RouteEntry joint = RouteEntry(
+      key: '690+1+HONG SING GARDEN+CENTRAL (EXCHANGE SQUARE)',
+      slug: '690-1-hong-sing-garden-central-exchange-square',
+      route: '690',
+      serviceType: '1',
+      companies: const <BusCompany>[BusCompany.kmb, BusCompany.ctb],
+      orig: orig,
+      dest: dest,
+      stops: <BusCompany, List<String>>{
+        BusCompany.kmb: <String>['k1', 'k2'],
+        BusCompany.ctb: <String>['c1', 'c2'],
+      },
+      bound: const <BusCompany, String>{
+        BusCompany.kmb: 'O',
+        BusCompany.ctb: 'I',
+      },
+      seq: 2,
+    );
+    expect(citybusDrawsRow(joint), isFalse);
+    // A number Citybus operates alone is its own to draw: 20A, and 14's
+    // departures the bundled list does not carry.
+    expect(
+      citybusDrawsRow(
+        _route(
+          routeNumber: '20A',
+          orig: dest,
+          dest: orig,
+          bound: 'O',
+          stops: <String>['c1', 'c2'],
+        ),
+      ),
+      isTrue,
+    );
+  });
+
   test('prepares indexes before the database is stored', () {
     prepareCitybusRoutelistDatabase(database);
     final ResultSet indexes = database.select(

@@ -64,9 +64,23 @@ import 'package:sqlite3/sqlite3.dart';
   );
 }
 
+/// Whether Citybus' own list draws [route], rather than the list the app shows.
+///
+/// A number more than one company operates is drawn from the list of the company
+/// its page leads with, which is the 九巴 one, and Citybus' own rows are not that
+/// list: 101's 聯邦新樓, 卑路乍街 run is the first 33 of the 35 stops Citybus
+/// gives that direction, so taking Citybus' answer made a 九巴 + 城巴 departure
+/// read 城巴 alone, on Citybus' 35 stops, with the direction's other departures
+/// nowhere to pick from. The same split drew 690 towards 中環 twice in the search
+/// list — the 城巴 row of the number, and the 九巴 row beside it — so a jointly
+/// operated number is not Citybus' to redraw anywhere.
+bool citybusDrawsRow(RouteEntry route) {
+  if (!route.companies.contains(BusCompany.ctb)) return false;
+  return route.primaryCompany == BusCompany.ctb;
+}
+
 class CitybusRoutelistService {
   CitybusRoutelistService._();
-
   static final CitybusRoutelistService instance = CitybusRoutelistService._();
 
   /// The entries the bundled list carries for a number, set by [BusRepository].
@@ -173,7 +187,7 @@ class CitybusRoutelistService {
       routes: <RouteEntry>[],
       destination: null,
     );
-    if (!route.companies.contains(BusCompany.ctb)) return none;
+    if (!citybusDrawsRow(route)) return none;
     final CitybusRoutelistReader? reader = await _readerFor(language);
     if (reader == null) return none;
     final CitybusRouteData? anchor = reader.routeData(route, language);

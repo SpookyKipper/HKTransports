@@ -278,17 +278,11 @@ class _RoutePageRouteState extends State<RoutePageRoute> {
     }
     final BusRepository repository = context.read<BusRepository>();
     final RouteEntry? route = repository.routeBySlug(widget.slug);
-    if (route == null || !route.companies.contains(BusCompany.ctb)) return;
-    // A jointly operated line draws its rows from the list of the company the
-    // page leads with; replacing the other company's list there would leave the
-    // rows and their ETA reads on stop lists of different lengths.
-    if (route.primaryCompany != BusCompany.ctb) return;
-    // Only a departure that is a Citybus row of its own is enriched from it. One
-    // that works part of a row is read from the bundled list instead: 101's
-    // 聯邦新樓, 卑路乍街 run is the first 33 of the 35 stops Citybus gives that
-    // direction, so taking Citybus' answer for it made a 九巴 + 城巴 departure
-    // read 城巴 alone, on Citybus' 35 stops, with the direction's other
-    // departures nowhere to pick from.
+    // Only a number Citybus operates alone is drawn from its list; a jointly
+    // operated one is drawn from the list of the company its page leads with,
+    // because replacing the other company's list there would leave the rows and
+    // their ETA reads on stop lists of different lengths. See [citybusDrawsRow].
+    if (route == null || !citybusDrawsRow(route)) return;
     final String? row = await CitybusRoutelistService.instance.rowKeyFor(
       route,
       settings.language,

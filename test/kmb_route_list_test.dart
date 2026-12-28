@@ -152,4 +152,70 @@ void main() {
     );
     expect(rows.map((RouteEntry route) => route.route), <String>['49', '49E']);
   });
+
+  test('the list keeps a trip KMB names nothing for', () {
+    // 690 towards 中環: KMB's file answers with its `02` trip alone — the row
+    // carrying `特別班經禮頓道` — and leaves the `01` trip bare, so the `01`
+    // entry is the only thing that names the departure running all day. It stays
+    // beside KMB's row instead of being stood aside by it.
+    final RouteEntry plain = bundledEntry(
+      number: '690',
+      origEn: 'HONG SING GARDEN',
+      destEn: 'CENTRAL (EXCHANGE SQUARE)',
+      companies: const <BusCompany>[BusCompany.kmb, BusCompany.ctb],
+    );
+    final RouteEntry special = bundledEntry(
+      number: '690',
+      serviceType: '2',
+      origEn: 'HONG SING GARDEN',
+      destEn: 'CENTRAL (EXCHANGE SQUARE)',
+      companies: const <BusCompany>[BusCompany.kmb, BusCompany.ctb],
+    );
+    final List<KmbRouteRow> rows = <KmbRouteRow>[
+      kmbRow(
+        route: '690',
+        serviceType: '2',
+        origEn: 'HONG SING GARDEN',
+        destEn: 'CENTRAL (EXCHANGE SQUARE)',
+      ),
+    ];
+    expect(
+      kmbUnansweredBundled(
+        bundled: <RouteEntry>[plain, special],
+        rows: rows,
+      ).map((RouteEntry route) => route.key),
+      <String>[plain.key],
+    );
+    // A trip KMB does answer for is named by KMB, so the list's entry is not
+    // drawn beside it under another name.
+    expect(
+      kmbUnansweredBundled(
+        bundled: <RouteEntry>[plain],
+        rows: <KmbRouteRow>[
+          kmbRow(
+            route: '690',
+            origEn: 'HONG SING GARDEN',
+            destEn: 'CENTRAL (EXCHANGE SQUARE)',
+          ),
+        ],
+      ),
+      isEmpty,
+    );
+    // The direction is the one KMB numbers: 690's outbound row says nothing about
+    // the way back, which stays the list's own entry.
+    expect(
+      kmbUnansweredBundled(
+        bundled: <RouteEntry>[
+          bundledEntry(
+            number: '690',
+            bound: 'I',
+            origEn: 'CENTRAL (EXCHANGE SQUARE)',
+            destEn: 'HONG SING GARDEN',
+          ),
+        ],
+        rows: rows,
+      ),
+      hasLength(1),
+    );
+  });
 }

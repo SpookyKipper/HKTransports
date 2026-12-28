@@ -492,4 +492,43 @@ void main() {
     ]);
     expect(groups, hasLength(2));
   });
+
+  test('the trip KMB names nothing for keeps the plain row', () {
+    // 690 towards 中環: KMB's file describes its `02` trip alone, so the list's
+    // `01` entry stands beside it — one row, the departure that runs all day
+    // first and the 特別班經禮頓道 one under it.
+    const Terminal orig = Terminal(en: 'HONG SING GARDEN', zh: '康盛花園');
+    const Terminal dest = Terminal(
+      en: 'CENTRAL (EXCHANGE SQUARE)',
+      zh: '中環(交易廣場)',
+    );
+    RouteEntry entry(String serviceType) {
+      return RouteEntry(
+        key: '690+$serviceType+HONG SING GARDEN+CENTRAL (EXCHANGE SQUARE)',
+        slug: '690-$serviceType-hong-sing-garden-central',
+        route: '690',
+        serviceType: serviceType,
+        companies: const <BusCompany>[BusCompany.kmb, BusCompany.ctb],
+        orig: orig,
+        dest: dest,
+        stops: <BusCompany, List<String>>{
+          BusCompany.kmb: <String>['k1', 'k2'],
+          BusCompany.ctb: <String>['c1', 'c2'],
+        },
+        bound: const <BusCompany, String>{
+          BusCompany.kmb: 'O',
+          BusCompany.ctb: 'I',
+        },
+        seq: 2,
+      );
+    }
+
+    final List<RouteDepartures> groups = groupRouteDepartures(<RouteEntry>[
+      entry('2'),
+      entry('1'),
+    ]);
+    expect(groups, hasLength(1));
+    expect(groups.single.routes, hasLength(2));
+    expect(groups.single.primary.serviceType, '1');
+  });
 }
