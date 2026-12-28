@@ -2761,19 +2761,17 @@ class _EtaLine extends StatelessWidget {
         ? eta.tripTypeLabel(settings.language)
         : null;
 
-    // Words the page cannot place are appended after everything it can, so a
-    // feed's new state never pushes the row's own order apart.
-    final String? trailing = trailingEtaRemark(eta, settings.language);
-    final String placedRemark = trailing == null ? remark : '';
+    // Words the page cannot place are shown after everything it can, so a feed's
+    // new state never pushes the row's own order apart.
+    final String? note = trailingEtaRemark(eta, settings.language);
+    final String placedRemark = note == null ? remark : '';
 
-    // Citybus writes a trip's own wording — `【快速】不停錦田、壆圍及新田` — after
-    // the departure it belongs to, and the row shows it as a line of its own
-    // underneath instead of running it on inside the row. Other operators keep
-    // their wording where they had it.
-    final String? citybusNote = eta.company == BusCompany.ctb ? trailing : null;
-    final String? rowTrailing = citybusNote == null ? trailing : null;
-    Widget withCitybusNote(Widget row) {
-      if (citybusNote == null) return row;
+    // A feed writes a trip's own wording after the departure it belongs to —
+    // Citybus' `【快速】不停錦田、壆圍及新田`, KMB's `不經青衣` and `行程緩慢` — and
+    // the row shows it as a line of its own underneath instead of running it on
+    // inside the row, whichever operator sent it.
+    Widget withNote(Widget row) {
+      if (note == null) return row;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -2783,7 +2781,7 @@ class _EtaLine extends StatelessWidget {
             // above and keeps a gap of its own from the row that follows.
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(
-              citybusNote,
+              note,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -2804,9 +2802,8 @@ class _EtaLine extends StatelessWidget {
           etaStatusLabel(eta, settings.language)!,
         if (etaDistanceLabel(rows, eta, settings.language) != null)
           etaDistanceLabel(rows, eta, settings.language)!,
-        ?rowTrailing,
       ].join(' · ');
-      return withCitybusNote(
+      return withNote(
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Text(
@@ -2900,13 +2897,13 @@ class _EtaLine extends StatelessWidget {
       if (via.isNotEmpty) via,
     ];
     final String details = segments.skip(1).join(' · ');
-    final List<String> appended = <String>[?status, ?distance, ?rowTrailing];
+    final List<String> appended = <String>[?status, ?distance];
 
     final TextStyle? style = first
         ? Theme.of(context).textTheme.titleMedium?.copyWith(color: color)
         : Theme.of(context).textTheme.bodyMedium?.copyWith(color: color);
 
-    return withCitybusNote(
+    return withNote(
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: EtaText(
