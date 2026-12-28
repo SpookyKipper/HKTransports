@@ -715,12 +715,16 @@ class _RoutePageState extends State<_RoutePage> {
 
   /// Starts the operator reads the page shows above and below the arrivals.
   ///
-  /// The service-change banner above the map, the section-fare line under the
-  /// last arrival and the notices and fares tabs all wait on a feed that answers
-  /// a second later. Reading them as the page opens puts the banner there with
-  /// the map instead of letting it drop in underneath, and lets a tab opened
-  /// afterwards show what these reads brought back rather than asking the
-  /// operator again for lists the page is already holding.
+  /// The service-change banner above the map, the Citybus special notice and the
+  /// section-fare line under the last arrival all wait on a feed that answers a
+  /// second later. Reading them as the page opens puts them there with the map
+  /// instead of letting them drop in underneath, and lets the notices and fares
+  /// tabs show what these reads brought back rather than asking the operator
+  /// again for lists the page is already holding.
+  ///
+  /// Nothing else is read here. A list that only a tab shows — Citybus'
+  /// passenger notices, NLB's route notices — is asked for when the reader asks
+  /// to see it, and remembered for the next look.
   void _prefetchRouteNotices(AppSettings settings) {
     final RouteEntry route = widget.route;
     final bool kmb =
@@ -734,18 +738,12 @@ class _RoutePageState extends State<_RoutePage> {
         settings.isProprietaryEnabled(
           ProprietaryEndpoint.citybusSpecialNotices,
         );
-    final bool citybusRouteNotices =
-        route.companies.contains(BusCompany.ctb) &&
-        settings.isProprietaryEnabled(ProprietaryEndpoint.citybusRouteNotices);
-    final bool nlbRouteNotices =
-        route.companies.contains(BusCompany.nlb) &&
-        settings.isProprietaryEnabled(ProprietaryEndpoint.nlbRouteNotices);
     final String key =
         '${route.key}|${settings.language}|$kmb|$citybusRemarks'
-        '|$citybusSpecial|$citybusRouteNotices|$nlbRouteNotices';
+        '|$citybusSpecial';
     if (key == _routeNoticePrefetchKey) return;
     _routeNoticePrefetchKey = key;
-    // The banner, the notes and the tabs all read these same futures and report
+    // The banner, the note and the tabs all read these same futures and report
     // a failure in their own way; this call only sets them running, so their
     // errors are taken here rather than left to surface as unhandled ones.
     void start(Future<Object?> read) =>
@@ -768,23 +766,6 @@ class _RoutePageState extends State<_RoutePage> {
         RouteNoticeCache.instance.citybusSpecialNotices(
           route,
           zh: settings.isChinese,
-        ),
-      );
-    }
-    if (citybusRouteNotices) {
-      start(
-        RouteNoticeCache.instance.citybusRouteNotices(
-          route,
-          zh: settings.isChinese,
-        ),
-      );
-    }
-    if (nlbRouteNotices) {
-      // NLB keeps its own memory, which the notices tab then reads back.
-      start(
-        NlbTimetableService.instance.fetchRouteNotices(
-          route,
-          settings.language,
         ),
       );
     }

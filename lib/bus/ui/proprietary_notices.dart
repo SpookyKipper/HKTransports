@@ -529,16 +529,8 @@ class _CitybusNoticesState extends State<_CitybusNotices> {
               'Could not load Citybus route notices',
             ),
             onHasDataChanged: _setRouteHasNotices,
-            // Read as the page opens, like the special notice above it.
-            loader: () => RouteNoticeCache.instance.citybusRouteNotices(
-              widget.route,
-              zh: settings.isChinese,
-            ),
-            retryLoader: () => RouteNoticeCache.instance.citybusRouteNotices(
-              widget.route,
-              zh: settings.isChinese,
-              refresh: true,
-            ),
+            loader: () => const ProprietaryNoticeService()
+                .fetchCitybusRouteNotices(widget.route, zh: settings.isChinese),
           ),
         if (_specialHasNotices || _routeHasNotices)
           _CreditsLine(host: ProprietaryNoticeService.citybusHost),

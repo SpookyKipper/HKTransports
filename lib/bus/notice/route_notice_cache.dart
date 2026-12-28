@@ -28,8 +28,6 @@ class RouteNoticeCache {
       _Memory<List<CitybusRemarkLine>?>();
   final _Memory<List<ProprietaryNotice>> _citybusSpecialNotices =
       _Memory<List<ProprietaryNotice>>();
-  final _Memory<List<ProprietaryNotice>> _citybusRouteNotices =
-      _Memory<List<ProprietaryNotice>>();
 
   /// This route's KMB announcements, asked of KMB at most once per lifetime.
   ///
@@ -74,22 +72,6 @@ class RouteNoticeCache {
     return _citybusSpecialNotices.read(
       _keyOf(route, zh),
       () => const ProprietaryNoticeService().fetchCitybusSpecialNotices(
-        route,
-        zh: zh,
-      ),
-      refresh: refresh,
-    );
-  }
-
-  /// The passenger notices Citybus keeps for this route, one read per lifetime.
-  Future<List<ProprietaryNotice>> citybusRouteNotices(
-    RouteEntry route, {
-    required bool zh,
-    bool refresh = false,
-  }) {
-    return _citybusRouteNotices.read(
-      _keyOf(route, zh),
-      () => const ProprietaryNoticeService().fetchCitybusRouteNotices(
         route,
         zh: zh,
       ),
